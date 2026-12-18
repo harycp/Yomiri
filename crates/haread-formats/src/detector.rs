@@ -7,6 +7,11 @@ use haread_models::BookFormat;
 /// Detects a book format using magic bytes first, falling back to file extension.
 #[must_use]
 pub fn detect_format(header_bytes: &[u8], path: Option<&Path>) -> Option<BookFormat> {
+    let ext_hint = path
+        .and_then(|p| p.extension())
+        .and_then(|e| e.to_str())
+        .and_then(BookFormat::from_extension);
+
     // PDF: "%PDF-"
     if header_bytes.starts_with(b"%PDF-") {
         return Some(BookFormat::Pdf);
@@ -42,12 +47,20 @@ pub fn detect_format(header_bytes: &[u8], path: Option<&Path>) -> Option<BookFor
         return Some(BookFormat::Cb7);
     }
 
+    // OLE2 Compound File Binary (MS-CFB): legacy `.doc` / `.ppt`
+    if header_bytes.starts_with(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]) {
+        return match ext_hint {
+            Some(BookFormat::Ppt) => Some(BookFormat::Ppt),
+            Some(BookFormat::Doc) => Some(BookFormat::Doc),
+            _ => Some(BookFormat::Doc),
+        };
+    }
+
     // MOBI / AZW3: PalmDB magic "BOOKMOBI" or "TEXtREAd" at offset 60..68
     if header_bytes.len() >= 68 {
         let sig = &header_bytes[60..68];
         if sig == b"BOOKMOBI" || sig == b"TEXtREAd" {
-            if let Some(ext) = path.and_then(|p| p.extension()).and_then(|e| e.to_str())
-                && let Some(fmt) = BookFormat::from_extension(ext)
+            if let Some(fmt) = ext_hint
                 && matches!(fmt, BookFormat::Azw | BookFormat::Azw3 | BookFormat::Mobi)
             {
                 return Some(fmt);
@@ -56,10 +69,8 @@ pub fn detect_format(header_bytes: &[u8], path: Option<&Path>) -> Option<BookFor
         }
     }
 
-    // Fallback to extension (handles ZIP-based formats like EPUB/DOCX/CBZ/XPS/OFD/PPTX/HDZ & text formats)
-    path.and_then(|p| p.extension())
-        .and_then(|e| e.to_str())
-        .and_then(BookFormat::from_extension)
+    // Fallback to extension (ZIP-based containers: EPUB/DOCX/CBZ/XPS/OXPS/OFD/PPTX/HDZ & text formats)
+    ext_hint
 }
 
 #[cfg(test)]
@@ -73,24 +84,43 @@ mod tests {
     }
 
     #[test]
-    fn detects_djvu_and_chm_and_umd() {
+    fn detects_djvu_chm_umd_cbr_and_ole2() {
         assert_eq!(detect_format(b"AT&TFORM0000", None), Some(BookFormat::Djvu));
         assert_eq!(detect_format(b"ITSF\x03\x00", None), Some(BookFormat::Chm));
         assert_eq!(
             detect_format(&[0x89, 0x9B, 0x9A, 0xDE, 0x00], None),
             Some(BookFormat::Umd)
         );
+        assert_eq!(
+            detect_format(b"Rar!\x1a\x07\x01\x00", None),
+            Some(BookFormat::Cbr)
+        );
+        let cfb = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+        assert_eq!(
+            detect_format(&cfb, Some(Path::new("slides.ppt"))),
+            Some(BookFormat::Ppt)
+        );
+        assert_eq!(
+            detect_format(&cfb, Some(Path::new("letter.doc"))),
+            Some(BookFormat::Doc)
+        );
     }
 
     #[test]
-    fn detects_epub_and_cbz_by_extension() {
-        assert_eq!(
-            detect_format(b"PK\x03\x04", Some(Path::new("novel.epub"))),
-            Some(BookFormat::Epub)
-        );
-        assert_eq!(
-            detect_format(b"PK\x03\x04", Some(Path::new("manga.cbz"))),
-            Some(BookFormat::Cbz)
-        );
+    fn detects_zip_container_formats_by_extension() {
+        for (file, expected) in [
+            ("novel.epub", BookFormat::Epub),
+            ("manga.cbz", BookFormat::Cbz),
+            ("report.docx", BookFormat::Docx),
+            ("invoice.xps", BookFormat::Xps),
+            ("manual.oxps", BookFormat::Oxps),
+            ("archive.ofd", BookFormat::Ofd),
+            ("deck.pptx", BookFormat::Pptx),
+        ] {
+            assert_eq!(
+                detect_format(b"PK\x03\x04", Some(Path::new(file))),
+                Some(expected)
+            );
+        }
     }
 }

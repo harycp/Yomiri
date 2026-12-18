@@ -72,14 +72,14 @@ haread/
 │       ├── 002_phase2_annotations_and_styles.sql # Phase 2 PostgreSQL parity (bookmarks, styles, sessions, text_rules)
 │       └── 003_phase3_sync_parity.sql            # Phase 3 PostgreSQL parity (sync cursors, book/cover keys, devices)
 ├── crates/
-│   ├── haread-models/                            # Pure domain structs (Book, Note, Auth, Sync, Metadata, Config)
-│   ├── haread-formats/                           # BookDocument trait, detector, CFI 1.1, Markdown/CSS/SVG sanitizer, parsers
-│   ├── haread-storage/                           # SQLite WAL + FTS5 (v3), LocalVault, repos, exporter, .hdz, snapshots, sync_repo
+│   ├── haread-models/                            # Pure domain structs (Book, Note, OCR, Auth, Sync, Metadata, Config)
+│   ├── haread-formats/                           # BookDocument trait, detector, CFI 1.1, Markdown/CSS/SVG sanitizer, 100% pure-Rust Tier 1–3 parsers (25+ formats)
+│   ├── haread-storage/                           # SQLite WAL + FTS5 (v4: books/notes/ocr), LocalVault, repos, exporter, .hdz, snapshots, sync_repo
 │   ├── haread-sync/                              # Offline-first DeltaSyncEngine, conflict resolution, drivers (GatewayR2/WebDAV/S3R2/LocalFolder)
-│   ├── haread-services/                          # Client-side HareadApiClient (ApiEnvelope), MetadataLookup (OpenLibrary/GoogleBooks), Personal SMTP, BYO AI
+│   ├── haread-services/                          # HareadApiClient (ApiEnvelope), MetadataLookup, Personal SMTP, Native Offline OCR (WinRT/Tesseract), BYO AI
 │   └── haread-server/                            # Clean Architecture Axum Gateway API (bin: api)
 ├── apps/
-│   ├── desktop/                                  # Tauri v2 host (85 IPC commands, BookSessionPool, KeyringVault, SyncManager, haread:// protocol)
+│   ├── desktop/                                  # Tauri v2 host (92 IPC commands, BookSessionPool, KeyringVault, SyncManager, haread:// protocol)
 │   └── ui/                                       # Thin React 19 + TypeScript + Tailwind CSS v4 + Zustand workspace UI
 └── docs/
     ├── INFRASTRUCTURE_SETUP.md                   # Free-tier deployment & credentials setup guide
@@ -89,10 +89,10 @@ haread/
 ### Crate Dependency Boundaries
 
 - `haread-models`: Leaf crate. Depends only on `serde`, `serde_json`, `thiserror`, `chrono`, `uuid`. Never add I/O, HTTP, or SQLite dependencies here.
-- `haread-formats`: Depends on `haread-models` + pure format/archive parsers (`zip`, `tar`, `sevenz-rust`, `lopdf`, `quick-xml`, `ammonia`, `pulldown-cmark`, `chardetng`). Remains UI-agnostic and compiles cleanly on Desktop and Android.
-- `haread-storage`: Depends on `haread-models` + `rusqlite` (`bundled`, `backup`) + `zip`. Owns all SQLite schema migrations (`SCHEMA_VERSION = 3`), FTS5 sync updates, `LocalVault` filesystem safety, 6-format annotation export/import, `.hdz` packaging, WAL-safe `VACUUM INTO` snapshots, and `sync_repo` delta change-log/watermark/tombstone tracking.
+- `haread-formats`: Depends on `haread-models` + **100% pure-Rust, zero-C** format/archive parsers (`zip`, `tar`, `sevenz-rust`, `rar-reader`, `flate2` with `rust_backend`, `lzxd`, `cfb`, `ttf-parser`, `png`, `zune-jpeg`, `lopdf`, `quick-xml`, `ammonia`, `pulldown-cmark`, `chardetng`, `encoding_rs`). Never add C/C++ build-script dependencies (`cc`, `unrar`, `djvulibre`) so builds stay deterministic on Windows GNU (`x86_64-pc-windows-gnu`), MSVC, macOS, Linux, and Android Phase 6.
+- `haread-storage`: Depends on `haread-models` + `rusqlite` (`bundled`, `backup`) + `zip`. Owns all SQLite schema migrations (`SCHEMA_VERSION = 4`), FTS5 sync updates (`books_fts`, `notes_fts`, `ocr_pages_fts`), `ocr_repo`, `LocalVault` filesystem safety, 6-format annotation export/import, `.hdz` packaging, WAL-safe `VACUUM INTO` snapshots, and `sync_repo` delta change-log/watermark/tombstone tracking.
 - `haread-sync`: Depends on `haread-models`, `haread-storage`, `haread-services`, `reqwest`, `hmac`/`sha2` (SigV4), `quick-xml` (WebDAV `PROPFIND`), and `tokio`. Implements `RemoteStoreDriver` (`GatewayR2Driver`, `WebDavDriver`, `S3R2Driver`, `LocalFolderDriver`) and two-phase `DeltaSyncEngine` (Push -> Pull -> Binary E-Book Sync -> Advance Cursor -> Reindex FTS5). Never embeds vendor-specific auth SDKs.
-- `haread-services`: Client-side HTTP adapters pointing at `haread-server` (unwrapping `ApiEnvelope<T>` + automatic single-flight token refresh), online book metadata lookup (Open Library + Google Books + validated cover downloader), Personal SMTP Kindle sender (`lettre`), and user-configured BYO AI endpoints.
+- `haread-services`: Client-side HTTP adapters pointing at `haread-server` (unwrapping `ApiEnvelope<T>` + automatic single-flight token refresh), online book metadata lookup (Open Library + Google Books + validated cover downloader), Personal SMTP Kindle sender (`lettre`), **Native Offline OCR** (`crates/haread-services/src/ocr.rs`: Windows in-process WinRT `OcrEngine` via `windows = "0.62"` + cross-platform `tesseract` CLI `stdin -> TSV`), and user-configured BYO AI endpoints.
 - `haread-server`: Standalone Clean Architecture server binary (`api`) and library crate. Never imported by `apps/desktop`.
 
 ---
@@ -170,10 +170,13 @@ Every JSON response from `haread-server` uses camelCase `ApiResponse<T>` and ech
 
 Every supported format implements `BookDocument: Send + Sync`:
 
-- **Format Detection** (`detector.rs`): Always inspect file magic bytes first (`%PDF-`, `AT&TFORM`, `ITSF`, `0xDE9A9B89`, `{\rtf`, `Rar!`, `7z`, `BOOKMOBI`/`TEXtREAd`), then fall back to extension for ZIP-container formats (`epub`, `cbz`, `docx`, `xps`, `ofd`, `pptx`, `hdz`) and text formats (`txt`, `md`, `html`, `fb2`).
+- **Format Detection** (`detector.rs`): Always inspect file magic bytes first (`%PDF-`, `AT&TFORM`, `ITSF`, `0xDE9A9B89`, `{\rtf`, `Rar!`, `7z`, OLE2 CFB `D0 CF 11 E0 A1 B1 1A E1`, `BOOKMOBI`/`TEXtREAd`), then inspect container contents/extension for ZIP-container (`epub`, `cbz`, `docx`, `xps`, `oxps`, `ofd`, `pptx`, `hdz`), CFB (`doc`, `ppt`), and text formats (`txt`, `md`, `html`, `mhtml`, `fb2`).
 - **Two Rendering Paths**:
-  1. **Reflowable (`LayoutMode::Reflowable`)**: Rust extracts, normalizes, and sanitizes section XHTML/HTML (`ammonia` preserving inline SVG elements/geometry & `<a href>` chapter links), rewrites relative `src`/`xlink:href`/`<image href>` paths to `<protocol_origin>/book/<book_id>/asset/<path>`, and extracts + scopes linked/inline CSS under `.hr-book-scope` (rewriting CSS `url(...)` fonts/images while keeping `@font-face`). The WebView lays out content via true horizontal CSS multi-column pagination (`single`, `double` with odd-column tail spacer & RTL support), vertical scroll (`scroll`), or `writing-mode: vertical-rl`, tracking precision structural XPath/CFI & chapter byte-weighted progress (`apps/ui/src/lib/readerEngine.ts`).
-  2. **Fixed-Layout (`LayoutMode::Fixed`)**: Comic archives (`cbz`/`cbt`/`cb7` via `sevenz-rust`) stream individual image pages via `/book/<book_id>/page/<index>` (`Single`, `Spread` with Solo Cover & `RTL Manga`, `Webtoon`); PDF streams raw binary via `/book/<book_id>/raw` (with automatic binary IPC `read_book_raw_bytes` fallback) for high-DPI vector canvas + aligned `TextLayer` (with Adaptive Gap-Bridging) + zoom-invariant PDF highlights (z:1 visual, z:4 note badges) + normalized Vector Ink Canvas (z:10, active on all PDFs, DPR-sharp, Stylus auto-switch, Command-Pattern Undo/Redo).
+  1. **Reflowable (`LayoutMode::Reflowable`)**: Supports `EPUB`, `MOBI`/`PRC`/`AZW`/`AZW3` (KF8), `DOCX`, `DOC` (Word 6/95 & 97–2007), `RTF`, `UMD` (Text/Mixed), `CHM`, `TXT`, `MD`, `HTML`/`MHTML`, `FB2`, and **PDF Reflow Mode**. Rust extracts, normalizes, and sanitizes section XHTML/HTML (`ammonia` preserving inline SVG elements/geometry & `<a href>` chapter links), rewrites relative `src`/`xlink:href`/`<image href>` paths to `<protocol_origin>/book/<book_id>/asset/<path>`, and extracts + scopes linked/inline CSS under `.hr-book-scope` (rewriting CSS `url(...)` fonts/images while keeping `@font-face`). The WebView lays out content via true horizontal CSS multi-column pagination (`single`, `double` with odd-column tail spacer & RTL support), vertical scroll (`scroll`), or `writing-mode: vertical-rl`, tracking precision structural XPath/CFI & chapter byte-weighted progress (`apps/ui/src/lib/readerEngine.ts`).
+  2. **Fixed-Layout (`LayoutMode::Fixed`)**:
+     - **PDF**: Streams raw binary via `/book/<book_id>/raw` (with automatic binary IPC `read_book_raw_bytes` fallback) into a shared ref-counted `PDFDocumentProxy` cache (`apps/ui/src/lib/pdfDocumentCache.ts`) for high-DPI vector canvas + aligned `TextLayer` (with Adaptive Gap-Bridging) + zoom-invariant PDF highlights (z:1 visual, z:4 note badges) + normalized Vector Ink Canvas (z:10, active on all PDFs, DPR-sharp, Stylus auto-switch, Command-Pattern Undo/Redo) + selectable `OcrTextLayerOverlay` + zero-reload **`Asli | Reflow`** toggle.
+     - **Vector Fixed-Layout (`XPS`/`OXPS`, `OFD`, `PPTX`, `PPT`)**: Streams crisp page-scoped inline SVG via `/book/<book_id>/page/<index>` into `FixedDocumentViewer.tsx` with native selectable `<text>`, per-page dimensions (`get_fixed_page_meta`), `Single`/`Spread`/`Scroll` modes, and collapsible **Catatan Pembicara** speaker-notes drawer (`section_notes()`).
+     - **Raster Fixed-Layout (`CBZ`/`CBR`/`CBT`/`CB7`, `DJVU`, Fixed-Layout `UMD`/`MOBI`/`KF8`)**: Streams individual PNG/JPEG/WebP pages via `/book/<book_id>/page/<index>` (`ComicViewer.tsx` / `FixedDocumentViewer.tsx`), with `DJVU` native `TXTa`/`TXTz` spans (`fixed_page_text_overlay`) and Local Offline OCR overlay (`OcrTextLayerOverlay`).
 
 ### 5.2 Custom Protocol `haread://`, Windows WebView2 CSP & Byte-Range Streaming Invariants (`apps/desktop/src/protocol.rs`, `session.rs`, `tauri.conf.json`)
 
@@ -212,13 +215,28 @@ When modifying reader highlights, search hits, notes, text replacement rules, se
   6. Stage 5: `applyChapterHighlights()` via `CSS.highlights` — **ALWAYS runs LAST** on the stabilized `TextNode`s so `replaceChild` from earlier visual stages never collapses live `Range` objects, while UTF-16 character offsets stay 100% invariant.
 - Decorative note badges, Reading Ruler, RSVP Speed Reading, and Return Banner mount strictly in **out-of-flow sibling host overlays** outside `#haread-prose-root`.
 
+### 5.4 Pure-Rust Format, PDF Reflow & Native Offline OCR Invariants
+
+- **Windows WinRT MTA Pinning (`crates/haread-services/src/ocr.rs`)**: `windows-core` caches WinRT activation factory pointers inside process-wide `OnceLock` statics. **NEVER** pair per-call `CoInitializeEx(COINIT_MULTITHREADED)` with `CoUninitialize()` — tearing down the MTA when refcount reaches 0 invalidates cached factory pointers and triggers `0xc0000005 STATUS_ACCESS_VIOLATION` on subsequent worker threads. Always call **`CoIncrementMTAUsage()`** once inside a process-wide `OnceLock` so the MTA stays alive cleanly for the process lifetime.
+- **Native Offline OCR Hygiene (`crates/haread-services/src/ocr.rs`)**:
+  - Enforce a 20 MiB upper payload cap and validate PNG/JPEG/WebP/BMP/GIF magic bytes before passing image buffers to WinRT or `tesseract`.
+  - Cap concurrent OCR executions via `tokio::sync::Semaphore::new(2)` and pass raw PNG bytes to `ocr_pdf_page_bytes` over binary `tauri::ipc::Request` (zero Base64 bloat).
+  - CJK post-processing strips horizontal spaces (`' '`/`'\t'`) between CJK code points only — **never** strip `\n` line breaks.
+  - Persist results in SQLite v4 (`ocr_pages` + `ocr_pages_fts`), merge OCR FTS5 matches directly into `search_open_book` (`Ctrl+F`), and remove OCR rows + FTS entries cleanly during `purge_book`.
+- **PDF Reflow Zero-Reload & Shared Document Cache (`apps/ui/src/lib/pdfDocumentCache.ts`, `pdfReflowEngine.ts`)**:
+  - Both `PdfCanvasViewer` (`Asli`) and `ReaderWorkspace` (`Reflow`) share a single ref-counted `PDFDocumentProxy` cache so toggling `Asli | Reflow` never reloads the PDF or drops page position.
+  - `pdfReflowEngine.ts` runs a 6-stage spatial XY-cut multi-column pipeline (font histogram, top/bottom 9% running header/footer filter, rotation projection, recursive XY-cut, multi-signal paragraph/heading/list reconstruction, smart de-hyphenation + strict HTML escaping) with automatic per-page scanned-PDF detection & cached OCR fallback.
+- **Pure-Rust Binary Decoder Guardrails (`crates/haread-formats`)**:
+  - Always check encryption flags early (`MOBI` `palmdoc.encryption != 0`, `DOC` `fEncrypted`, `PPT` encrypted `Current User`) and return `HareadError::EncryptedBook`.
+  - Keep `DJVU` grayscale luminance polarity `128 + y`, `BGjp`/`FGjp` top-down without vertical flip, `Jb2Bitmap::ensure_border` row stride `(y + 1) * stride`, `DOC` `PapxInFkp` body length `2 * cb - 1`, and `UMD` UTF-16LE chapter byte slicing **before** CRLF normalization.
+
 ---
 
 ## 6. Adding IPC Commands & Sync Event Contracts (`apps/desktop` ↔ `apps/ui`)
 
 Every new IPC command requires synchronized updates in **all three places**:
 
-1. **Rust handler** in `apps/desktop/src/lib.rs` (annotated with `#[tauri::command]`) AND registered inside `tauri::generate_handler![...]` (currently **85 commands** covering library, shelves, reading sessions, binary raw book fallback, search, notes/highlights, bookmarks, PDF ink, per-book style overrides, text rules, custom fonts, reading stats heartbeats, 6-format export/import, Quote Card binary save, `.hdz` packages, WAL-safe snapshots, full vault backup/restore, Gateway auth/OTP/devices, dual-mode cloud sync, online metadata lookup/edit, and Send-to-Kindle).
+1. **Rust handler** in `apps/desktop/src/lib.rs` (annotated with `#[tauri::command]`) AND registered inside `tauri::generate_handler![...]` (currently **92 commands** covering library, shelves, reading sessions, fixed page metadata/speaker notes, binary raw book fallback, search, notes/highlights, bookmarks, PDF ink, per-book style overrides, text rules, custom fonts, reading stats heartbeats, 6-format export/import, Quote Card binary save, `.hdz` packages, WAL-safe snapshots, full vault backup/restore, Gateway auth/OTP/devices, dual-mode cloud sync, online metadata lookup/edit, Send-to-Kindle, and Native Local Offline OCR).
    - Validate all user-supplied IDs, queries, and paths before invoking storage/format/sync engines.
    - Return `Result<T, String>` (or `Result<tauri::ipc::Response, String>` for binary streams), mapping `HareadError` to clean user-facing error messages; never panic on untrusted book files or network failures.
 2. **Capabilities** in `apps/desktop/capabilities/default.json` if the command requires additional Tauri plugin permissions.
@@ -283,7 +301,7 @@ Every new IPC command requires synchronized updates in **all three places**:
 
 | Layer                     | Implementation                                                                                                                   | Location                                                                                                            |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| **Local DB**              | Single SQLite file (`haread.db`, WAL mode, schema v3) + FTS5 (`books_fts`, `notes_fts`) + `sync_state`                           | `crates/haread-storage/src/migrations.rs`                                                                           |
+| **Local DB**              | Single SQLite file (`haread.db`, WAL mode, schema v4) + FTS5 (`books_fts`, `notes_fts`, `ocr_pages_fts`) + `sync_state`          | `crates/haread-storage/src/migrations.rs`                                                                           |
 | **Cloud DB**              | Standard PostgreSQL schema (`users`, `auth_sessions`, `auth_otps`, `user_devices`, library, annotations, styles, rules, stats)   | `database/migrations/001_initial_schema.sql`, `002_phase2_annotations_and_styles.sql`, `003_phase3_sync_parity.sql` |
 | **Authentication**        | Manual Argon2id password hashing + HS256 JWT + 6-digit email OTP + singleflight refresh                                          | `crates/haread-server/src/pkg/security/` & `src/modules/auth/`                                                      |
 | **Email & Kindle**        | Gmail SMTP via `lettre` (`MailerPort` + `ConsoleMailer` dev adapter) in Gateway + Personal SMTP in `haread-services` (50 MB cap) | `crates/haread-server/src/modules/mail/` & `crates/haread-services/src/lib.rs`                                      |

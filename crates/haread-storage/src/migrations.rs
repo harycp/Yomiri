@@ -285,6 +285,30 @@ CREATE INDEX IF NOT EXISTS idx_text_rules_updated_at ON text_rules(updated_at);
 CREATE INDEX IF NOT EXISTS idx_plugins_updated_at ON plugins(updated_at);
 "#;
 
+const MIGRATION_V4_OCR_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS ocr_pages (
+    book_id TEXT NOT NULL,
+    page_index INTEGER NOT NULL,
+    engine TEXT NOT NULL,
+    lang TEXT NOT NULL,
+    width INTEGER NOT NULL DEFAULT 0,
+    height INTEGER NOT NULL DEFAULT 0,
+    plain_text TEXT NOT NULL DEFAULT '',
+    lines_json TEXT NOT NULL DEFAULT '[]',
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (book_id, page_index),
+    FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_ocr_pages_book_id ON ocr_pages(book_id);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS ocr_pages_fts USING fts5(
+    book_id UNINDEXED,
+    page_index UNINDEXED,
+    plain_text
+);
+"#;
+
 #[must_use]
 pub fn deterministic_ink_uuid(book_id: &str, page_index: u32) -> String {
     let key = format!("haread:ink:{book_id}:{page_index}");
@@ -349,6 +373,16 @@ pub fn run_migrations(conn: &Connection) -> HareadResult<()> {
 
         conn.execute(
             "INSERT INTO schema_migrations (version, applied_at) VALUES (3, datetime('now'))",
+            [],
+        )
+        .map_err(|e| HareadError::StorageError(e.to_string()))?;
+    }
+
+    if !is_migration_applied(conn, 4)? {
+        conn.execute_batch(MIGRATION_V4_OCR_SQL)
+            .map_err(|e| HareadError::StorageError(format!("Migration v4 OCR failed: {e}")))?;
+        conn.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (4, datetime('now'))",
             [],
         )
         .map_err(|e| HareadError::StorageError(e.to_string()))?;

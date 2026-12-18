@@ -9,9 +9,9 @@ use std::{
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use chrono::Utc;
 use haread_formats::{
-    BookDocument, BookSearchMatch, SectionPayload, compute_file_fingerprint, guess_image_extension,
-    md5_bytes_hex, open_book, rewrite_html_asset_urls, sanitize_and_scope_book_css,
-    search_document,
+    BookDocument, BookSearchMatch, FixedTextSpan, SectionPayload, compute_file_fingerprint,
+    guess_image_extension, md5_bytes_hex, open_book, rewrite_html_asset_urls,
+    sanitize_and_scope_book_css, search_document,
 };
 use haread_models::{
     Book, BookMetadata, HareadError, HareadResult, LayoutMode, ReadingProgress, SectionInfo,
@@ -32,6 +32,18 @@ pub struct OpenedBookSession {
     pub toc: Vec<TocNode>,
     pub sections: Vec<SectionInfo>,
     pub progress: Option<ReadingProgress>,
+    pub page_dimensions: Vec<(u32, u32)>,
+}
+
+/// Per-page metadata for fixed-layout documents (dimensions, speaker notes, native hidden text overlay).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FixedPageMeta {
+    pub page_index: usize,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub notes: Option<String>,
+    pub text_overlay: Vec<FixedTextSpan>,
 }
 
 /// Thread-safe in-memory cache of opened `BookDocument` handles for instant `haread://` streaming.
@@ -207,6 +219,27 @@ pub fn open_book_session(
         toc: doc.toc().to_vec(),
         sections: doc.sections().to_vec(),
         progress,
+        page_dimensions: doc.page_dimensions(),
+    })
+}
+
+/// Returns per-page fixed-layout dimensions, speaker notes (PPTX/PPT), and hidden text spans (DjVu).
+pub fn get_fixed_page_meta(
+    storage: &StorageEngine,
+    pool: &BookSessionPool,
+    book_id: &str,
+    page_index: usize,
+) -> HareadResult<FixedPageMeta> {
+    let doc = pool.get_or_open(storage, book_id)?;
+    let dims = doc.page_dimensions().get(page_index).copied();
+    let notes = doc.section_notes(page_index);
+    let text_overlay = doc.fixed_page_text_overlay(page_index).unwrap_or_default();
+    Ok(FixedPageMeta {
+        page_index,
+        width: dims.map(|(w, _)| w),
+        height: dims.map(|(_, h)| h),
+        notes,
+        text_overlay,
     })
 }
 
@@ -244,7 +277,8 @@ pub fn load_rewritten_section(
     Ok(payload)
 }
 
-/// Runs streaming full-text search across all sections of an open book.
+/// Runs streaming full-text search across all sections of an open book, seamlessly
+/// merging local SQLite FTS5 OCR results for scanned PDFs, Comics, and DjVu pages.
 pub fn search_open_book(
     storage: &StorageEngine,
     pool: &BookSessionPool,
@@ -252,8 +286,41 @@ pub fn search_open_book(
     query: &str,
     max_results: usize,
 ) -> HareadResult<Vec<BookSearchMatch>> {
+    let limit = max_results.clamp(1, 200);
     let doc = pool.get_or_open(storage, book_id)?;
-    Ok(search_document(&*doc, query, max_results.clamp(1, 200)))
+    let mut matches = search_document(&*doc, query, limit);
+
+    if matches.len() < limit
+        && let Ok(ocr_hits) = storage.search_ocr_pages(book_id, query, limit - matches.len())
+    {
+        let existing_pages: std::collections::HashSet<usize> =
+            matches.iter().map(|m| m.section_index).collect();
+        let needle = query.trim().to_string();
+        for hit in ocr_hits {
+            let page_idx = hit.page_index as usize;
+            if existing_pages.contains(&page_idx) {
+                continue;
+            }
+            let title = doc
+                .sections()
+                .get(page_idx)
+                .and_then(|s| s.title.clone())
+                .unwrap_or_else(|| format!("Halaman {} (OCR)", page_idx + 1));
+            matches.push(BookSearchMatch {
+                section_index: page_idx,
+                section_title: format!("{title} · OCR"),
+                snippet: hit.snippet,
+                match_text: needle.clone(),
+                occurrence_in_section: 0,
+            });
+            if matches.len() >= limit {
+                break;
+            }
+        }
+        matches.sort_by_key(|m| (m.section_index, m.occurrence_in_section));
+    }
+
+    Ok(matches)
 }
 
 /// Saves a generated cover image (e.g. from PDF page 1 canvas) into `LocalVault` and updates SQLite.

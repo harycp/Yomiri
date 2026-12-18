@@ -1,6 +1,6 @@
 # Quiet Ivory — Design System Specification (`haread`)
 
-**Quiet Ivory** adalah pakem desain resmi untuk seluruh antarmuka **haread** (Desktop & Mobile). Dokumen ini menjadi acuan tunggal (*single source of truth*) bagi seluruh pengembangan UI saat ini dan fase berikutnya (Phase 3–6) agar setiap layar, panel, menu, popover, modal, dan kontrol pembaca memiliki rasa visual yang utuh, tenang, editorial, dan konsisten.
+**Quiet Ivory** adalah pakem desain resmi untuk seluruh antarmuka **haread** (Desktop & Mobile). Dokumen ini menjadi acuan tunggal (_single source of truth_) bagi seluruh pengembangan UI agar setiap layar, panel, menu, popover, modal, dan kontrol pembaca memiliki rasa visual yang utuh, tenang, editorial, dan konsisten.
 
 ---
 
@@ -15,8 +15,8 @@
    - Semua interaksi utama memakai kontras monokrom karbon atau tinta kertas hangat.
 
 3. **Tonal Layering Over Hard Borders**
-   - Pemisahan ruang dibentuk melalui gradasi *luminance* permukaan (`--hr-bg` → `--hr-surface` → `--hr-elevated`) dan sudut membulat yang lembut.
-   - Garis batas (`--hr-border` / `--hr-border-subtle`) hanya digunakan seperlunya untuk elemen melayang (*popover*, *menu*, *modal*), pembatas panel vertikal utama (`border-r` / `border-l` / `border-t` / `border-b`), serta kontainer `.hr-card` / `.hr-input`. Hindari membungkus item daftar atau sampul buku dengan kotak ber-border kaku (`rounded border`).
+   - Pemisahan ruang dibentuk melalui gradasi _luminance_ permukaan (`--hr-bg` → `--hr-surface` → `--hr-elevated`) dan sudut membulat yang lembut.
+   - Garis batas (`--hr-border` / `--hr-border-subtle`) hanya digunakan seperlunya untuk elemen melayang (_popover_, _menu_, _modal_), pembatas panel vertikal utama (`border-r` / `border-l` / `border-t` / `border-b`), serta kontainer `.hr-card` / `.hr-input`. Hindari membungkus item daftar atau sampul buku dengan kotak ber-border kaku (`rounded border`).
 
 4. **Warm Paper & True Carbon Craftsmanship**
    - Tema terang memakai kertas hangat yang lembut di mata (`#f6f6f4` / `#f3ede2`), bukan putih klinis yang menyilaukan.
@@ -27,7 +27,7 @@
    - Jangan pernah mengekspos istilah implementasi internal (`SQLite`, `FTS5`, `LocalVault`, `WAL-Safe`, `Mencari di Rust`, `Tabs: 0`, path direktori OS) pada header, placeholder pencarian, footer, atau toast status. Informasi diagnostik vault hanya berada di **Pengaturan**.
 
 6. **Strict Brand Hygiene**
-   - Semua CSS custom properties menggunakan prefiks `--hr-*`, primitif UI menggunakan prefiks `.hr-*`, dan font kode menggunakan `.font-mono-hr`. Tidak boleh ada penamaan merek pihak ketiga di kode maupun teks UI.
+   - Semua CSS custom properties menggunakan prefiks `--hr-*`, primitif UI menggunakan prefiks `.hr-*`, atribut CSS kustom memakai `data-haread-app-css`, dan font kode menggunakan `.font-mono-hr`. Tidak boleh ada penamaan merek pihak ketiga di kode maupun teks UI.
 
 ---
 
@@ -39,45 +39,47 @@ Aplikasi menyediakan tiga tema global melalui atribut `data-theme` pada root dok
 
 ### 2.1 Permukaan, Batas, Teks & Aksen Utama
 
-| Kategori | Token CSS | `obsidian_dark` (Default) | `paper_light` | `warm_sepia` | Peran & Aturan Pakai |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Canvas** | `--hr-bg` | `#18181a` | `#f6f6f4` | `#f3ede2` | Latar kanvas utama pustaka, panggung baca, footer, container `.hr-segment`, dan input inset. |
-| **Surface** | `--hr-surface` | `#202023` | `#eeeeea` | `#eae2d3` | Panel samping (TOC, Inspector, Note Drawer), kartu `.hr-card`, search bar header, `.hr-pill-btn`, `.hr-select`. |
-| **Elevated** | `--hr-elevated` | `#28282c` | `#ffffff` | `#faf6ee` | Permukaan melayang: `.hr-popover`, `.hr-menu`, modal dialog, Zen Card, dan pin badge catatan. |
-| **Tab Chrome** | `--hr-tab-bar` | `#141416` | `#eaeae5` | `#e4dbc9` | Latar dasar strip tab atau bar sekunder terdalam. |
-| **Active Tab** | `--hr-active-tab` | `#202023` | `#f6f6f4` | `#f3ede2` | Tab aktif bila memakai strip tab bertingkat. |
-| **Hover** | `--hr-hover` | `#2a2a2e` | `#e6e6e1` | `#ddd3c0` | State hover item daftar, tombol ikon, tombol ghost, dan baris kartu. |
-| **Selected** | `--hr-selected` | `rgba(255, 255, 255, 0.08)` | `rgba(0, 0, 0, 0.065)` | `rgba(74, 59, 44, 0.09)` | State aktif untuk `.hr-nav-item`, `.hr-segment-btn`, `.hr-pill-btn`, `.hr-btn-ghost`, tab header, dan `TocTree`. |
-| **Border** | `--hr-border` | `#2e2e33` | `#e1e1db` | `#d8cebc` | Border standar untuk `.hr-popover`, `.hr-menu`, `.hr-input`, checkbox non-aktif, dan thumb scrollbar. |
-| **Border Subtle** | `--hr-border-subtle` | `#26262a` | `#e8e8e3` | `#e0d6c4` | Pembatas panel (`border-r/l/t/b`), `.hr-card`, `.hr-card-inset`, `.hr-select`, serta bingkai halaman PDF. |
-| **Text Primary** | `--hr-text` | `#ececef` | `#1c1c1e` | `#2c241d` | Judul, isi utama, teks aktif, thumb slider, dan cincin aktif swatch. |
-| **Text Muted** | `--hr-text-muted` | `#9a9aa2` | `#68686f` | `#6e6052` | Subjudul, nama penulis, ikon sekunder, label form, dan border fokus `.hr-input`. |
-| **Text Faint** | `--hr-text-faint` | `#64646c` | `#9b9ba1` | `#9a8b7b` | Placeholder input, metadata pendukung, label uppercase kecil, dan chevron pasif. |
-| **Accent** | `--hr-accent` | `#e4e4e7` | `#2c2c30` | `#4a3b2c` | Latar CTA utama (`.hr-btn-primary`, `.hr-btn-primary-sm`), checkbox tercentang, link bacaan. |
-| **Accent FG** | `--hr-accent-fg` | `#141416` | `#ffffff` | `#faf6ee` | Warna teks/ikon di atas `--hr-accent`. |
-| **Accent Hover** | `--hr-accent-hover` | `#ffffff` | `#000000` | `#2c241d` | State hover tombol CTA utama. |
+| Kategori          | Token CSS            | `obsidian_dark` (Default)   | `paper_light`          | `warm_sepia`             | Peran & Aturan Pakai                                                                                             |
+| :---------------- | :------------------- | :-------------------------- | :--------------------- | :----------------------- | :--------------------------------------------------------------------------------------------------------------- |
+| **Canvas**        | `--hr-bg`            | `#18181a`                   | `#f6f6f4`              | `#f3ede2`                | Latar kanvas utama pustaka, panggung baca, footer, container `.hr-segment`, dan input inset.                     |
+| **Surface**       | `--hr-surface`       | `#202023`                   | `#eeeeea`              | `#eae2d3`                | Panel samping (TOC, Inspector, Note Drawer), kartu `.hr-card`, search bar header, `.hr-pill-btn`, `.hr-select`.  |
+| **Elevated**      | `--hr-elevated`      | `#28282c`                   | `#ffffff`              | `#faf6ee`                | Permukaan melayang: `.hr-popover`, `.hr-menu`, modal dialog, Zen Card, dan pin badge catatan.                    |
+| **Tab Chrome**    | `--hr-tab-bar`       | `#141416`                   | `#eaeae5`              | `#e4dbc9`                | Latar dasar strip tab atau bar sekunder terdalam.                                                                |
+| **Active Tab**    | `--hr-active-tab`    | `#202023`                   | `#f6f6f4`              | `#f3ede2`                | Tab aktif bila memakai strip tab bertingkat.                                                                     |
+| **Hover**         | `--hr-hover`         | `#2a2a2e`                   | `#e6e6e1`              | `#ddd3c0`                | State hover item daftar, tombol ikon, tombol ghost, dan baris kartu.                                             |
+| **Selected**      | `--hr-selected`      | `rgba(255, 255, 255, 0.08)` | `rgba(0, 0, 0, 0.065)` | `rgba(74, 59, 44, 0.09)` | State aktif untuk `.hr-nav-item`, `.hr-segment-btn`, `.hr-pill-btn`, `.hr-btn-ghost`, tab header, dan `TocTree`. |
+| **Border**        | `--hr-border`        | `#2e2e33`                   | `#e1e1db`              | `#d8cebc`                | Border standar untuk `.hr-popover`, `.hr-menu`, `.hr-input`, checkbox non-aktif, dan thumb scrollbar.            |
+| **Border Subtle** | `--hr-border-subtle` | `#26262a`                   | `#e8e8e3`              | `#e0d6c4`                | Pembatas panel (`border-r/l/t/b`), `.hr-card`, `.hr-card-inset`, `.hr-select`, serta bingkai halaman PDF.        |
+| **Text Primary**  | `--hr-text`          | `#ececef`                   | `#1c1c1e`              | `#2c241d`                | Judul, isi utama, teks aktif, thumb slider, dan cincin aktif swatch.                                             |
+| **Text Muted**    | `--hr-text-muted`    | `#9a9aa2`                   | `#68686f`              | `#6e6052`                | Subjudul, nama penulis, ikon sekunder, label form, dan border fokus `.hr-input`.                                 |
+| **Text Faint**    | `--hr-text-faint`    | `#64646c`                   | `#9b9ba1`              | `#9a8b7b`                | Placeholder input, metadata pendukung, label uppercase kecil, dan chevron pasif.                                 |
+| **Accent**        | `--hr-accent`        | `#e4e4e7`                   | `#2c2c30`              | `#4a3b2c`                | Latar CTA utama (`.hr-btn-primary`, `.hr-btn-primary-sm`), checkbox tercentang, link bacaan.                     |
+| **Accent FG**     | `--hr-accent-fg`     | `#141416`                   | `#ffffff`              | `#faf6ee`                | Warna teks/ikon di atas `--hr-accent`.                                                                           |
+| **Accent Hover**  | `--hr-accent-hover`  | `#ffffff`                   | `#000000`              | `#2c241d`                | State hover tombol CTA utama.                                                                                    |
 
-### 2.2 Aksen Semantik & Bayangan (*Elevation*)
+### 2.2 Aksen Semantik & Bayangan (_Elevation_)
 
-Warna semantik memakai saturasi yang diredam (*muted editorial tones*) dan **hanya** digunakan untuk menyampaikan arti fungsional (status, bahaya, atau penanda bacaan), **bukan** sebagai hiasan layout.
+Warna semantik memakai saturasi yang diredam (_muted editorial tones_) dan **hanya** digunakan untuk menyampaikan arti fungsional (status, bahaya, atau penanda bacaan), **bukan** sebagai hiasan layout.
 
-| Token CSS | `obsidian_dark` | `paper_light` | `warm_sepia` | Penggunaan yang Diizinkan |
-| :--- | :--- | :--- | :--- | :--- |
-| `--hr-amber` | `#d9b36c` | `#b07a1a` | `#a87428` | Ikon bookmark aktif, peringatan konflik impor `.hdz`, highlight aktif pencarian. |
-| `--hr-green` | `#8fb583` | `#4f7f4a` | `#55794f` | Status berhasil / konfirmasi selesai / indikator sinkronisasi sehat. |
-| `--hr-red` | `#d9777b` | `#c2493f` | `#b04a44` | Aksi destruktif (`[data-danger="true"]`, hapus permanen, hapus catatan/bookmark) & kartu error. |
-| `--hr-purple` | `#b494c4` | `#7e5a8c` | `#81587f` | Penanda kategori minor / tag khusus bila diperlukan. |
+| Token CSS     | `obsidian_dark` | `paper_light` | `warm_sepia` | Penggunaan yang Diizinkan                                                                                        |
+| :------------ | :-------------- | :------------ | :----------- | :--------------------------------------------------------------------------------------------------------------- |
+| `--hr-amber`  | `#d9b36c`       | `#b07a1a`     | `#a87428`    | Ikon bookmark aktif, peringatan konflik impor `.hdz` / perlu masuk ulang, highlight aktif pencarian.             |
+| `--hr-green`  | `#8fb583`       | `#4f7f4a`     | `#55794f`    | Status berhasil / konfirmasi selesai / indikator sinkronisasi sehat.                                             |
+| `--hr-red`    | `#d9777b`       | `#c2493f`     | `#b04a44`    | Aksi destruktif (`[data-danger="true"]`, hapus permanen, cabut perangkat, hapus catatan/bookmark) & kartu error. |
+| `--hr-purple` | `#b494c4`       | `#7e5a8c`     | `#81587f`    | Penanda kategori minor / tag khusus bila diperlukan.                                                             |
 
-**Bayangan (*Shadows*):**
+**Bayangan (_Shadows_):**
+
 - `--hr-shadow`:
   - `obsidian_dark`: `0 12px 32px rgba(0, 0, 0, 0.5)`
   - `paper_light`: `0 12px 32px rgba(20, 20, 24, 0.14)`
   - `warm_sepia`: `0 12px 32px rgba(44, 36, 29, 0.16)`
-- `--hr-cover-shadow` & `--hr-cover-shadow-hover`: Bayangan dua lapis (*contact shadow* tipis + *ambient shadow* lembut) khusus sampul buku fisik `.hr-cover`.
+- `--hr-cover-shadow` & `--hr-cover-shadow-hover`: Bayangan dua lapis (_contact shadow_ tipis + _ambient shadow_ lembut) khusus sampul buku fisik `.hr-cover`.
 
 ### 2.3 Transparansi Dinamis (`color-mix`)
 
 Bila membutuhkan variasi opasitas dari warna tema aktif, gunakan `color-mix(in srgb, ...)` alih-alih nilai `rgba(...)` yang di-hardcode per tema:
+
 - **Range slider track**: `color-mix(in srgb, var(--hr-text) 25%, transparent)`
 - **Seleksi teks PDF (`.hr-pdf-text-layer ::selection`)**: `color-mix(in srgb, var(--hr-text) 24%, transparent)`
 - **Heatmap statistik (`StatsDashboard`)**: 4 tingkat opasitas berbasis `var(--hr-text)` (mis. `10%`, `26%`, `50%`, `82%`) di atas latar sel netral `--hr-bg`.
@@ -89,21 +91,21 @@ Bila membutuhkan variasi opasitas dari warna tema aktif, gunakan `color-mix(in s
 
 ### 3.1 Font Stacks
 
-| Peran | Font Stack | Aturan Pemakaian |
-| :--- | :--- | :--- |
-| **UI Sans (Default)** | `"Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif` | Seluruh teks antarmuka, tombol, tab, menu, badge, form, statistik, dan readout angka. |
-| **Brand Wordmark** | `"Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif` (italic, `letter-spacing: -0.02em`) | Wordmark `haread` di header (`26px`) dan tanda tangan editorial pada kartu kutipan (`QuoteCardModal`). |
-| **Editorial Empty Cover** | `Georgia, "Times New Roman", serif` | Judul buku pada `EmptyCover` saat buku tidak memiliki gambar sampul. |
-| **Monospace (`.font-mono-hr`)** | `"JetBrains Mono", "Cascadia Code", "Fira Code", Consolas, monospace` | **KHUSUS** `<textarea>` CSS Kustom (di `SettingsPanel` & `TypographyInspector`) dan blok `pre`/`code` di dalam `.hr-reader-prose`. **DILARANG** dipakai untuk badge pintasan (`Ctrl+F`), angka halaman, persentase, atau statistik UI. |
+| Peran                           | Font Stack                                                                                             | Aturan Pemakaian                                                                                                                                                                                                                                            |
+| :------------------------------ | :----------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **UI Sans (Default)**           | `"Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif`                                   | Seluruh teks antarmuka, tombol, tab, menu, badge, form, statistik, dan readout angka.                                                                                                                                                                       |
+| **Brand Wordmark**              | `"Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif` (italic, `letter-spacing: -0.02em`) | Wordmark `haread` di header (`26px`) dan tanda tangan editorial pada kartu kutipan (`QuoteCardModal`).                                                                                                                                                      |
+| **Editorial Empty Cover**       | `Georgia, "Times New Roman", serif`                                                                    | Judul buku pada `EmptyCover` saat buku tidak memiliki gambar sampul.                                                                                                                                                                                        |
+| **Monospace (`.font-mono-hr`)** | `"JetBrains Mono", "Cascadia Code", "Fira Code", Consolas, monospace`                                  | **KHUSUS** `<textarea>` CSS Kustom (di `SettingsPanel` & `TypographyInspector`) dan blok `pre`/`code` di dalam `.hr-reader-prose`. **DILARANG** dipakai untuk badge pintasan (`Ctrl+F`), angka halaman, persentase, kode OTP/kredensial, atau statistik UI. |
 
 ### 3.2 Hirarki Ukuran & Angka Tabular
 
 - **Base Font Size**: `13px` pada `html, body, #root` dengan `-webkit-font-smoothing: antialiased`.
-- **Tabular Numerals (`tabular-nums`)**: **Wajib** digunakan pada seluruh angka yang berubah atau sejajar kolom—indikator halaman (`Hal 2 / 553`), persentase progres (`48%`), angka KPI statistik, slider readout (`18 px`, `1.6`), dan badge pintasan (`Ctrl+F`, `Ctrl+K`).
+- **Tabular Numerals (`tabular-nums`)**: **Wajib** digunakan pada seluruh angka yang berubah atau sejajar kolom—indikator halaman (`Hal 2 / 553`), persentase progres (`48%`), angka KPI statistik, jumlah perubahan sinkronisasi, slider readout (`18 px`, `1.6`), dan badge pintasan (`Ctrl+F`, `Ctrl+K`).
 - **Skala Tipografi UI**:
   - `10px–11px`: Metadata tersier, status sinkron/chapter, sub-label kontrol, badge format uppercase (`tracking-wide uppercase`).
   - `12px–12.5px`: Tombol toolbar (`.hr-btn-ghost`, `.hr-pill-btn`, `.hr-segment-btn`), subjudul kartu, meta buku di grid.
-  - `13px–14px`: Input, menu item, item navigasi sidebar (`.hr-nav-item`), judul kartu buku (`.hr-cover` caption), teks body pengaturan.
+  - `13px–14px`: Input, menu item, item navigasi sidebar (`.hr-nav-item`), judul kartu buku (`.hr-cover` caption), teks body pengaturan & cloud sync.
   - `15px–20px`: Judul modal & section heading (`font-semibold`).
   - `22px–26px`: Angka KPI utama (`tabular-nums font-semibold`) & wordmark `haread`.
 
@@ -119,23 +121,23 @@ Bila membutuhkan variasi opasitas dari warna tema aktif, gunakan `color-mix(in s
 
 ## 4. Geometri, Radius, Spasi & Elevation
 
-### 4.1 Skala Sudut Membulat (*Border Radius*)
+### 4.1 Skala Sudut Membulat (_Border Radius_)
 
 Konsistensi bentuk di **Quiet Ivory** mengikuti tingkat kedekatan dan ukuran elemen:
 
-| Elemen | Nilai Radius | Kelas / Primitif |
-| :--- | :--- | :--- |
-| **Sampul Buku Fisik** | `3px 5px 5px 3px` | `.hr-cover` (kiri lebih tegas seperti punggung buku, kanan lebih halus) |
-| **Checkbox Kustom** | `5px` | `input[type="checkbox"]` |
-| **Item Daftar TOC & Mini Cover** | `6px` (`rounded-md`) | `TocTree` row, thumbnail sampul mini di `QuoteCardModal` |
-| **Tombol Segmented Aktif** | `7px` | `.hr-segment-btn` |
-| **Item Menu, List Buku & Halaman PDF** | `8px` (`rounded-lg`) | `.hr-menu-item`, `BookCard` (list), halaman `PdfCanvasViewer` |
-| **Input, Select & Segmented Track** | `10px` | `.hr-input`, `.hr-select`, `.hr-segment` |
-| **Menu, Card Inset & Sub-Kartu Sidebar** | `12px` (`rounded-xl`) | `.hr-menu`, `.hr-card-inset`, kartu pencarian/catatan/bookmark di sidebar, `BookCard` (card) |
-| **Kartu Konten Utama** | `14px`–`16px` (`rounded-2xl`) | `.hr-card`, KPI stats, note card di `NotesWorkspace`, Zen Focus Card |
-| **Popover & Modal Dialog** | `16px` (`rounded-2xl`) | `.hr-popover`, `CommandPalette`, `QuoteCardModal`, modal konflik `.hdz` |
-| **Rail Navigasi Kiri** | `0 999px 999px 0` | `.hr-nav-item` (rata tepi kiri, kapsul di kanan) |
-| **Tombol, Pill, Search Bar & Tab** | `999px` (`rounded-full`) | `.hr-btn-primary`, `.hr-btn-primary-sm`, `.hr-pill-btn`, `.hr-btn-ghost`, `.hr-icon-btn`, search pill, reader tab pill |
+| Elemen                                   | Nilai Radius                  | Kelas / Primitif                                                                                                                        |
+| :--------------------------------------- | :---------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------- |
+| **Sampul Buku Fisik**                    | `3px 5px 5px 3px`             | `.hr-cover` (kiri lebih tegas seperti punggung buku, kanan lebih halus)                                                                 |
+| **Checkbox Kustom**                      | `5px`                         | `input[type="checkbox"]`                                                                                                                |
+| **Item Daftar TOC & Mini Cover**         | `6px` (`rounded-md`)          | `TocTree` row, thumbnail sampul mini di `QuoteCardModal`, `BookMetadataModal`, `SendToKindleModal`                                      |
+| **Tombol Segmented Aktif**               | `7px`                         | `.hr-segment-btn`                                                                                                                       |
+| **Item Menu, List Buku & Halaman PDF**   | `8px` (`rounded-lg`)          | `.hr-menu-item`, `BookCard` (list), halaman `PdfCanvasViewer`                                                                           |
+| **Input, Select & Segmented Track**      | `10px`                        | `.hr-input`, `.hr-select`, `.hr-segment`                                                                                                |
+| **Menu, Card Inset & Sub-Kartu Sidebar** | `12px` (`rounded-xl`)         | `.hr-menu`, `.hr-card-inset`, kartu pencarian/catatan/bookmark di sidebar, kandidat metadata, daftar perangkat aktif, `BookCard` (card) |
+| **Kartu Konten Utama**                   | `14px`–`16px` (`rounded-2xl`) | `.hr-card`, KPI stats, kartu Cloud & Sinkronisasi, note card di `NotesWorkspace`, Zen Focus Card                                        |
+| **Popover & Modal Dialog**               | `16px` (`rounded-2xl`)        | `.hr-popover`, `CommandPalette`, `QuoteCardModal`, `BookMetadataModal`, `SendToKindleModal`, modal konflik `.hdz`                       |
+| **Rail Navigasi Kiri**                   | `0 999px 999px 0`             | `.hr-nav-item` (rata tepi kiri, kapsul di kanan)                                                                                        |
+| **Tombol, Pill, Search Bar & Tab**       | `999px` (`rounded-full`)      | `.hr-btn-primary`, `.hr-btn-primary-sm`, `.hr-pill-btn`, `.hr-btn-ghost`, `.hr-icon-btn`, search pill, reader tab pill                  |
 
 ### 4.2 Ritme Spasi & Dimensi Bar
 
@@ -148,7 +150,7 @@ Konsistensi bentuk di **Quiet Ivory** mengikuti tingkat kedekatan dan ukuran ele
   - Sidebar Pustaka: `w-60` (`240px`)
   - Sidebar Reader (TOC/Cari/Bookmark/Catatan): `w-68` (`272px`)
   - Inspector Tipografi (`Aa`): `w-80` (`320px`)
-  - Note Editor Drawer: `280px`–`640px` (*resizable*, default `352px`)
+  - Note Editor Drawer: `280px`–`640px` (_resizable_, default `352px`)
 - **Z-Index Layers**:
   - Reader Prose & Visual Highlights: `z-[1]`
   - PDF TextLayer: `z-[2]`
@@ -162,26 +164,26 @@ Konsistensi bentuk di **Quiet Ivory** mengikuti tingkat kedekatan dan ukuran ele
 
 ## 5. Katalog Primitif & Pola Interaksi
 
-### 5.1 Tombol (*Button Hierarchy*)
+### 5.1 Tombol (_Button Hierarchy_)
 
-| Primitif | Ukuran | Latar & Teks | Kapan Digunakan |
-| :--- | :--- | :--- | :--- |
-| **`.hr-btn-primary`** | `h: 38px`, `px: 18px`, `14px semibold` | `--hr-accent` / `--hr-accent-fg`, hover `--hr-accent-hover` | CTA utama layar (`Impor`, CTA empty-state pustaka, aksi konfirmasi modal utama). Maksimal 1–2 per layar. |
-| **`.hr-btn-primary-sm`** | `h: 32px`, `px: 14px`, `12.5px semibold` | `--hr-accent` / `--hr-accent-fg`, hover `--hr-accent-hover` | CTA utama di dalam panel padat, modal, atau inspector (`Simpan Catatan`, `Tambah Aturan`, `Unduh PNG`). |
-| **`.hr-pill-btn`** | `h: 32px`, `px: 13px`, `12.5px medium` | `--hr-surface` / `--hr-text-muted`, aktif `--hr-selected`, hover `--hr-hover` | Tombol kontrol kapsul sekunder (`Aa`, `Salin SVG`, `Tutup`, aksi export). |
-| **`.hr-btn-ghost`** | `h: 30px`, `px: 10px`, `12px medium` | `transparent` / `--hr-text-muted`, aktif `--hr-selected`, hover `--hr-hover` | Kontrol toolbar ringan (`← Pustaka`, `Fit Lebar`, `Fit Halaman`, `Tinta PDF`, `Ekspor`). |
-| **`.hr-icon-btn`** | `34×34px` (header `38px`, reader `32px`, mini `28px`) | `transparent` / `--hr-text-muted`, aktif `--hr-hover` / `--hr-text` | Tombol ikon tunggal berbentuk lingkaran sempurna (`PanelLeft`, `ArrowUpDown`, `Command`, `Sun/Moon`, `•••`, navigasi panah). |
+| Primitif                 | Ukuran                                                | Latar & Teks                                                                  | Kapan Digunakan                                                                                                                                                |
+| :----------------------- | :---------------------------------------------------- | :---------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`.hr-btn-primary`**    | `h: 38px`, `px: 18px`, `14px semibold`                | `--hr-accent` / `--hr-accent-fg`, hover `--hr-accent-hover`                   | CTA utama layar (`Impor`, CTA empty-state pustaka, aksi konfirmasi modal utama). Maksimal 1–2 per layar.                                                       |
+| **`.hr-btn-primary-sm`** | `h: 32px`, `px: 14px`, `12.5px semibold`              | `--hr-accent` / `--hr-accent-fg`, hover `--hr-accent-hover`                   | CTA utama di dalam panel padat, modal, atau inspector (`Simpan Catatan`, `Sinkronkan Sekarang`, `Masuk`, `Kirim ke Kindle`, `Terapkan Metadata`, `Unduh PNG`). |
+| **`.hr-pill-btn`**       | `h: 32px`, `px: 13px`, `12.5px medium`                | `--hr-surface` / `--hr-text-muted`, aktif `--hr-selected`, hover `--hr-hover` | Tombol kontrol kapsul sekunder (`Aa`, `Uji Koneksi`, `Salin SVG`, `Tutup`, aksi export).                                                                       |
+| **`.hr-btn-ghost`**      | `h: 30px`, `px: 10px`, `12px medium`                  | `transparent` / `--hr-text-muted`, aktif `--hr-selected`, hover `--hr-hover`  | Kontrol toolbar ringan (`← Pustaka`, `Fit Lebar`, `Fit Halaman`, `Tinta PDF`, `Ekspor`).                                                                       |
+| **`.hr-icon-btn`**       | `34×34px` (header `38px`, reader `32px`, mini `28px`) | `transparent` / `--hr-text-muted`, aktif `--hr-hover` / `--hr-text`           | Tombol ikon tunggal berbentuk lingkaran sempurna (`PanelLeft`, `Cloud`/`RefreshCw`, `ArrowUpDown`, `Command`, `Sun/Moon`, `•••`, navigasi panah).              |
 
 > Aturan bahaya: Gunakan atribut `data-danger="true"` pada `.hr-menu-item`, `.hr-pill-btn`, atau `.hr-btn-ghost` agar warna teks menjadi `var(--hr-red)` secara konsisten.
 
 ### 5.2 Navigasi & Segmented Control
 
 - **Rail Kiri (`.hr-nav-item`)**: Tinggi `40px`, radius kapsul hanya di sisi kanan (`0 999px 999px 0`). Item aktif memakai latar `var(--hr-selected)` dan `font-weight: 600` (tanpa garis aksen vertikal warna-warni di kiri).
-- **Segmented Control (`.hr-segment` + `.hr-segment-btn`)**: Jalur luar berlatar `var(--hr-bg)` (`padding: 3px`, `radius: 10px`), tombol dalam `h: 28px`, `radius: 7px`. Wajib digunakan untuk perpindahan mode atau sub-tab berjumlah 2–4 pilihan (`Isi | Cari | Bookmark | Catatan`, `Tema | Tata letak | Bantu | Aturan`, `Tunggal | Dua halaman | Gulir`, `Semua | Catatan | Sorotan | Bookmark`, rasio Quote Card, format ekspor).
+- **Segmented Control (`.hr-segment` + `.hr-segment-btn`)**: Jalur luar berlatar `var(--hr-bg)` (`padding: 3px`, `radius: 10px`), tombol dalam `h: 28px`, `radius: 7px`. Wajib digunakan untuk perpindahan mode atau sub-tab berjumlah 2–5 pilihan (`Isi | Cari | Bookmark | Catatan`, `Tema | Tata letak | Bantu | Aturan`, `Tunggal | Dua halaman | Gulir`, `Semua | Catatan | Sorotan | Bookmark`, mode masuk `Masuk | Daftar | Kode OTP | Reset`, target sinkronisasi `Lokal Saja | haread Cloud | WebDAV | S3 / R2 | Folder Lokal`, mode kirim `Gateway haread | SMTP Pribadi`, rasio Quote Card, format ekspor).
 
 ### 5.3 Kartu, Input & Kontrol Form
 
-- **`.hr-card` vs `.hr-card-inset`**: Gunakan `.hr-card` (`--hr-surface`, `radius: 14px`) di atas latar `--hr-bg`. Bila ada kartu bersarang atau area pratinjau di dalam panel yang berlatar `--hr-surface`, gunakan `.hr-card-inset` (`--hr-bg`, `radius: 12px`) agar kontras tonal tetap terjaga.
+- **`.hr-card` vs `.hr-card-inset`**: Gunakan `.hr-card` (`--hr-surface`, `radius: 14px`) di atas latar `--hr-bg`. Bila ada kartu bersarang, baris perangkat aktif, kandidat metadata, atau area pratinjau di dalam panel yang berlatar `--hr-surface`, gunakan `.hr-card-inset` (`--hr-bg`, `radius: 12px`) agar kontras tonal tetap terjaga.
 - **`.hr-input` & `.hr-select`**: Border `1px solid` halus, tidak menggunakan `ring` biru saat fokus; cukup ubah `border-color` ke `var(--hr-text-muted)`.
 - **Input Pencarian Kapsul**: Pencarian global di header (`h-10 rounded-full bg-[var(--hr-surface)]`) dan pencarian di sidebar (`h-8 rounded-full bg-[var(--hr-bg)]`) tampil bersih tanpa border kotak.
 - **Checkbox & Range Slider Kustom**:
@@ -195,8 +197,8 @@ Konsistensi bentuk di **Quiet Ivory** mengikuti tingkat kedekatan dan ukuran ele
 - **Modal Backdrop**: Overlay layar penuh `rgba(0, 0, 0, 0.55)`.
 - **Double-Ring Swatch Invariant**:
   Setiap swatch bulat/kotak untuk memilih warna (tema, kertas bacaan, warna highlight, grup kata, template kartu kutipan) **wajib** memakai efek cincin ganda via `boxShadow`:
-  - Aktif: `"0 0 0 2px var(--hr-elevated), 0 0 0 3.5px var(--hr-text)"` *(sesuaikan warna gap dalam dengan permukaan induknya, mis. `--hr-surface` atau `--hr-bg`)*
-  - Non-aktif: `"inset 0 0 0 1px var(--hr-border)"` *(atau `"inset 0 0 0 1px rgba(128,128,128,0.35)"` untuk palet pastel)*
+  - Aktif: `"0 0 0 2px var(--hr-elevated), 0 0 0 3.5px var(--hr-text)"` _(sesuaikan warna gap dalam dengan permukaan induknya, mis. `--hr-surface` atau `--hr-bg`)_
+  - Non-aktif: `"inset 0 0 0 1px var(--hr-border)"` _(atau `"inset 0 0 0 1px rgba(128,128,128,0.35)"` untuk palet pastel)_
 
 ---
 
@@ -204,42 +206,58 @@ Konsistensi bentuk di **Quiet Ivory** mengikuti tingkat kedekatan dan ukuran ele
 
 ### 6.1 Pustaka Utama (`App.tsx` + `BookCard.tsx` + `EmptyCover.tsx`)
 
-- **Header**: Toggle sidebar (`38px`), wordmark `haread` serif italic (`26px`), pil tab buku terbuka (`Pustaka` + judul buku ringkas), search pill di tengah (`max-w-[420px]`), dan ikon `Urutkan`, `Palet Perintah`, `Tema` + tombol split-pill `Impor` di kanan.
+- **Header**: Toggle sidebar (`38px`), wordmark `haread` serif italic (`26px`), pil tab buku terbuka (`Pustaka` + judul buku ringkas), search pill di tengah (`max-w-[420px]`), tombol status & pemicu **Sinkronisasi** (`RefreshCw`/`Cloud` dengan titik status semantik `--hr-green` / `--hr-amber` bila perlu masuk ulang), dan ikon `Urutkan`, `Palet Perintah`, `Tema` + tombol split-pill `Impor` di kanan.
 - **Cover Grid (Default)**:
   - Grid responsif `repeat(auto-fill, minmax(coverSize, 1fr))` dengan `coverSize` `110px`–`230px` dan `gap: 30px 26px`.
   - Sampul `aspect-[2/3.05]` diletakkan langsung di atas `--hr-bg` tanpa kotak kartu. Memiliki guratan punggung kiri halus (`.hr-cover::after`) dan efek terangkat `translateY(-3px)` saat hover.
-  - Di bawah sampul hanya ada maksimal 2 blok informasi: judul (`line-clamp-2`) dan satu baris meta sunyi (`Baru` / `4.3%` / `Selesai` di kiri + tombol `•••` di kanan).
+  - Di bawah sampul hanya ada maksimal 2 blok informasi: judul (`line-clamp-2`) dan satu baris meta sunyi (`Baru` / `4.3%` / `Selesai` di kiri + tombol `•••` di kanan). Menu `•••` memuat aksi: `Buka Buku`, `Edit & Cari Metadata`, `Kirim ke Kindle`, `Tandai Selesai / Belum Dibaca`, `Favorit`, `Pindah ke Rak`, `Ekspor Paket .hdz`, dan `Hapus ke Sampah`.
 - **EmptyCover**: Bila sampul belum tersedia, render sampul tipografis dari 8 palet kertas/kain editorial (`#6d5443`, `#444f40`, `#4f4352`, `#2e2e32`, `#8b7050`, `#7b4540`, `#d8cfbd`, `#c4bdb0`) dengan garis pemisah tipis dan font Georgia Serif.
 - **Detailed Card & Compact List**: Gunakan hover tonal `hover:bg-[var(--hr-hover)]` dan progress bar monokrom tipis `h-[3px]` (`--hr-text-muted` di atas `--hr-border`).
 
-### 6.2 Ruang Baca (`ReaderWorkspace.tsx`, `TocTree.tsx`, `PdfCanvasViewer.tsx`, `ComicViewer.tsx`)
+### 6.2 Ruang Baca (`ReaderWorkspace.tsx`, `TocTree.tsx`, `PdfCanvasViewer.tsx`, `FixedDocumentViewer.tsx`, `ComicViewer.tsx`, `OcrPopoverControl.tsx`)
 
-- **Top Bar (`h-12`)**: Tombol ghost `← Pustaka`, ikon panel kiri, ikon pencarian buku, ikon bookmark (`--hr-amber` hanya saat halaman ditandai), info judul + bab ringkas, stepper halaman `tabular-nums`, dan pil `Aa`.
+- **Top Bar (`h-12`)**: Tombol ghost `← Pustaka`, ikon panel kiri, ikon pencarian buku (`Ctrl+F` aktif di seluruh format termasuk hasil OCR lokal), ikon bookmark (`--hr-amber` hanya saat halaman ditandai), tombol ikon **Kirim ke Kindle**, info judul + bab ringkas, stepper halaman `tabular-nums`, dan pil `Aa`.
 - **Single-Active TOC (`TocTree.tsx`)**: Hanya boleh ada **satu** node TOC aktif pada satu waktu. Node aktif memakai latar `--hr-selected`, teks `--hr-text`, dan `font-weight: 600` (tanpa garis aksen mencolok).
 - **Stage & Overlays**:
   - Pin catatan melayang memakai lingkaran `h-5 w-5 rounded-full` berlatar `--hr-elevated`, border warna sorotan catatan, dan ikon `var(--hr-text)`.
   - Pita bookmark di sudut kanan atas halaman memakai `--hr-accent` / `--hr-accent-fg` atau penanda sunyi.
   - Zen Focus Card dan Return Banner tampil sebagai permukaan melayang bersih (`rounded-2xl` / `rounded-full`).
-- **Fixed-Layout (PDF & Komik)**:
-  - Toolbar PDF memakai `h-11` dengan `.hr-segment` (`Tunggal | Dua halaman | Gulir`), `.hr-btn-ghost` untuk zoom/fit/tinta, dan kartu halaman PDF `rounded-lg bg-white shadow-lg` dengan border `--hr-border-subtle`.
+- **Fixed-Layout (PDF, XPS/OXPS, OFD, PPTX/PPT, DjVu & Komik)**:
+  - Toolbar sekunder memakai `h-11` dengan `.hr-segment` (`Tunggal | Dua halaman | Gulir`), `.hr-segment` perpindahan mode PDF (`Asli | Reflow`), `.hr-btn-ghost` / `.hr-pill-btn` untuk zoom/fit/tinta/**OCR Lokal**/**Catatan Pembicara**, dan kartu halaman `rounded-lg bg-white` dengan border `--hr-border-subtle`.
+  - **Popover OCR Lokal (`OcrPopoverControl.tsx`)**: Memakai `.hr-popover` dengan pemilih bahasa lokal, checkbox kustom Quiet Ivory global, bar progres batch + tombol **Batal**, dan tombol utama `.hr-btn-primary-sm` — tanpa aksen biru maupun istilah teknis internal.
+  - **Panel Catatan Pembicara (`FixedDocumentViewer.tsx`)**: Panel lipat tonal (`--hr-surface`, `border-t var(--hr-border-subtle)`) di bawah panggung slide untuk `PPTX`/`PPT`.
 
 ### 6.3 Sub-Halaman Workspace (`NotesWorkspace`, `StatsDashboard`, `SettingsPanel`, `QuoteCardModal`)
 
 - **Catatan & Sorotan (`NotesWorkspace.tsx`)**: Top bar menyatu dengan `.hr-segment` tipe anotasi, panel ekspor lipat di dalam `.hr-card`, pencarian kapsul, filter tag berbentuk pil, dan kartu catatan `.hr-card rounded-2xl`.
 - **Statistik Baca (`StatsDashboard.tsx`)**: 5 kartu KPI `.hr-card rounded-2xl` dengan angka `tabular-nums`, grafik batang/area SVG monokrom (`var(--hr-text)` dengan variasi opasitas), dan heatmap 4-tingkat tanpa border kasar.
-- **Pengaturan (`SettingsPanel.tsx`)**: Pemilih tema visual 3 kartu (`Obsidian Dark`, `Paper Light`, `Warm Sepia`) dengan pratinjau warna mini, bagian `.hr-card` terstruktur, preset pencarian web berbentuk kapsul, `<details>` lipat untuk *CSS Kustom (Lanjutan)*, dan informasi lokasi penyimpanan hanya di bagian diagnostik.
+- **Pengaturan (`SettingsPanel.tsx`)**: Pemilih tema visual 3 kartu (`Obsidian Dark`, `Paper Light`, `Warm Sepia`) dengan pratinjau warna mini, bagian `.hr-card` terstruktur, preset pencarian web berbentuk kapsul, `<details>` lipat untuk _CSS Kustom (Lanjutan)_, dan informasi lokasi penyimpanan hanya di bagian diagnostik.
 - **Studio Kartu Kutipan (`QuoteCardModal.tsx`)**: Modal `.hr-popover` dengan 5 palet editorial tenang (`Obsidian`, `Editorial`, `Sepia`, `Graphite`, `Sage` — nol gradien neon), `.hr-segment` rasio aspek (`1:1 | 4:5 | 16:9 | Auto`) dan skala PNG, serta tanda tangan `haread` serif italic.
+
+### 6.4 Cloud, Metadata & Pengiriman (`CloudSyncWorkspace`, `BookMetadataModal`, `SendToKindleModal`)
+
+- **Cloud & Sinkronisasi (`CloudSyncWorkspace.tsx`)**:
+  - Disusun dari kartu `.hr-card rounded-2xl` tanpa border berat dan nol aksen biru.
+  - **Kartu Akun & Perangkat**: `.hr-segment` mode (`Masuk | Daftar | Kode OTP | Reset`), banner non-destruktif `--hr-amber` saat sesi kedaluwarsa (`Perlu Masuk Ulang` tanpa menghapus data/konfigurasi), profil ringkas saat aktif, serta daftar perangkat aktif `.hr-card-inset` dengan tombol cabut sesi (`data-danger="true"`).
+  - **Kartu Target & Otomasi Sinkronisasi**: `.hr-segment` 5 target (`Lokal Saja | haread Cloud | WebDAV | S3 / R2 | Folder Lokal`), input rahasia dengan status tersimpan aman di Keyring (tidak pernah memaparkan password/secret ulang), tombol **Uji Koneksi** (`.hr-pill-btn`) & **Sinkronkan Sekarang** (`.hr-btn-primary-sm`), pilihan strategi konflik (`.hr-select`: `Terbaru Menang` / `Prioritaskan Lokal` / `Prioritaskan Cloud`), interval otomatis, serta laporan jumlah perubahan dengan `tabular-nums`.
+  - **Kartu SMTP Pribadi**: Konfigurasi opsional Gmail pengirim + App Password untuk pengiriman Kindle tanpa server Gateway.
+- **Edit & Cari Metadata (`BookMetadataModal.tsx`)**:
+  - Modal `.hr-popover rounded-2xl` dua kolom berisi form edit detail buku (`.hr-input`) + pratinjau sampul dan panel pencarian online berdasarkan ISBN, judul, atau penulis.
+  - Daftar kandidat disajikan dalam `.hr-card-inset rounded-xl` dengan sampul mini, badge sumber editorial netral, dan tombol `Terapkan` yang langsung memperbarui metadata serta mengunduh sampul tervalidasi secara lokal.
+- **Kirim ke Kindle (`SendToKindleModal.tsx`)**:
+  - Modal `.hr-popover rounded-2xl` berisi pratinjau buku + indikator ukuran terhadap batas `50 MB`, input alamat `@kindle.com` (beserta opsi simpan sebagai default), `.hr-segment` pemilihan jalur pengiriman (`Gateway haread | SMTP Pribadi`), dan umpan balik status semantik `--hr-green` / `--hr-red`.
 
 ---
 
 ## 7. Standar Copywriting & Kebersihan Bahasa
 
-| Konteks | Yang Dilarang | Standar **Quiet Ivory** |
-| :--- | :--- | :--- |
-| Placeholder / Loading | `Cari ... (SQLite FTS5)`, `Mencari di Rust...` | `Cari frasa di seluruh buku…`, `Mencari…` (elipsis tipografis `…`) |
-| Status Pustaka | `...diimpor ke LocalVault`, `...ke Trash` | `...diimpor ke perpustakaan.`, `Buku dipindahkan ke Sampah.` |
-| Penamaan Fitur | `Quote Card Studio`, `WAL-Safe Snapshot` | `Kartu Kutipan`, `Cadangan & Snapshot` / istilah pembaca yang wajar |
-| Tombol & Tab | Kata teknis internal (`Engine`, `Query`, `Index`) | Kata kerja pembaca langsung (`Impor`, `Buka`, `Isi`, `Cari`, `Catatan`, `Simpan`) |
+| Konteks               | Yang Dilarang                                          | Standar **Quiet Ivory**                                                                         |
+| :-------------------- | :----------------------------------------------------- | :---------------------------------------------------------------------------------------------- |
+| Placeholder / Loading | `Cari ... (SQLite FTS5)`, `Mencari di Rust...`         | `Cari frasa di seluruh buku…`, `Mencari…` (elipsis tipografis `…`)                              |
+| Status Pustaka        | `...diimpor ke LocalVault`, `...ke Trash`              | `...diimpor ke perpustakaan.`, `Buku dipindahkan ke Sampah.`                                    |
+| Penamaan Fitur        | `Quote Card Studio`, `WAL-Safe Snapshot`               | `Kartu Kutipan`, `Cadangan & Snapshot` / istilah pembaca yang wajar                             |
+| Status Sinkronisasi   | `Row-level LWW delta commit`, `Keyring secret missing` | `Tersinkron baru saja`, `Tersimpan aman di sistem`, `Perlu masuk ulang`                         |
+| Tombol & Tab          | Kata teknis internal (`Engine`, `Query`, `Index`)      | Kata kerja pembaca langsung (`Impor`, `Buka`, `Isi`, `Cari`, `Catatan`, `Simpan`, `Sinkronkan`) |
 
 ---
 
@@ -249,7 +267,7 @@ Setiap perubahan UI di **haread** wajib lolos pemeriksaan berikut sebelum diangg
 
 1. **Zero Synthetic Blue Check**: Tidak ada `#74ade8`, `#5c78e2`, `#38bdf8`, `accent-[...]`, atau warna biru aksen di chrome UI.
 2. **Zero Boxy Wireframe Cards**: Tidak ada `rounded border` kaku untuk membungkus sampul buku atau item navigasi/list.
-3. **Zero Monospace Readouts**: `.font-mono-hr` hanya muncul pada input kode CSS (`<textarea>`) dan blok kode isi buku—tidak pernah dipakai pada angka halaman, persentase, statistik, atau label pintasan.
+3. **Zero Monospace Readouts**: `.font-mono-hr` hanya muncul pada input kode CSS (`<textarea>`) dan blok kode isi buku—tidak pernah dipakai pada angka halaman, persentase, statistik, OTP, atau label pintasan.
 4. **Zero Technical Jargon**: Tidak ada string `SQLite`, `FTS5`, `LocalVault`, `Rust`, atau `WAL-Safe` di copy antarmuka pengguna (kecuali catatan teknis di luar UI).
 5. **Three-Theme Verification**: Setiap komponen baru terbaca jelas dan harmonis di ketiga tema: **Obsidian Dark**, **Paper Light**, dan **Warm Sepia**.
 6. **Brand Leak Check**: Nilai pemindaian nama merek pihak ketiga (sesuai daftar larangan di `AGENTS.md`) adalah `0` di seluruh file UI, CSS, dan dokumentasi.

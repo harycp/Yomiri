@@ -4,6 +4,7 @@ pub mod bookmarks_repo;
 pub mod exporter;
 pub mod migrations;
 pub mod notes_repo;
+pub mod ocr_repo;
 pub mod package_hdz;
 pub mod snapshot;
 pub mod stats_repo;
@@ -273,6 +274,11 @@ impl StorageEngine {
         let conn = self.lock_conn()?;
         conn.execute("DELETE FROM books_fts WHERE book_id = ?1", params![book_id])
             .map_err(|e| HareadError::StorageError(e.to_string()))?;
+        conn.execute(
+            "DELETE FROM ocr_pages_fts WHERE book_id = ?1",
+            params![book_id],
+        )
+        .map_err(|e| HareadError::StorageError(e.to_string()))?;
         conn.execute("DELETE FROM books WHERE id = ?1", params![book_id])
             .map_err(|e| HareadError::StorageError(e.to_string()))?;
         drop(conn);

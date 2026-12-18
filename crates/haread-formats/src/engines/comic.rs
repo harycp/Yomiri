@@ -1,9 +1,11 @@
-//! Native Rust Comic Archive (`CBZ` ZIP, `CBT` TAR, & `CB7` 7-Zip) Fixed-Layout document engine.
+//! Native pure-Rust Comic Archive (`CBZ` ZIP, `CBR` RAR 1.5–5 via `rar-reader`,
+//! `CBT` TAR, & `CB7` 7-Zip) Fixed-Layout document engine with magic-byte sniffing,
+//! `ComicInfo.xml` metadata extraction, O(1) TAR indexing, and solid-archive caching.
 
 use std::{
-    cmp::Ordering,
+    collections::HashMap,
     fs::File,
-    io::Read,
+    io::{BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -11,41 +13,141 @@ use std::{
 use haread_models::{
     BookFormat, BookMetadata, HareadError, HareadResult, LayoutMode, SectionInfo, TocNode,
 };
+use quick_xml::{Reader, events::Event};
 use zip::ZipArchive;
 
-use crate::{AssetBytes, BookDocument, RenderedPage, SectionPayload, sanitize::guess_mime_type};
+use crate::{
+    AssetBytes, BookDocument, RenderedPage, SectionPayload,
+    media_util::{natural_cmp, sniff_image_dimensions, sniff_image_mime},
+    sanitize::{decode_text_auto, guess_mime_type},
+};
+
+const MAX_SOLID_CACHE_BYTES: usize = 96 * 1024 * 1024;
+
+struct RarBacking {
+    archive: rar_reader::Archive<BufReader<File>>,
+    entry_indices: HashMap<String, usize>,
+    cache: HashMap<String, Vec<u8>>,
+    cached_bytes: usize,
+}
+
+struct SevenZBacking {
+    path: PathBuf,
+    cache: HashMap<String, Vec<u8>>,
+    cached_bytes: usize,
+}
+
+struct TarBacking {
+    path: PathBuf,
+    /// Map of archive entry name -> `(raw_data_offset, byte_size)` for O(1) page reads.
+    index: HashMap<String, (u64, u64)>,
+}
 
 enum ComicBacking {
     Zip(Mutex<ZipArchive<File>>),
-    Tar(PathBuf),
-    SevenZ(PathBuf),
+    Rar(Box<Mutex<RarBacking>>),
+    Tar(TarBacking),
+    SevenZ(Mutex<SevenZBacking>),
+}
+
+#[derive(Debug, Clone)]
+struct ComicEntryMeta {
+    name: String,
+    byte_size: u64,
 }
 
 pub struct ComicDocument {
     format: BookFormat,
     backing: ComicBacking,
-    page_entries: Vec<String>,
+    page_entries: Vec<ComicEntryMeta>,
     metadata: BookMetadata,
     toc: Vec<TocNode>,
     sections: Vec<SectionInfo>,
 }
 
+/// Sniffs real archive container magic bytes to handle renamed `.cbr`/`.cbz`/`.cb7`/`.cbt` files.
+fn sniff_comic_container(path: &Path, declared: BookFormat) -> HareadResult<BookFormat> {
+    let mut header = [0u8; 265];
+    let n = File::open(path)
+        .and_then(|mut f| f.read(&mut header))
+        .map_err(|e| HareadError::IoError(e.to_string()))?;
+    let bytes = &header[..n];
+
+    if bytes.starts_with(b"Rar!\x1a\x07") {
+        return Ok(BookFormat::Cbr);
+    }
+    if bytes.starts_with(&[0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C]) {
+        return Ok(BookFormat::Cb7);
+    }
+    if bytes.starts_with(b"PK\x03\x04")
+        || bytes.starts_with(b"PK\x05\x06")
+        || bytes.starts_with(b"PK\x07\x08")
+    {
+        return Ok(BookFormat::Cbz);
+    }
+    if bytes.len() >= 262 && &bytes[257..262] == b"ustar" {
+        return Ok(BookFormat::Cbt);
+    }
+    Ok(declared)
+}
+
 impl ComicDocument {
+    /// Opens any comic archive (`CBZ`, `CBR`, `CBT`, `CB7`), automatically matching real container magic bytes.
+    pub fn open_auto(path: &Path, declared: BookFormat) -> HareadResult<Self> {
+        let actual = sniff_comic_container(path, declared)?;
+        let mut doc = match actual {
+            BookFormat::Cbz => Self::open_cbz_raw(path)?,
+            BookFormat::Cbr => Self::open_cbr_raw(path)?,
+            BookFormat::Cbt => Self::open_cbt_raw(path)?,
+            BookFormat::Cb7 => Self::open_cb7_raw(path)?,
+            _ => Self::open_cbz_raw(path)?,
+        };
+        doc.format = declared;
+        Ok(doc)
+    }
+
     pub fn open_cbz(path: &Path) -> HareadResult<Self> {
+        Self::open_auto(path, BookFormat::Cbz)
+    }
+
+    pub fn open_cbr(path: &Path) -> HareadResult<Self> {
+        Self::open_auto(path, BookFormat::Cbr)
+    }
+
+    pub fn open_cbt(path: &Path) -> HareadResult<Self> {
+        Self::open_auto(path, BookFormat::Cbt)
+    }
+
+    pub fn open_cb7(path: &Path) -> HareadResult<Self> {
+        Self::open_auto(path, BookFormat::Cb7)
+    }
+
+    fn open_cbz_raw(path: &Path) -> HareadResult<Self> {
         let file = File::open(path).map_err(|e| HareadError::IoError(e.to_string()))?;
         let mut archive = ZipArchive::new(file)
-            .map_err(|e| HareadError::ParseError(format!("CBZ archive invalid: {e}")))?;
+            .map_err(|e| HareadError::ParseError(format!("Arsip CBZ tidak valid: {e}")))?;
 
         let mut pages = Vec::new();
+        let mut comic_info_xml: Option<Vec<u8>> = None;
+
         for i in 0..archive.len() {
-            if let Ok(entry) = archive.by_index(i)
+            if let Ok(mut entry) = archive.by_index(i)
                 && !entry.is_dir()
-                && is_supported_comic_image(entry.name())
             {
-                pages.push(entry.name().to_string());
+                let name = entry.name().to_string();
+                if is_comic_info_xml(&name) && comic_info_xml.is_none() {
+                    let mut buf = Vec::new();
+                    let _ = entry.read_to_end(&mut buf);
+                    comic_info_xml = Some(buf);
+                } else if is_supported_comic_image(&name) {
+                    pages.push(ComicEntryMeta {
+                        name,
+                        byte_size: entry.size(),
+                    });
+                }
             }
         }
-        pages.sort_by(|a, b| natural_cmp(a, b));
+        pages.sort_by(|a, b| natural_cmp(&a.name, &b.name));
 
         if pages.is_empty() {
             return Err(HareadError::ParseError(
@@ -58,27 +160,103 @@ impl ComicDocument {
             ComicBacking::Zip(Mutex::new(archive)),
             pages,
             path,
+            comic_info_xml.as_deref(),
         ))
     }
 
-    pub fn open_cbt(path: &Path) -> HareadResult<Self> {
+    fn open_cbr_raw(path: &Path) -> HareadResult<Self> {
+        let mut archive = rar_reader::Archive::open_path(path, rar_reader::Limits::default())
+            .map_err(|e| match e {
+                rar_reader::Error::Unsupported(
+                    rar_reader::Unsupported::EncryptedHeaders
+                    | rar_reader::Unsupported::EncryptedData,
+                ) => HareadError::EncryptedBook("Arsip CBR terkunci password".to_string()),
+                other => HareadError::ParseError(format!("Arsip CBR tidak valid: {other}")),
+            })?;
+
+        let mut pages = Vec::new();
+        let mut entry_indices = HashMap::new();
+        let mut comic_info_idx: Option<usize> = None;
+
+        for (idx, entry) in archive.entries().iter().enumerate() {
+            if !entry.is_file() {
+                continue;
+            }
+            let norm_name = entry.name.replace('\\', "/");
+            if is_comic_info_xml(&norm_name) && comic_info_idx.is_none() {
+                comic_info_idx = Some(idx);
+            } else if is_supported_comic_image(&norm_name) {
+                entry_indices.insert(norm_name.clone(), idx);
+                pages.push(ComicEntryMeta {
+                    name: norm_name,
+                    byte_size: entry.size,
+                });
+            }
+        }
+
+        pages.sort_by(|a, b| natural_cmp(&a.name, &b.name));
+        if pages.is_empty() {
+            return Err(HareadError::ParseError(
+                "Tidak ada halaman gambar ditemukan di dalam CBR".to_string(),
+            ));
+        }
+
+        let comic_info_xml = comic_info_idx.and_then(|idx| {
+            let mut out = Vec::new();
+            archive.extract(idx, &mut out).ok().map(|_| out)
+        });
+
+        let backing = ComicBacking::Rar(Box::new(Mutex::new(RarBacking {
+            archive,
+            entry_indices,
+            cache: HashMap::new(),
+            cached_bytes: 0,
+        })));
+
+        Ok(Self::build(
+            BookFormat::Cbr,
+            backing,
+            pages,
+            path,
+            comic_info_xml.as_deref(),
+        ))
+    }
+
+    fn open_cbt_raw(path: &Path) -> HareadResult<Self> {
         let file = File::open(path).map_err(|e| HareadError::IoError(e.to_string()))?;
         let mut archive = tar::Archive::new(file);
         let mut pages = Vec::new();
+        let mut index: HashMap<String, (u64, u64)> = HashMap::new();
+        let mut comic_info_xml: Option<Vec<u8>> = None;
 
         for entry in archive
             .entries()
-            .map_err(|e| HareadError::ParseError(format!("CBT archive invalid: {e}")))?
+            .map_err(|e| HareadError::ParseError(format!("Arsip CBT tidak valid: {e}")))?
         {
-            let entry = entry.map_err(|e| HareadError::IoError(e.to_string()))?;
-            if let Ok(p) = entry.path() {
-                let name = p.to_string_lossy().to_string();
-                if is_supported_comic_image(&name) {
-                    pages.push(name);
-                }
+            let mut entry = entry.map_err(|e| HareadError::IoError(e.to_string()))?;
+            if !entry.header().entry_type().is_file() {
+                continue;
+            }
+            let Ok(p) = entry.path() else {
+                continue;
+            };
+            let name = p.to_string_lossy().to_string();
+            let size = entry.size();
+            let offset = entry.raw_file_position();
+
+            if is_comic_info_xml(&name) && comic_info_xml.is_none() {
+                let mut buf = Vec::with_capacity(usize::try_from(size).unwrap_or(0));
+                let _ = entry.read_to_end(&mut buf);
+                comic_info_xml = Some(buf);
+            } else if is_supported_comic_image(&name) {
+                index.insert(name.clone(), (offset, size));
+                pages.push(ComicEntryMeta {
+                    name,
+                    byte_size: size,
+                });
             }
         }
-        pages.sort_by(|a, b| natural_cmp(a, b));
+        pages.sort_by(|a, b| natural_cmp(&a.name, &b.name));
 
         if pages.is_empty() {
             return Err(HareadError::ParseError(
@@ -88,29 +266,45 @@ impl ComicDocument {
 
         Ok(Self::build(
             BookFormat::Cbt,
-            ComicBacking::Tar(path.to_path_buf()),
+            ComicBacking::Tar(TarBacking {
+                path: path.to_path_buf(),
+                index,
+            }),
             pages,
             path,
+            comic_info_xml.as_deref(),
         ))
     }
 
-    pub fn open_cb7(path: &Path) -> HareadResult<Self> {
+    fn open_cb7_raw(path: &Path) -> HareadResult<Self> {
         let file = File::open(path).map_err(|e| HareadError::IoError(e.to_string()))?;
         let len = file
             .metadata()
             .map_err(|e| HareadError::IoError(e.to_string()))?
             .len();
         let reader = sevenz_rust::SevenZReader::new(file, len, sevenz_rust::Password::empty())
-            .map_err(|e| HareadError::ParseError(format!("CB7 archive invalid: {e}")))?;
+            .map_err(|e| {
+                let msg = e.to_string();
+                if msg.to_ascii_lowercase().contains("password")
+                    || msg.to_ascii_lowercase().contains("encrypt")
+                {
+                    HareadError::EncryptedBook("Arsip CB7 terkunci password".to_string())
+                } else {
+                    HareadError::ParseError(format!("Arsip CB7 tidak valid: {msg}"))
+                }
+            })?;
 
-        let mut pages: Vec<String> = reader
+        let mut pages: Vec<ComicEntryMeta> = reader
             .archive()
             .files
             .iter()
             .filter(|f| !f.is_directory() && is_supported_comic_image(f.name()))
-            .map(|f| f.name().to_string())
+            .map(|f| ComicEntryMeta {
+                name: f.name().to_string(),
+                byte_size: f.size(),
+            })
             .collect();
-        pages.sort_by(|a, b| natural_cmp(a, b));
+        pages.sort_by(|a, b| natural_cmp(&a.name, &b.name));
 
         if pages.is_empty() {
             return Err(HareadError::ParseError(
@@ -120,19 +314,25 @@ impl ComicDocument {
 
         Ok(Self::build(
             BookFormat::Cb7,
-            ComicBacking::SevenZ(path.to_path_buf()),
+            ComicBacking::SevenZ(Mutex::new(SevenZBacking {
+                path: path.to_path_buf(),
+                cache: HashMap::new(),
+                cached_bytes: 0,
+            })),
             pages,
             path,
+            None,
         ))
     }
 
     fn build(
         format: BookFormat,
         backing: ComicBacking,
-        page_entries: Vec<String>,
+        page_entries: Vec<ComicEntryMeta>,
         path: &Path,
+        comic_info_xml: Option<&[u8]>,
     ) -> Self {
-        let title = path
+        let fallback_title = path
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("Untitled Comic")
@@ -141,12 +341,12 @@ impl ComicDocument {
         let sections: Vec<SectionInfo> = page_entries
             .iter()
             .enumerate()
-            .map(|(idx, name)| SectionInfo {
+            .map(|(idx, meta)| SectionInfo {
                 index: idx,
                 id: format!("page-{idx}"),
-                href: name.clone(),
+                href: meta.name.clone(),
                 title: Some(format!("Page {}", idx + 1)),
-                byte_size: 0,
+                byte_size: meta.byte_size,
             })
             .collect();
 
@@ -164,13 +364,17 @@ impl ComicDocument {
             })
             .collect();
 
-        let metadata = BookMetadata {
-            title,
+        let mut metadata = BookMetadata {
+            title: fallback_title,
             author: String::new(),
             page_count: u32::try_from(page_entries.len()).unwrap_or(0),
             layout: LayoutMode::Fixed,
             ..BookMetadata::default()
         };
+
+        if let Some(xml_bytes) = comic_info_xml {
+            apply_comic_info_xml(xml_bytes, &mut metadata);
+        }
 
         Self {
             format,
@@ -197,32 +401,58 @@ impl ComicDocument {
                     .map_err(|e| HareadError::IoError(e.to_string()))?;
                 Ok(buf)
             }
-            ComicBacking::Tar(path) => {
-                let file = File::open(path).map_err(|e| HareadError::IoError(e.to_string()))?;
-                let mut archive = tar::Archive::new(file);
-                for entry in archive
-                    .entries()
-                    .map_err(|e| HareadError::ParseError(e.to_string()))?
-                {
-                    let mut entry = entry.map_err(|e| HareadError::IoError(e.to_string()))?;
-                    if entry
-                        .path()
-                        .map(|p| p.to_string_lossy() == entry_name)
-                        .unwrap_or(false)
-                    {
-                        let mut buf = Vec::new();
-                        entry
-                            .read_to_end(&mut buf)
-                            .map_err(|e| HareadError::IoError(e.to_string()))?;
-                        return Ok(buf);
-                    }
+            ComicBacking::Rar(rar_mutex) => {
+                let mut guard = rar_mutex
+                    .lock()
+                    .map_err(|_| HareadError::ParseError("CBR archive mutex poisoned".into()))?;
+                if let Some(cached) = guard.cache.get(entry_name) {
+                    return Ok(cached.clone());
                 }
-                Err(HareadError::NotFound(format!(
-                    "Halaman komik tidak ditemukan: {entry_name}"
-                )))
+                let Some(&idx) = guard.entry_indices.get(entry_name) else {
+                    return Err(HareadError::NotFound(format!(
+                        "Halaman komik CBR tidak ditemukan: {entry_name}"
+                    )));
+                };
+                let mut buf = Vec::new();
+                guard.archive.extract(idx, &mut buf).map_err(|e| match e {
+                    rar_reader::Error::Unsupported(
+                        rar_reader::Unsupported::EncryptedData
+                        | rar_reader::Unsupported::EncryptedHeaders,
+                    ) => HareadError::EncryptedBook("Halaman CBR terenkripsi".to_string()),
+                    other => HareadError::ParseError(format!("Ekstraksi CBR gagal: {other}")),
+                })?;
+                if guard.cached_bytes.saturating_add(buf.len()) <= MAX_SOLID_CACHE_BYTES {
+                    guard.cached_bytes = guard.cached_bytes.saturating_add(buf.len());
+                    guard.cache.insert(entry_name.to_string(), buf.clone());
+                }
+                Ok(buf)
             }
-            ComicBacking::SevenZ(path) => {
-                let file = File::open(path).map_err(|e| HareadError::IoError(e.to_string()))?;
+            ComicBacking::Tar(tar_backing) => {
+                let Some(&(offset, size)) = tar_backing.index.get(entry_name) else {
+                    return Err(HareadError::NotFound(format!(
+                        "Halaman komik CBT tidak ditemukan: {entry_name}"
+                    )));
+                };
+                let mut file = File::open(&tar_backing.path)
+                    .map_err(|e| HareadError::IoError(e.to_string()))?;
+                file.seek(SeekFrom::Start(offset))
+                    .map_err(|e| HareadError::IoError(e.to_string()))?;
+                let mut buf = Vec::with_capacity(usize::try_from(size).unwrap_or(0));
+                file.take(size)
+                    .read_to_end(&mut buf)
+                    .map_err(|e| HareadError::IoError(e.to_string()))?;
+                Ok(buf)
+            }
+            ComicBacking::SevenZ(sz_mutex) => {
+                let mut guard = sz_mutex
+                    .lock()
+                    .map_err(|_| HareadError::ParseError("CB7 archive mutex poisoned".into()))?;
+                if let Some(cached) = guard.cache.get(entry_name) {
+                    return Ok(cached.clone());
+                }
+
+                let file =
+                    File::open(&guard.path).map_err(|e| HareadError::IoError(e.to_string()))?;
                 let len = file
                     .metadata()
                     .map_err(|e| HareadError::IoError(e.to_string()))?
@@ -232,24 +462,53 @@ impl ComicDocument {
                         .map_err(|e| HareadError::ParseError(e.to_string()))?;
 
                 let mut found: Option<Vec<u8>> = None;
+                let mut newly_cached: Vec<(String, Vec<u8>)> = Vec::new();
+                let mut budget_used = guard.cached_bytes;
+
                 reader
                     .for_each_entries(|entry, data_reader| {
-                        if entry.name() == entry_name {
+                        let name = entry.name().to_string();
+                        if name == entry_name {
                             let mut buf =
                                 Vec::with_capacity(usize::try_from(entry.size()).unwrap_or(0));
                             data_reader.read_to_end(&mut buf)?;
                             found = Some(buf);
+                            // Keep caching remaining entries in solid block if within budget? Stop early to stay fast!
                             return Ok(false);
+                        } else if !entry.is_directory()
+                            && is_supported_comic_image(&name)
+                            && budget_used
+                                .saturating_add(usize::try_from(entry.size()).unwrap_or(usize::MAX))
+                                <= MAX_SOLID_CACHE_BYTES
+                        {
+                            // While scanning forward past earlier entries in a solid 7z stream, capture them for free!
+                            let mut buf =
+                                Vec::with_capacity(usize::try_from(entry.size()).unwrap_or(0));
+                            if data_reader.read_to_end(&mut buf).is_ok() {
+                                budget_used = budget_used.saturating_add(buf.len());
+                                newly_cached.push((name, buf));
+                            }
                         }
                         Ok(true)
                     })
                     .map_err(|e| HareadError::ParseError(e.to_string()))?;
 
-                found.ok_or_else(|| {
-                    HareadError::NotFound(format!(
-                        "Halaman komik CB7 tidak ditemukan: {entry_name}"
-                    ))
-                })
+                for (k, v) in newly_cached {
+                    guard.cached_bytes = guard.cached_bytes.saturating_add(v.len());
+                    guard.cache.insert(k, v);
+                }
+
+                if let Some(bytes) = found {
+                    if guard.cached_bytes.saturating_add(bytes.len()) <= MAX_SOLID_CACHE_BYTES {
+                        guard.cached_bytes = guard.cached_bytes.saturating_add(bytes.len());
+                        guard.cache.insert(entry_name.to_string(), bytes.clone());
+                    }
+                    return Ok(bytes);
+                }
+
+                Err(HareadError::NotFound(format!(
+                    "Halaman komik CB7 tidak ditemukan: {entry_name}"
+                )))
             }
         }
     }
@@ -284,8 +543,11 @@ impl BookDocument for ComicDocument {
 
     fn load_asset(&self, path: &str) -> HareadResult<AssetBytes> {
         let data = self.read_page_bytes(path)?;
+        let mime = sniff_image_mime(&data)
+            .unwrap_or_else(|| guess_mime_type(path))
+            .to_string();
         Ok(AssetBytes {
-            mime_type: guess_mime_type(path).to_string(),
+            mime_type: mime,
             data,
         })
     }
@@ -295,12 +557,16 @@ impl BookDocument for ComicDocument {
             .page_entries
             .get(page)
             .ok_or_else(|| HareadError::NotFound(format!("Page {page} out of bounds")))?;
-        let image_bytes = self.read_page_bytes(entry)?;
+        let image_bytes = self.read_page_bytes(&entry.name)?;
+        let (width, height) = sniff_image_dimensions(&image_bytes).unwrap_or((0, 0));
+        let mime_type = sniff_image_mime(&image_bytes)
+            .unwrap_or_else(|| guess_mime_type(&entry.name))
+            .to_string();
         Ok(RenderedPage {
             page_index: page,
-            width: 0,
-            height: 0,
-            mime_type: guess_mime_type(entry).to_string(),
+            width,
+            height,
+            mime_type,
             image_bytes,
         })
     }
@@ -309,7 +575,7 @@ impl BookDocument for ComicDocument {
         let Some(first) = self.page_entries.first() else {
             return Ok(None);
         };
-        Ok(Some(self.load_asset(first)?))
+        Ok(Some(self.load_asset(&first.name)?))
     }
 
     fn extract_plain_text(&self, _section: usize) -> HareadResult<String> {
@@ -317,9 +583,72 @@ impl BookDocument for ComicDocument {
     }
 }
 
+fn is_comic_info_xml(name: &str) -> bool {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    base.eq_ignore_ascii_case("comicinfo.xml")
+}
+
+fn apply_comic_info_xml(bytes: &[u8], metadata: &mut BookMetadata) {
+    let (xml, _) = decode_text_auto(bytes);
+    let mut reader = Reader::from_str(&xml);
+    reader.config_mut().trim_text(true);
+    let mut buf = Vec::new();
+    let mut current_tag = String::new();
+    let mut year = String::new();
+    let mut month = String::new();
+    let mut day = String::new();
+    let mut authors = Vec::new();
+
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(e)) => {
+                current_tag = String::from_utf8_lossy(e.local_name().as_ref()).to_ascii_lowercase();
+            }
+            Ok(Event::End(_)) => current_tag.clear(),
+            Ok(Event::Text(t)) => {
+                let val = t
+                    .unescape()
+                    .map(|s| s.trim().to_string())
+                    .unwrap_or_default();
+                if val.is_empty() {
+                    continue;
+                }
+                match current_tag.as_str() {
+                    "title" => metadata.title = val,
+                    "series" if metadata.title.is_empty() => metadata.title = val,
+                    "writer" | "penciller" if !authors.contains(&val) => authors.push(val),
+                    "summary" => metadata.description = Some(val),
+                    "publisher" => metadata.publisher = Some(val),
+                    "languageiso" => metadata.language = Some(val),
+                    "genre" => metadata.subject = Some(val),
+                    "year" => year = val,
+                    "month" => month = val,
+                    "day" => day = val,
+                    _ => {}
+                }
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+
+    if !authors.is_empty() {
+        metadata.author = authors.join(", ");
+    }
+    if !year.is_empty() {
+        metadata.published_at = Some(match (month.is_empty(), day.is_empty()) {
+            (false, false) => format!("{year}-{month:0>2}-{day:0>2}"),
+            (false, true) => format!("{year}-{month:0>2}"),
+            _ => year,
+        });
+    }
+}
+
 fn is_supported_comic_image(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    if lower.contains("__macosx") || lower.rsplit('/').next().unwrap_or("").starts_with('.') {
+    let base = lower.rsplit(['/', '\\']).next().unwrap_or("");
+    if lower.contains("__macosx") || base.starts_with('.') {
         return false;
     }
     lower.ends_with(".jpg")
@@ -335,54 +664,6 @@ fn is_supported_comic_image(name: &str) -> bool {
         || lower.ends_with(".tiff")
 }
 
-/// Natural numeric sort so `page2.jpg` comes before `page10.jpg`.
-fn natural_cmp(a: &str, b: &str) -> Ordering {
-    let mut ai = a.chars().peekable();
-    let mut bi = b.chars().peekable();
-
-    loop {
-        match (ai.peek(), bi.peek()) {
-            (None, None) => return Ordering::Equal,
-            (None, Some(_)) => return Ordering::Less,
-            (Some(_), None) => return Ordering::Greater,
-            (Some(&ac), Some(&bc)) if ac.is_ascii_digit() && bc.is_ascii_digit() => {
-                let mut an = String::new();
-                while let Some(&c) = ai.peek() {
-                    if c.is_ascii_digit() {
-                        an.push(c);
-                        ai.next();
-                    } else {
-                        break;
-                    }
-                }
-                let mut bn = String::new();
-                while let Some(&c) = bi.peek() {
-                    if c.is_ascii_digit() {
-                        bn.push(c);
-                        bi.next();
-                    } else {
-                        break;
-                    }
-                }
-                let av = an.parse::<u128>().unwrap_or(0);
-                let bv = bn.parse::<u128>().unwrap_or(0);
-                let ord = av.cmp(&bv);
-                if ord != Ordering::Equal {
-                    return ord;
-                }
-            }
-            (Some(_), Some(_)) => {
-                let ac = ai.next().unwrap().to_ascii_lowercase();
-                let bc = bi.next().unwrap().to_ascii_lowercase();
-                let ord = ac.cmp(&bc);
-                if ord != Ordering::Equal {
-                    return ord;
-                }
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::io::Write;
@@ -393,26 +674,47 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sorts_cbz_pages_naturally_and_extracts_cover() {
+    fn sorts_cbz_pages_naturally_parses_comic_info_and_filters_macosx() {
         let tmp = NamedTempFile::new().unwrap();
         {
             let mut zip = ZipWriter::new(tmp.reopen().unwrap());
             let opts = SimpleFileOptions::default();
-            for name in ["page10.jpg", "page2.jpg", "page1.jpg"] {
+            let png_1x1: &[u8] = &[
+                0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, b'I', b'H',
+                b'D', b'R', 0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x00, 0x14, 0x08, 0x02, 0x00, 0x00,
+                0x00,
+            ];
+            zip.start_file("ComicInfo.xml", opts).unwrap();
+            zip.write_all(
+                br#"<ComicInfo><Title>Ksatria Malam</Title><Writer>Budi</Writer><Year>2025</Year></ComicInfo>"#,
+            )
+            .unwrap();
+            for name in [
+                "__MACOSX/._page1.png",
+                "ch1\\._hidden.png",
+                "ch1/page10.png",
+                "ch1/page2.png",
+                "ch1/page1.png",
+            ] {
                 zip.start_file(name, opts).unwrap();
-                zip.write_all(name.as_bytes()).unwrap();
+                zip.write_all(png_1x1).unwrap();
             }
             zip.finish().unwrap();
         }
 
-        let doc = ComicDocument::open_cbz(tmp.path()).expect("open cbz");
+        // Also test opening a ZIP disguised as `.cbr` (magic-byte container sniffing!)
+        let doc = ComicDocument::open_cbr(tmp.path()).expect("open disguised cbr");
         assert_eq!(doc.layout_mode(), LayoutMode::Fixed);
+        assert_eq!(doc.metadata().title, "Ksatria Malam");
+        assert_eq!(doc.metadata().author, "Budi");
         assert_eq!(doc.sections().len(), 3);
-        assert_eq!(doc.sections()[0].href, "page1.jpg");
-        assert_eq!(doc.sections()[1].href, "page2.jpg");
-        assert_eq!(doc.sections()[2].href, "page10.jpg");
+        assert_eq!(doc.sections()[0].href, "ch1/page1.png");
+        assert_eq!(doc.sections()[1].href, "ch1/page2.png");
+        assert_eq!(doc.sections()[2].href, "ch1/page10.png");
 
-        let cover = doc.extract_cover().unwrap().unwrap();
-        assert_eq!(cover.data, b"page1.jpg");
+        let rendered = doc.render_fixed_page(0, 1.0).unwrap();
+        assert_eq!(rendered.width, 10);
+        assert_eq!(rendered.height, 20);
+        assert_eq!(rendered.mime_type, "image/png");
     }
 }

@@ -1,12 +1,24 @@
-//! Format engine registry & unified `open_book` factory for Tier 1 formats.
+//! Format engine registry & unified `open_book` factory for Tier 1–3 formats.
 
+pub mod chm;
 pub mod comic;
+pub mod djvu;
+pub mod doc;
+pub mod docx;
 pub mod epub;
 pub mod fb2;
 pub mod html;
 pub mod markdown;
+pub mod mobi;
+pub mod ofd;
 pub mod pdf;
+pub mod ppt;
+pub mod pptx;
+pub mod rtf;
+pub mod slide_svg;
 pub mod txt;
+pub mod umd;
+pub mod xps;
 
 use std::{fs::File, io::Read, path::Path};
 
@@ -42,11 +54,24 @@ pub fn open_book(
         BookFormat::Mhtml => Ok(Box::new(html::HtmlDocument::open(path, BookFormat::Mhtml)?)),
         BookFormat::Fb2 => Ok(Box::new(fb2::Fb2Document::open(path)?)),
         BookFormat::Cbz => Ok(Box::new(comic::ComicDocument::open_cbz(path)?)),
+        BookFormat::Cbr => Ok(Box::new(comic::ComicDocument::open_cbr(path)?)),
         BookFormat::Cbt => Ok(Box::new(comic::ComicDocument::open_cbt(path)?)),
         BookFormat::Cb7 => Ok(Box::new(comic::ComicDocument::open_cb7(path)?)),
-        other => Err(HareadError::UnsupportedFormat(format!(
-            "Parser untuk format '{}' akan hadir pada Phase 4 (Tier 2/3)",
-            other.as_str()
-        ))),
+        BookFormat::Mobi | BookFormat::Azw | BookFormat::Azw3 => {
+            Ok(Box::new(mobi::MobiDocument::open(path, detected)?))
+        }
+        BookFormat::Docx => Ok(Box::new(docx::DocxDocument::open(path)?)),
+        BookFormat::Rtf => Ok(Box::new(rtf::RtfDocument::open(path)?)),
+        BookFormat::Umd => Ok(Box::new(umd::UmdDocument::open(path)?)),
+        BookFormat::Chm => Ok(Box::new(chm::ChmDocument::open(path)?)),
+        BookFormat::Xps | BookFormat::Oxps => Ok(Box::new(xps::XpsDocument::open(path, detected)?)),
+        BookFormat::Djvu => Ok(Box::new(djvu::DjvuDocument::open(path)?)),
+        BookFormat::Doc => Ok(Box::new(doc::DocDocument::open(path)?)),
+        BookFormat::Ofd => Ok(Box::new(ofd::OfdDocument::open(path)?)),
+        BookFormat::Pptx => Ok(Box::new(pptx::PptxDocument::open(path)?)),
+        BookFormat::Ppt => Ok(Box::new(ppt::PptDocument::open(path)?)),
+        BookFormat::Hdz => Err(HareadError::UnsupportedFormat(
+            "Paket arsip .hdz dibuka melalui menu Impor Paket Arsip di Pengaturan".to_string(),
+        )),
     }
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeftRight,
   BookOpen,
@@ -10,7 +10,14 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { buildHareadUrl } from "../../lib/tauri";
+import {
+  type OcrPageResult,
+  buildHareadUrl,
+  getOcrPage,
+  ocrBookPage,
+} from "../../lib/tauri";
+import { OcrPopoverControl } from "./OcrPopoverControl";
+import { OcrTextLayerOverlay } from "./OcrTextLayerOverlay";
 
 interface ComicViewerProps {
   bookId: string;
@@ -18,6 +25,7 @@ interface ComicViewerProps {
   totalPages: number;
   currentPage: number;
   onChangePage: (page: number) => void;
+  onStatus?: (msg: string) => void;
 }
 
 type ComicLayout = "single" | "double" | "webtoon";
@@ -39,18 +47,103 @@ function computeSpreadPages(
   return first + 1 < totalPages ? [first, first + 1] : [first];
 }
 
+interface ComicImageWithOcrProps {
+  src: string;
+  alt: string;
+  style: React.CSSProperties;
+  className?: string;
+  loading?: "lazy" | "eager";
+  ocrResult?: OcrPageResult | null;
+  showTextLayer: boolean;
+  showBoxes: boolean;
+  onClick?: (e: React.MouseEvent<HTMLImageElement>) => void;
+}
+
+function ComicImageWithOcr({
+  src,
+  alt,
+  style,
+  className = "",
+  loading,
+  ocrResult,
+  showTextLayer,
+  showBoxes,
+  onClick,
+}: ComicImageWithOcrProps) {
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const [dims, setDims] = useState({ w: 0, h: 0 });
+
+  const measure = useCallback(() => {
+    const el = imgRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      setDims({ w: Math.round(rect.width), h: Math.round(rect.height) });
+    }
+  }, []);
+
+  useEffect(() => {
+    const el = imgRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [measure]);
+
+  const handleImageClick = useCallback(
+    (e: React.MouseEvent<HTMLImageElement>) => {
+      const sel = window.getSelection()?.toString() ?? "";
+      if (sel.trim().length > 0) return;
+      onClick?.(e);
+    },
+    [onClick],
+  );
+
+  return (
+    <div className="relative inline-flex max-w-full items-center justify-center">
+      <img
+        ref={imgRef}
+        src={src}
+        alt={alt}
+        loading={loading}
+        onLoad={measure}
+        onClick={handleImageClick}
+        style={style}
+        className={className}
+        draggable={false}
+      />
+      {showTextLayer && ocrResult && dims.w > 0 && dims.h > 0 && (
+        <OcrTextLayerOverlay
+          ocrResult={ocrResult}
+          widthPx={dims.w}
+          heightPx={dims.h}
+          showBoxes={showBoxes}
+        />
+      )}
+    </div>
+  );
+}
+
 export function ComicViewer({
   bookId,
   protocolOrigin,
   totalPages,
   currentPage,
   onChangePage,
+  onStatus,
 }: ComicViewerProps) {
   const [layout, setLayout] = useState<ComicLayout>("single");
   const [fitMode, setFitMode] = useState<ComicFit>("height");
   const [zoomPct, setZoomPct] = useState<number>(100);
   const [startFromEven, setStartFromEven] = useState<boolean>(true);
   const [mangaRtl, setMangaRtl] = useState<boolean>(false);
+  const [ocrByPage, setOcrByPage] = useState<Record<number, OcrPageResult | null>>({});
+  const [showTextLayer, setShowTextLayer] = useState<boolean>(true);
+  const [showOcrBoxes, setShowOcrBoxes] = useState<boolean>(false);
+
+  useEffect(() => {
+    setOcrByPage({});
+  }, [bookId]);
 
   const pageUrl = useCallback(
     (idx: number) =>
@@ -61,6 +154,36 @@ export function ComicViewer({
   const spreadPages = useMemo(
     () => computeSpreadPages(currentPage, totalPages, startFromEven),
     [currentPage, totalPages, startFromEven],
+  );
+
+  // Load cached OCR for currently visible page(s)
+  useEffect(() => {
+    const targets = layout === "double" ? spreadPages : [currentPage];
+    let cancelled = false;
+    for (const pIdx of targets) {
+      if (pIdx < 0 || pIdx >= totalPages || ocrByPage[pIdx] !== undefined) {
+        continue;
+      }
+      void getOcrPage(bookId, pIdx)
+        .then((res) => {
+          if (!cancelled) {
+            setOcrByPage((prev) => ({ ...prev, [pIdx]: res }));
+          }
+        })
+        .catch(() => undefined);
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [bookId, currentPage, layout, ocrByPage, spreadPages, totalPages]);
+
+  const handleRecognizeComicPage = useCallback(
+    async (pageIdx: number, engine: string | null, lang: string | null) => {
+      const res = await ocrBookPage(bookId, pageIdx, engine, lang);
+      setOcrByPage((prev) => ({ ...prev, [pageIdx]: res }));
+      return res;
+    },
+    [bookId],
   );
 
   const stepPage = useCallback(
@@ -124,12 +247,12 @@ export function ComicViewer({
 
   const spreadImgStyle: React.CSSProperties =
     fitMode === "width"
-      ? { width: "49%", height: "auto" }
+      ? { width: "100%", height: "auto" }
       : fitMode === "height"
-        ? { maxHeight: "calc(100vh - 168px)", maxWidth: "49%" }
+        ? { maxHeight: "calc(100vh - 168px)", maxWidth: "100%" }
         : {
             maxHeight: `${Math.round(zoomPct * 0.84)}vh`,
-            maxWidth: "49%",
+            maxWidth: "100%",
           };
 
   return (
@@ -204,6 +327,20 @@ export function ComicViewer({
         </div>
 
         <div className="flex items-center gap-1.5">
+          <OcrPopoverControl
+            bookId={bookId}
+            currentPage={currentPage}
+            totalPages={totalPages}
+            currentPageOcr={ocrByPage[currentPage] ?? null}
+            showTextLayer={showTextLayer}
+            onToggleTextLayer={setShowTextLayer}
+            showBoxes={showOcrBoxes}
+            onToggleBoxes={setShowOcrBoxes}
+            onRecognizePage={handleRecognizeComicPage}
+            onCacheCleared={() => setOcrByPage({})}
+            onStatus={onStatus}
+          />
+
           <button
             type="button"
             onClick={() => setFitMode("height")}
@@ -262,11 +399,14 @@ export function ComicViewer({
         {layout === "webtoon" ? (
           <div className="mx-auto flex max-w-4xl flex-col items-center gap-3">
             {Array.from({ length: totalPages }, (_, idx) => (
-              <img
+              <ComicImageWithOcr
                 key={idx}
                 src={pageUrl(idx)}
-                alt={`Page ${idx + 1}`}
+                alt={`Halaman ${idx + 1}`}
                 loading="lazy"
+                ocrResult={ocrByPage[idx]}
+                showTextLayer={showTextLayer}
+                showBoxes={showOcrBoxes}
                 onClick={() => onChangePage(idx)}
                 style={{
                   width: fitMode === "custom" ? `${zoomPct}%` : "100%",
@@ -283,24 +423,31 @@ export function ComicViewer({
             }`}
           >
             {spreadPages.map((pageIdx) => (
-              <img
-                key={pageIdx}
-                src={pageUrl(pageIdx)}
-                alt={`Page ${pageIdx + 1}`}
-                onClick={() => {
-                  const isFirst = pageIdx === spreadPages[0];
-                  stepPage(isFirst ? -1 : 1);
-                }}
-                style={spreadImgStyle}
-                className="cursor-pointer rounded-lg object-contain shadow-lg"
-              />
+              <div key={pageIdx} className="max-w-[49%]">
+                <ComicImageWithOcr
+                  src={pageUrl(pageIdx)}
+                  alt={`Halaman ${pageIdx + 1}`}
+                  ocrResult={ocrByPage[pageIdx]}
+                  showTextLayer={showTextLayer}
+                  showBoxes={showOcrBoxes}
+                  onClick={() => {
+                    const isFirst = pageIdx === spreadPages[0];
+                    stepPage(isFirst ? -1 : 1);
+                  }}
+                  style={spreadImgStyle}
+                  className="cursor-pointer rounded-lg object-contain shadow-lg"
+                />
+              </div>
             ))}
           </div>
         ) : (
           <div className="flex min-h-full items-center justify-center">
-            <img
+            <ComicImageWithOcr
               src={pageUrl(currentPage)}
-              alt={`Page ${currentPage + 1}`}
+              alt={`Halaman ${currentPage + 1}`}
+              ocrResult={ocrByPage[currentPage]}
+              showTextLayer={showTextLayer}
+              showBoxes={showOcrBoxes}
               onClick={(e) => {
                 const rect = e.currentTarget.getBoundingClientRect();
                 const clickedLeft = e.clientX - rect.left < rect.width / 2;

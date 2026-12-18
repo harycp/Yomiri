@@ -1,0 +1,742 @@
+//! Native 100% offline local OCR engine (Windows in-process WinRT `OcrEngine` + Tesseract CLI TSV).
+//!
+//! Guarantees:
+//! - Zero cloud upload, zero external servers, zero temporary disk files.
+//! - Input validation: non-empty, `<= 20 MiB`, strict PNG/JPEG/BMP/WebP/GIF magic-byte verification.
+//! - Concurrency capped via `tokio::sync::Semaphore(2)` to avoid saturating CPU/RAM during batch scans.
+//! - Exact word-level normalized (`0.0..=1.0`) bounding boxes for selectable text layers on scanned
+//!   PDFs, comic pages (CBZ/CBR/CBT/CB7), and DjVu pages.
+//! - CJK horizontal space cleaner removes ONLY `[ \t]+` between two CJK characters while strictly
+//!   preserving `\n` line breaks and Latin word spacing.
+
+use std::{
+    collections::BTreeMap,
+    io::Write,
+    process::{Command, Stdio},
+    sync::OnceLock,
+};
+
+use chrono::Utc;
+use haread_models::{
+    HareadError, HareadResult, OcrCapabilities, OcrEngineInfo, OcrLangOption, OcrLine,
+    OcrPageResult, OcrWord,
+};
+use tokio::sync::Semaphore;
+
+const MAX_OCR_IMAGE_BYTES: usize = 20 * 1024 * 1024;
+const MAX_CONCURRENT_OCR_JOBS: usize = 2;
+
+fn ocr_semaphore() -> &'static Semaphore {
+    static SEM: OnceLock<Semaphore> = OnceLock::new();
+    SEM.get_or_init(|| Semaphore::new(MAX_CONCURRENT_OCR_JOBS))
+}
+
+/// Validates input image bytes before invoking any native OCR backend.
+pub fn validate_ocr_image_bytes(bytes: &[u8]) -> HareadResult<()> {
+    if bytes.is_empty() {
+        return Err(HareadError::ValidationError(
+            "Data gambar untuk OCR tidak boleh kosong".to_string(),
+        ));
+    }
+    if bytes.len() > MAX_OCR_IMAGE_BYTES {
+        return Err(HareadError::ValidationError(format!(
+            "Ukuran gambar OCR melebihi batas 20 MiB ({} byte)",
+            bytes.len()
+        )));
+    }
+    if !is_supported_image_magic(bytes) {
+        return Err(HareadError::ValidationError(
+            "Format gambar OCR tidak valid (harus PNG, JPEG, BMP, WebP, atau GIF)".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn is_supported_image_magic(bytes: &[u8]) -> bool {
+    bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A])
+        || bytes.starts_with(&[0xFF, 0xD8, 0xFF])
+        || bytes.starts_with(b"BM")
+        || bytes.starts_with(b"GIF87a")
+        || bytes.starts_with(b"GIF89a")
+        || (bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP")
+}
+
+/// Detects available local offline OCR backends and installed languages on this device.
+#[must_use]
+pub fn detect_ocr_capabilities() -> OcrCapabilities {
+    let mut engines = Vec::new();
+
+    #[cfg(target_os = "windows")]
+    {
+        let langs = winrt_ocr::list_installed_languages();
+        let available = !langs.is_empty();
+        engines.push(OcrEngineInfo {
+            id: "windows-ocr".to_string(),
+            label: "Windows OCR (Bawaan Sistem)".to_string(),
+            available,
+            offline: true,
+            languages: langs,
+        });
+    }
+
+    if let Some(tess_langs) = probe_tesseract_languages() {
+        engines.push(OcrEngineInfo {
+            id: "tesseract".to_string(),
+            label: "Tesseract OCR (Lokal)".to_string(),
+            available: true,
+            offline: true,
+            languages: tess_langs,
+        });
+    } else {
+        engines.push(OcrEngineInfo {
+            id: "tesseract".to_string(),
+            label: "Tesseract OCR (Belum terpasang)".to_string(),
+            available: false,
+            offline: true,
+            languages: Vec::new(),
+        });
+    }
+
+    let default_engine = engines.iter().find(|e| e.available).map(|e| e.id.clone());
+
+    let default_lang = engines
+        .iter()
+        .find(|e| e.available)
+        .and_then(|e| {
+            e.languages
+                .iter()
+                .find(|l| l.code.eq_ignore_ascii_case("id") || l.code.starts_with("id-"))
+                .or_else(|| {
+                    e.languages
+                        .iter()
+                        .find(|l| l.code.eq_ignore_ascii_case("en-US") || l.code == "eng")
+                })
+                .or_else(|| e.languages.first())
+                .map(|l| l.code.clone())
+        })
+        .unwrap_or_else(|| "auto".to_string());
+
+    OcrCapabilities {
+        engines,
+        default_engine,
+        default_lang,
+    }
+}
+
+/// Runs local offline OCR on raw image bytes (PNG/JPEG/BMP/WebP) with concurrency gating.
+pub async fn recognize_page_local(
+    book_id: String,
+    page_index: u32,
+    image_bytes: Vec<u8>,
+    preferred_engine: Option<String>,
+    lang: Option<String>,
+) -> HareadResult<OcrPageResult> {
+    validate_ocr_image_bytes(&image_bytes)?;
+    let _permit = ocr_semaphore()
+        .acquire()
+        .await
+        .map_err(|_| HareadError::ServiceError("Antrean OCR lokal tertutup".to_string()))?;
+
+    tokio::task::spawn_blocking(move || {
+        recognize_page_blocking(
+            book_id,
+            page_index,
+            &image_bytes,
+            preferred_engine.as_deref(),
+            lang.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| HareadError::ServiceError(format!("Worker OCR gagal dijalankan: {e}")))?
+}
+
+fn recognize_page_blocking(
+    book_id: String,
+    page_index: u32,
+    image_bytes: &[u8],
+    preferred_engine: Option<&str>,
+    lang: Option<&str>,
+) -> HareadResult<OcrPageResult> {
+    let clean_lang = lang
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto"));
+
+    let want_tesseract = preferred_engine.is_some_and(|e| e.eq_ignore_ascii_case("tesseract"));
+
+    if want_tesseract {
+        return run_tesseract_tsv(&book_id, page_index, image_bytes, clean_lang);
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        match winrt_ocr::recognize(&book_id, page_index, image_bytes, clean_lang) {
+            Ok(res) => Ok(res),
+            Err(win_err) => {
+                // Fallback to Tesseract if user didn't explicitly pin windows-ocr and Tesseract is available.
+                if preferred_engine.is_none() && probe_tesseract_languages().is_some() {
+                    return run_tesseract_tsv(&book_id, page_index, image_bytes, clean_lang);
+                }
+                Err(win_err)
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        if probe_tesseract_languages().is_some() {
+            return run_tesseract_tsv(&book_id, page_index, image_bytes, clean_lang);
+        }
+        Err(HareadError::ServiceError(
+            "Mesin OCR lokal belum tersedia. Pasang Tesseract OCR agar pemindaian offline dapat berjalan."
+                .to_string(),
+        ))
+    }
+}
+
+/// Removes horizontal spaces (`' '` / `'\t'`) strictly between two CJK characters while keeping
+/// newlines (`\n`) and Latin/Indonesian word spacing intact.
+#[must_use]
+pub fn clean_cjk_horizontal_spaces(input: &str) -> String {
+    let chars: Vec<char> = input.chars().collect();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0usize;
+    while i < chars.len() {
+        let ch = chars[i];
+        if (ch == ' ' || ch == '\t') && !out.is_empty() {
+            let prev_cjk = out.chars().last().is_some_and(is_cjk_char);
+            if prev_cjk {
+                let mut j = i + 1;
+                while j < chars.len() && (chars[j] == ' ' || chars[j] == '\t') {
+                    j += 1;
+                }
+                if j < chars.len() && is_cjk_char(chars[j]) {
+                    i = j;
+                    continue;
+                }
+            }
+        }
+        out.push(ch);
+        i += 1;
+    }
+    out
+}
+
+fn is_cjk_char(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x3000..=0x303F
+            | 0x3040..=0x309F
+            | 0x30A0..=0x30FF
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xAC00..=0xD7AF
+            | 0xF900..=0xFAFF
+            | 0xFF00..=0xFFEF
+    )
+}
+
+fn build_plain_text_from_lines(lines: &[OcrLine]) -> String {
+    lines
+        .iter()
+        .map(|l| clean_cjk_horizontal_spaces(&l.text))
+        .filter(|s| !s.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+// ============================================================================
+// Windows Native In-Process WinRT OCR (`Windows.Media.Ocr.OcrEngine`)
+// ============================================================================
+
+#[cfg(target_os = "windows")]
+mod winrt_ocr {
+    use std::sync::OnceLock;
+
+    use chrono::Utc;
+    use haread_models::{
+        HareadError, HareadResult, OcrLangOption, OcrLine, OcrPageResult, OcrWord,
+    };
+    use windows::{
+        Globalization::Language,
+        Graphics::Imaging::{BitmapDecoder, BitmapPixelFormat, SoftwareBitmap},
+        Media::Ocr::OcrEngine,
+        Storage::Streams::{DataWriter, InMemoryRandomAccessStream},
+        Win32::System::Com::CoIncrementMTAUsage,
+        core::HSTRING,
+    };
+
+    use super::{build_plain_text_from_lines, clean_cjk_horizontal_spaces};
+
+    /// Keeps the Windows Multi-Threaded Apartment alive for the lifetime of the process so
+    /// `windows-core`'s global WinRT `FactoryCache` pointers are never invalidated by MTA teardown.
+    fn ensure_winrt_mta() {
+        static MTA_READY: OnceLock<()> = OnceLock::new();
+        MTA_READY.get_or_init(|| {
+            // SAFETY: `CoIncrementMTAUsage` safely initializes and pins the process MTA.
+            let _ = unsafe { CoIncrementMTAUsage() };
+        });
+    }
+
+    pub fn list_installed_languages() -> Vec<OcrLangOption> {
+        ensure_winrt_mta();
+        let Ok(langs) = OcrEngine::AvailableRecognizerLanguages() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for lang in langs {
+            let Ok(tag) = lang.LanguageTag() else {
+                continue;
+            };
+            let label = lang
+                .DisplayName()
+                .map(|s| s.to_string())
+                .unwrap_or_else(|_| tag.to_string());
+            out.push(OcrLangOption {
+                code: tag.to_string(),
+                label,
+            });
+        }
+        out
+    }
+
+    pub fn recognize(
+        book_id: &str,
+        page_index: u32,
+        image_bytes: &[u8],
+        lang_tag: Option<&str>,
+    ) -> HareadResult<OcrPageResult> {
+        ensure_winrt_mta();
+
+        let (engine, effective_lang) = create_winrt_engine(lang_tag)?;
+
+        let stream = InMemoryRandomAccessStream::new()
+            .map_err(|e| HareadError::ServiceError(format!("WinRT stream gagal: {e}")))?;
+        let writer = DataWriter::CreateDataWriter(&stream)
+            .map_err(|e| HareadError::ServiceError(format!("WinRT DataWriter gagal: {e}")))?;
+        writer
+            .WriteBytes(image_bytes)
+            .map_err(|e| HareadError::ServiceError(format!("WinRT WriteBytes gagal: {e}")))?;
+        writer
+            .StoreAsync()
+            .map_err(|e| HareadError::ServiceError(format!("WinRT StoreAsync gagal: {e}")))?
+            .join()
+            .map_err(|e| HareadError::ServiceError(format!("WinRT StoreAsync wait gagal: {e}")))?;
+        writer
+            .FlushAsync()
+            .map_err(|e| HareadError::ServiceError(format!("WinRT FlushAsync gagal: {e}")))?
+            .join()
+            .map_err(|e| HareadError::ServiceError(format!("WinRT FlushAsync wait gagal: {e}")))?;
+        let _ = writer.DetachStream();
+        stream
+            .Seek(0)
+            .map_err(|e| HareadError::ServiceError(format!("WinRT Seek gagal: {e}")))?;
+
+        let decoder = BitmapDecoder::CreateAsync(&stream)
+            .map_err(|e| HareadError::ServiceError(format!("WinRT BitmapDecoder gagal: {e}")))?
+            .join()
+            .map_err(|e| HareadError::ServiceError(format!("Gagal mendekode gambar OCR: {e}")))?;
+        let raw_bmp = decoder
+            .GetSoftwareBitmapAsync()
+            .map_err(|e| HareadError::ServiceError(format!("GetSoftwareBitmap gagal: {e}")))?
+            .join()
+            .map_err(|e| HareadError::ServiceError(format!("Gagal membaca bitmap OCR: {e}")))?;
+
+        let bmp = SoftwareBitmap::Convert(&raw_bmp, BitmapPixelFormat::Bgra8).unwrap_or(raw_bmp);
+        let width = u32::try_from(bmp.PixelWidth().unwrap_or(1).max(1)).unwrap_or(1);
+        let height = u32::try_from(bmp.PixelHeight().unwrap_or(1).max(1)).unwrap_or(1);
+        let w_f = width as f32;
+        let h_f = height as f32;
+
+        let ocr_result = engine
+            .RecognizeAsync(&bmp)
+            .map_err(|e| HareadError::ServiceError(format!("WinRT RecognizeAsync gagal: {e}")))?
+            .join()
+            .map_err(|e| HareadError::ServiceError(format!("Pemindaian Windows OCR gagal: {e}")))?;
+
+        let mut lines = Vec::new();
+        if let Ok(win_lines) = ocr_result.Lines() {
+            for wline in win_lines {
+                let raw_text = wline.Text().map(|s| s.to_string()).unwrap_or_default();
+                let clean_line = clean_cjk_horizontal_spaces(&raw_text);
+                let mut words = Vec::new();
+                let mut min_x = f32::INFINITY;
+                let mut min_y = f32::INFINITY;
+                let mut max_x = 0.0f32;
+                let mut max_y = 0.0f32;
+
+                if let Ok(win_words) = wline.Words() {
+                    for word in win_words {
+                        let wtext = word.Text().map(|s| s.to_string()).unwrap_or_default();
+                        let Ok(rect) = word.BoundingRect() else {
+                            continue;
+                        };
+                        let x = (rect.X / w_f).clamp(0.0, 1.0);
+                        let y = (rect.Y / h_f).clamp(0.0, 1.0);
+                        let w = (rect.Width / w_f).clamp(0.0, 1.0);
+                        let h = (rect.Height / h_f).clamp(0.0, 1.0);
+                        min_x = min_x.min(x);
+                        min_y = min_y.min(y);
+                        max_x = max_x.max((x + w).min(1.0));
+                        max_y = max_y.max((y + h).min(1.0));
+                        words.push(OcrWord {
+                            text: wtext,
+                            x,
+                            y,
+                            w,
+                            h,
+                            confidence: 1.0,
+                        });
+                    }
+                }
+
+                let (lx, ly, lw, lh) = if min_x.is_finite() {
+                    (
+                        min_x,
+                        min_y,
+                        (max_x - min_x).max(0.0),
+                        (max_y - min_y).max(0.0),
+                    )
+                } else {
+                    (0.0, 0.0, 0.0, 0.0)
+                };
+
+                lines.push(OcrLine {
+                    text: clean_line,
+                    x: lx,
+                    y: ly,
+                    w: lw,
+                    h: lh,
+                    words,
+                });
+            }
+        }
+
+        let plain_text = build_plain_text_from_lines(&lines);
+        Ok(OcrPageResult {
+            book_id: book_id.to_string(),
+            page_index,
+            engine: "windows-ocr".to_string(),
+            lang: effective_lang,
+            width,
+            height,
+            plain_text,
+            lines,
+            updated_at: Utc::now(),
+        })
+    }
+
+    fn create_winrt_engine(lang_tag: Option<&str>) -> HareadResult<(OcrEngine, String)> {
+        if let Some(tag) = lang_tag
+            && let Ok(lang) = Language::CreateLanguage(&HSTRING::from(tag))
+            && OcrEngine::IsLanguageSupported(&lang).unwrap_or(false)
+            && let Ok(engine) = OcrEngine::TryCreateFromLanguage(&lang)
+        {
+            return Ok((engine, tag.to_string()));
+        }
+
+        if let Ok(engine) = OcrEngine::TryCreateFromUserProfileLanguages() {
+            let eff = engine
+                .RecognizerLanguage()
+                .and_then(|l| l.LanguageTag())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|_| "auto".to_string());
+            return Ok((engine, eff));
+        }
+
+        if let Ok(langs) = OcrEngine::AvailableRecognizerLanguages() {
+            for lang in langs {
+                if let Ok(engine) = OcrEngine::TryCreateFromLanguage(&lang) {
+                    let eff = lang
+                        .LanguageTag()
+                        .map(|s| s.to_string())
+                        .unwrap_or_else(|_| "auto".to_string());
+                    return Ok((engine, eff));
+                }
+            }
+        }
+
+        Err(HareadError::ServiceError(
+            "Tidak ada paket bahasa Windows OCR yang terpasang pada perangkat ini".to_string(),
+        ))
+    }
+}
+
+// ============================================================================
+// Tesseract CLI Stdin->TSV Backend (Zero Temp Files, Cross-Platform)
+// ============================================================================
+
+fn configure_hidden_command(cmd: &mut Command) {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = cmd;
+    }
+}
+
+fn probe_tesseract_languages() -> Option<Vec<OcrLangOption>> {
+    let mut cmd = Command::new("tesseract");
+    cmd.arg("--list-langs")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    configure_hidden_command(&mut cmd);
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let mut langs = Vec::new();
+    for line in stdout.lines().skip(1) {
+        let code = line.trim();
+        if code.is_empty() || code.eq_ignore_ascii_case("osd") {
+            continue;
+        }
+        langs.push(OcrLangOption {
+            code: code.to_string(),
+            label: format!("Tesseract ({code})"),
+        });
+    }
+    Some(langs)
+}
+
+fn run_tesseract_tsv(
+    book_id: &str,
+    page_index: u32,
+    image_bytes: &[u8],
+    lang: Option<&str>,
+) -> HareadResult<OcrPageResult> {
+    let eff_lang = lang
+        .filter(|s| {
+            s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '+' || c == '-')
+        })
+        .unwrap_or("eng");
+
+    let mut cmd = Command::new("tesseract");
+    cmd.args(["stdin", "stdout", "-l", eff_lang, "--psm", "3", "tsv"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    configure_hidden_command(&mut cmd);
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| HareadError::ServiceError(format!("Gagal menjalankan Tesseract OCR: {e}")))?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(image_bytes).map_err(|e| {
+            HareadError::ServiceError(format!("Gagal mengirim gambar ke Tesseract: {e}"))
+        })?;
+    }
+
+    let output = child
+        .wait_with_output()
+        .map_err(|e| HareadError::ServiceError(format!("Gagal membaca keluaran Tesseract: {e}")))?;
+    if !output.status.success() {
+        let err_msg = String::from_utf8_lossy(&output.stderr);
+        return Err(HareadError::ServiceError(format!(
+            "Tesseract OCR gagal: {}",
+            err_msg.trim()
+        )));
+    }
+
+    let tsv = String::from_utf8_lossy(&output.stdout);
+    let (width, height, lines) = parse_tesseract_tsv(&tsv);
+    let plain_text = build_plain_text_from_lines(&lines);
+
+    Ok(OcrPageResult {
+        book_id: book_id.to_string(),
+        page_index,
+        engine: "tesseract".to_string(),
+        lang: eff_lang.to_string(),
+        width,
+        height,
+        plain_text,
+        lines,
+        updated_at: Utc::now(),
+    })
+}
+
+/// Parses Tesseract TSV output into `(page_width, page_height, Vec<OcrLine>)` with normalized `0..1` boxes.
+#[must_use]
+pub fn parse_tesseract_tsv(tsv: &str) -> (u32, u32, Vec<OcrLine>) {
+    let mut page_w = 0u32;
+    let mut page_h = 0u32;
+
+    type LineKey = (u32, u32, u32);
+    type RawTsvWord = (String, f32, f32, f32, f32, f32);
+    let mut grouped: BTreeMap<LineKey, Vec<RawTsvWord>> = BTreeMap::new();
+
+    for line in tsv.lines().skip(1) {
+        let cols: Vec<&str> = line.split('\t').collect();
+        if cols.len() < 12 {
+            continue;
+        }
+        let level: u32 = cols[0].parse().unwrap_or(0);
+        let block: u32 = cols[2].parse().unwrap_or(0);
+        let par: u32 = cols[3].parse().unwrap_or(0);
+        let line_no: u32 = cols[4].parse().unwrap_or(0);
+        let left: f32 = cols[6].parse().unwrap_or(0.0);
+        let top: f32 = cols[7].parse().unwrap_or(0.0);
+        let w: f32 = cols[8].parse().unwrap_or(0.0);
+        let h: f32 = cols[9].parse().unwrap_or(0.0);
+        let conf: f32 = cols[10].parse().unwrap_or(0.0);
+        let text = cols[11].trim();
+
+        if level == 1 {
+            page_w = page_w.max(w.round().max(1.0) as u32);
+            page_h = page_h.max(h.round().max(1.0) as u32);
+            continue;
+        }
+        if level == 5 && !text.is_empty() {
+            page_w = page_w.max((left + w).ceil().max(1.0) as u32);
+            page_h = page_h.max((top + h).ceil().max(1.0) as u32);
+            grouped.entry((block, par, line_no)).or_default().push((
+                text.to_string(),
+                left,
+                top,
+                w,
+                h,
+                (conf / 100.0).clamp(0.0, 1.0),
+            ));
+        }
+    }
+
+    let w_f = page_w.max(1) as f32;
+    let h_f = page_h.max(1) as f32;
+    let mut lines = Vec::with_capacity(grouped.len());
+
+    for (_, raw_words) in grouped {
+        let mut min_x = f32::INFINITY;
+        let mut min_y = f32::INFINITY;
+        let mut max_x = 0.0f32;
+        let mut max_y = 0.0f32;
+        let mut words = Vec::with_capacity(raw_words.len());
+        let mut texts = Vec::with_capacity(raw_words.len());
+
+        for (text, left, top, w, h, confidence) in raw_words {
+            let nx = (left / w_f).clamp(0.0, 1.0);
+            let ny = (top / h_f).clamp(0.0, 1.0);
+            let nw = (w / w_f).clamp(0.0, 1.0);
+            let nh = (h / h_f).clamp(0.0, 1.0);
+            min_x = min_x.min(nx);
+            min_y = min_y.min(ny);
+            max_x = max_x.max((nx + nw).min(1.0));
+            max_y = max_y.max((ny + nh).min(1.0));
+            texts.push(text.clone());
+            words.push(OcrWord {
+                text,
+                x: nx,
+                y: ny,
+                w: nw,
+                h: nh,
+                confidence,
+            });
+        }
+
+        let joined = clean_cjk_horizontal_spaces(&texts.join(" "));
+        lines.push(OcrLine {
+            text: joined,
+            x: if min_x.is_finite() { min_x } else { 0.0 },
+            y: if min_y.is_finite() { min_y } else { 0.0 },
+            w: if min_x.is_finite() {
+                (max_x - min_x).max(0.0)
+            } else {
+                0.0
+            },
+            h: if min_y.is_finite() {
+                (max_y - min_y).max(0.0)
+            } else {
+                0.0
+            },
+            words,
+        });
+    }
+
+    (page_w, page_h, lines)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clean_cjk_horizontal_spaces_preserves_newlines_and_latin() {
+        let raw = "中 文 测 试\nHello world\n日 本 語\tテキスト";
+        let cleaned = clean_cjk_horizontal_spaces(raw);
+        assert_eq!(cleaned, "中文测试\nHello world\n日本語テキスト");
+    }
+
+    #[test]
+    fn rejects_invalid_or_empty_image_bytes() {
+        assert!(validate_ocr_image_bytes(&[]).is_err());
+        assert!(validate_ocr_image_bytes(b"not an image").is_err());
+        assert!(
+            validate_ocr_image_bytes(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]).is_ok()
+        );
+        assert!(validate_ocr_image_bytes(&[0xFF, 0xD8, 0xFF, 0xE0]).is_ok());
+    }
+
+    #[test]
+    fn parses_tesseract_tsv_into_normalized_boxes() {
+        let tsv = "\
+level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext
+1\t1\t0\t0\t0\t0\t0\t0\t1000\t2000\t-1\t
+5\t1\t1\t1\t1\t1\t100\t200\t200\t40\t96\tHalo
+5\t1\t1\t1\t1\t2\t320\t200\t250\t40\t94\tDunia";
+        let (w, h, lines) = parse_tesseract_tsv(tsv);
+        assert_eq!((w, h), (1000, 2000));
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].text, "Halo Dunia");
+        assert_eq!(lines[0].words.len(), 2);
+        assert!((lines[0].words[0].x - 0.1).abs() < 0.001);
+        assert!((lines[0].words[0].y - 0.1).abs() < 0.001);
+    }
+
+    #[tokio::test]
+    async fn probes_capabilities_and_executes_live_local_ocr_smoke_test() {
+        let caps = detect_ocr_capabilities();
+        assert!(!caps.engines.is_empty());
+
+        #[cfg(target_os = "windows")]
+        {
+            let win_engine = caps.engines.iter().find(|e| e.id == "windows-ocr").unwrap();
+            assert!(
+                win_engine.available,
+                "Expected Windows WinRT OCR engine to be available on Windows host"
+            );
+            // Minimal valid 16x16 white BMP (54-byte header + 1024-byte BGRA pixel rows)
+            let w: u32 = 16;
+            let h: u32 = 16;
+            let pixel_bytes = (w * h * 4) as usize;
+            let total_size = 54 + pixel_bytes;
+            let mut bmp = vec![0u8; total_size];
+            bmp[0..2].copy_from_slice(b"BM");
+            bmp[2..6].copy_from_slice(&(total_size as u32).to_le_bytes());
+            bmp[10..14].copy_from_slice(&(54u32).to_le_bytes());
+            bmp[14..18].copy_from_slice(&(40u32).to_le_bytes());
+            bmp[18..22].copy_from_slice(&(w as i32).to_le_bytes());
+            bmp[22..26].copy_from_slice(&(h as i32).to_le_bytes());
+            bmp[26..28].copy_from_slice(&(1u16).to_le_bytes());
+            bmp[28..30].copy_from_slice(&(32u16).to_le_bytes());
+            bmp[54..].fill(0xFF);
+
+            let res = recognize_page_local(
+                "smoke-book".to_string(),
+                0,
+                bmp,
+                Some("windows-ocr".to_string()),
+                None,
+            )
+            .await
+            .expect("Windows WinRT OCR should process a valid BMP cleanly");
+            assert_eq!(res.engine, "windows-ocr");
+            assert_eq!((res.width, res.height), (16, 16));
+        }
+    }
+}

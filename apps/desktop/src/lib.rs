@@ -14,14 +14,16 @@ use haread_formats::{BookSearchMatch, SectionPayload, md5_bytes_hex, render_note
 use haread_models::{
     AuthSessionStatus, Book, BookStyleOverride, Bookmark, ConnectionTestResult, CustomFont,
     HdzInspectReport, ImportReport, LoginPayload, LogoutPayload, MetadataCandidate,
-    MetadataSearchQuery, Note, NoteContentFormat, NoteFilter, PdfInkPage, ReadingProgress,
-    ReadingStatsSummary, RegisterPayload, ResetPasswordPayload, SendOtpPayload,
-    SendToKindlePayload, SendToKindleResult, Shelf, SnapshotInfo, SyncConfig, SyncConfigView,
-    SyncProviderKind, SyncReport, TextRule, UserDevice, UserSettings, VerifyOtpPayload,
+    MetadataSearchQuery, Note, NoteContentFormat, NoteFilter, OcrCapabilities, OcrPageResult,
+    PdfInkPage, ReadingProgress, ReadingStatsSummary, RegisterPayload, ResetPasswordPayload,
+    SendOtpPayload, SendToKindlePayload, SendToKindleResult, Shelf, SnapshotInfo, SyncConfig,
+    SyncConfigView, SyncProviderKind, SyncReport, TextRule, UserDevice, UserSettings,
+    VerifyOtpPayload,
 };
 use haread_services::{
     AiProviderPreset, ApiGatewayConfig, HareadApiClient, MetadataLookupRequest,
-    default_free_ai_presets, download_verified_cover_bytes, search_metadata_direct,
+    default_free_ai_presets, download_verified_cover_bytes, ocr as local_ocr,
+    search_metadata_direct,
 };
 use haread_storage::{HdzConflictPolicy, StorageEngine};
 use serde::{Deserialize, Serialize};
@@ -30,7 +32,8 @@ use tauri_plugin_dialog::DialogExt;
 
 use crate::{
     session::{
-        BookSessionPool, OpenedBookSession, default_protocol_origin, import_book_into_vault,
+        BookSessionPool, FixedPageMeta, OpenedBookSession, default_protocol_origin,
+        get_fixed_page_meta as load_fixed_page_meta, import_book_into_vault,
         load_rewritten_section, open_book_session, resolve_book_vault_path,
         save_book_cover_from_data_url, search_open_book,
     },
@@ -142,10 +145,12 @@ async fn pick_and_import_books(
         .file()
         .set_title("Import Buku ke haread")
         .add_filter(
-            "E-Books & Comics",
+            "E-Books, Dokumen & Komik",
             &[
-                "epub", "pdf", "cbz", "cbt", "cb7", "txt", "md", "markdown", "html", "htm",
-                "xhtml", "mhtml", "mht", "fb2", "hdz",
+                "epub", "pdf", "mobi", "prc", "azw", "azw3", "kf8", "docx", "doc", "rtf", "umd",
+                "chm", "xps", "oxps", "djvu", "djv", "ofd", "pptx", "ppt", "cbz", "cbr", "cbt",
+                "cb7", "txt", "md", "markdown", "html", "htm", "xhtml", "mhtml", "mht", "fb2",
+                "hdz",
             ],
         )
         .blocking_pick_files();
@@ -1435,6 +1440,141 @@ async fn send_to_kindle(
         .await
 }
 
+// =============================================================================
+// Phase 4 IPC Commands: Fixed-Layout Metadata & Native Local Offline OCR
+// =============================================================================
+
+#[tauri::command]
+fn get_fixed_page_meta(
+    state: State<'_, AppState>,
+    book_id: String,
+    page_index: usize,
+) -> Result<FixedPageMeta, String> {
+    load_fixed_page_meta(&state.storage, &state.pool, &book_id, page_index)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn get_ocr_capabilities() -> Result<OcrCapabilities, String> {
+    tauri::async_runtime::spawn_blocking(local_ocr::detect_ocr_capabilities)
+        .await
+        .map_err(|e| format!("Gagal mendeteksi mesin OCR lokal: {e}"))
+}
+
+#[tauri::command]
+fn get_ocr_page(
+    state: State<'_, AppState>,
+    book_id: String,
+    page_index: u32,
+) -> Result<Option<OcrPageResult>, String> {
+    state
+        .storage
+        .get_ocr_page(&book_id, page_index)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_ocr_book_pages(state: State<'_, AppState>, book_id: String) -> Result<Vec<u32>, String> {
+    state
+        .storage
+        .list_ocr_page_indices(&book_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn ocr_pdf_page_bytes(
+    state: State<'_, AppState>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<OcrPageResult, String> {
+    let headers = request.headers();
+    let book_id = headers
+        .get("x-book-id")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "Header x-book-id tidak ditemukan".to_string())?
+        .to_string();
+    let page_index: u32 = headers
+        .get("x-page-index")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse().ok())
+        .ok_or_else(|| "Header x-page-index tidak valid".to_string())?;
+    let engine = headers
+        .get("x-ocr-engine")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
+    let lang = headers
+        .get("x-ocr-lang")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
+
+    let bytes = match request.body() {
+        tauri::ipc::InvokeBody::Raw(raw) => raw.clone(),
+        tauri::ipc::InvokeBody::Json(_) => {
+            return Err("Body gambar OCR harus berupa binary raw bytes".to_string());
+        }
+    };
+
+    let result = local_ocr::recognize_page_local(book_id, page_index, bytes, engine, lang)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    state
+        .storage
+        .upsert_ocr_page(&result)
+        .map_err(|e| e.to_string())?;
+
+    Ok(result)
+}
+
+#[tauri::command]
+async fn ocr_book_page(
+    state: State<'_, AppState>,
+    book_id: String,
+    page_index: u32,
+    engine: Option<String>,
+    lang: Option<String>,
+) -> Result<OcrPageResult, String> {
+    let storage = Arc::clone(&state.storage);
+    let pool = Arc::clone(&state.pool);
+    let bid = book_id.clone();
+
+    let image_bytes = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<u8>, String> {
+        let doc = pool
+            .get_or_open(&storage, &bid)
+            .map_err(|e| e.to_string())?;
+        let rendered = doc
+            .render_fixed_page(page_index as usize, 1.0)
+            .map_err(|e| e.to_string())?;
+        Ok(rendered.image_bytes)
+    })
+    .await
+    .map_err(|e| format!("Gagal merender halaman untuk OCR: {e}"))??;
+
+    let result = local_ocr::recognize_page_local(book_id, page_index, image_bytes, engine, lang)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    state
+        .storage
+        .upsert_ocr_page(&result)
+        .map_err(|e| e.to_string())?;
+
+    Ok(result)
+}
+
+#[tauri::command]
+fn clear_book_ocr_cache(state: State<'_, AppState>, book_id: String) -> Result<usize, String> {
+    state
+        .storage
+        .clear_book_ocr(&book_id)
+        .map_err(|e| e.to_string())
+}
+
 fn resolve_default_vault_dir() -> PathBuf {
     if let Some(proj_dirs) = ProjectDirs::from("app", "haread", "haread") {
         proj_dirs.data_local_dir().join("vault")
@@ -1595,6 +1735,14 @@ pub fn run() {
             lookup_book_metadata,
             apply_book_metadata,
             send_to_kindle,
+            // Phase 4 IPC Commands
+            get_fixed_page_meta,
+            get_ocr_capabilities,
+            get_ocr_page,
+            list_ocr_book_pages,
+            ocr_pdf_page_bytes,
+            ocr_book_page,
+            clear_book_ocr_cache,
         ])
         .run(tauri::generate_context!())
         .expect("error while running haread desktop application");

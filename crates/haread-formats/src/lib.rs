@@ -1,13 +1,15 @@
 //! Unified `BookDocument` trait, magic-byte detector, fingerprinting, HTML/CSS sanitization,
 //! canonical EPUB CFI 1.1 engine, safe note preview renderer, streaming in-book search,
-//! and native Rust Tier 1 format engines
-//! (`EPUB`, `PDF`, `CBZ`, `CBT`, `CB7`, `TXT`, `MD`, `HTML`, `MHTML`, `FB2`).
+//! and native pure-Rust Tier 1–3 format engines
+//! (`EPUB`, `PDF`, `CBZ/CBR/CBT/CB7`, `TXT`, `MD`, `HTML/MHTML`, `FB2`,
+//! `MOBI/AZW/AZW3`, `DOCX`, `RTF`, `UMD`, `CHM`, `XPS/OXPS`, `DJVU`, `DOC`, `OFD`, `PPTX/PPT`).
 
 pub mod cfi;
 pub mod detector;
 pub mod engines;
 pub mod hash;
 pub mod markdown_render;
+pub mod media_util;
 pub mod sanitize;
 pub mod search;
 
@@ -44,7 +46,7 @@ pub struct AssetBytes {
     pub data: Vec<u8>,
 }
 
-/// Fixed-layout rendered page payload (PDF, Comic, DJVU, XPS, OFD, PPTX).
+/// Fixed-layout rendered page payload (PDF, Comic, DJVU, XPS, OFD, PPTX, PPT).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RenderedPage {
     pub page_index: usize,
@@ -53,6 +55,16 @@ pub struct RenderedPage {
     pub mime_type: String,
     /// Raw image/SVG bytes served via `haread://`.
     pub image_bytes: Vec<u8>,
+}
+
+/// Normalized `[0.0..1.0]` selectable text span on a fixed-layout page (DJVU text layer, etc.).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FixedTextSpan {
+    pub text: String,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
 }
 
 /// Unified trait implemented by every book format engine in `haread-formats`.
@@ -67,6 +79,21 @@ pub trait BookDocument: Send + Sync {
     fn render_fixed_page(&self, page: usize, scale: f32) -> HareadResult<RenderedPage>;
     fn extract_cover(&self) -> HareadResult<Option<AssetBytes>>;
     fn extract_plain_text(&self, section: usize) -> HareadResult<String>;
+
+    /// Per-page intrinsic `(width, height)` hints for fixed-layout virtualization & aspect ratios.
+    fn page_dimensions(&self) -> Vec<(u32, u32)> {
+        Vec::new()
+    }
+
+    /// Optional speaker notes or companion annotations for a slide/section (PPTX/PPT).
+    fn section_notes(&self, _index: usize) -> Option<String> {
+        None
+    }
+
+    /// Optional pre-extracted normalized `[0..1]` selectable text overlay for raster fixed pages (DJVU).
+    fn fixed_page_text_overlay(&self, _page: usize) -> Option<Vec<FixedTextSpan>> {
+        None
+    }
 }
 
 pub use cfi::{CfiPath, CfiStep, EpubCfi, compare_cfi_strings};

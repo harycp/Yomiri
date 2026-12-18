@@ -111,6 +111,72 @@ export interface OpenedBookSession {
   toc: TocNode[];
   sections: SectionInfo[];
   progress?: ReadingProgress | null;
+  page_dimensions?: [number, number][];
+}
+
+export interface FixedTextSpan {
+  text: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface FixedPageMeta {
+  pageIndex: number;
+  width?: number | null;
+  height?: number | null;
+  notes?: string | null;
+  textOverlay: FixedTextSpan[];
+}
+
+export interface OcrWord {
+  text: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  confidence: number;
+}
+
+export interface OcrLine {
+  text: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  words: OcrWord[];
+}
+
+export interface OcrPageResult {
+  bookId: string;
+  pageIndex: number;
+  engine: string;
+  lang: string;
+  width: number;
+  height: number;
+  plainText: string;
+  lines: OcrLine[];
+  updatedAt: string;
+}
+
+export interface OcrLangOption {
+  code: string;
+  label: string;
+}
+
+export interface OcrEngineInfo {
+  id: string;
+  label: string;
+  available: boolean;
+  offline: boolean;
+  languages: OcrLangOption[];
+}
+
+export interface OcrCapabilities {
+  engines: OcrEngineInfo[];
+  defaultEngine?: string | null;
+  defaultLang: string;
 }
 
 export interface Shelf {
@@ -1360,4 +1426,73 @@ export async function onAuthUpdated(
   return listen<AuthSessionStatus>("haread://auth-updated", (event) => {
     handler(event.payload);
   });
+}
+
+// =============================================================================
+// Phase 4 IPC Wrappers: Fixed-Layout Page Metadata & Native Local Offline OCR
+// =============================================================================
+
+export async function getFixedPageMeta(
+  bookId: string,
+  pageIndex: number,
+): Promise<FixedPageMeta> {
+  if (!isTauriRuntime()) {
+    return { pageIndex, width: null, height: null, notes: null, textOverlay: [] };
+  }
+  return invoke<FixedPageMeta>("get_fixed_page_meta", { bookId, pageIndex });
+}
+
+export async function getOcrCapabilities(): Promise<OcrCapabilities> {
+  if (!isTauriRuntime()) {
+    return { engines: [], defaultEngine: null, defaultLang: "auto" };
+  }
+  return invoke<OcrCapabilities>("get_ocr_capabilities");
+}
+
+export async function getOcrPage(
+  bookId: string,
+  pageIndex: number,
+): Promise<OcrPageResult | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<OcrPageResult | null>("get_ocr_page", { bookId, pageIndex });
+}
+
+export async function listOcrBookPages(bookId: string): Promise<number[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<number[]>("list_ocr_book_pages", { bookId });
+}
+
+export async function ocrPdfPageBytes(
+  bookId: string,
+  pageIndex: number,
+  pngBytes: Uint8Array,
+  engine?: string | null,
+  lang?: string | null,
+): Promise<OcrPageResult> {
+  const headers: Record<string, string> = {
+    "x-book-id": bookId,
+    "x-page-index": String(pageIndex),
+  };
+  if (engine) headers["x-ocr-engine"] = engine;
+  if (lang) headers["x-ocr-lang"] = lang;
+  return invoke<OcrPageResult>("ocr_pdf_page_bytes", pngBytes, { headers });
+}
+
+export async function ocrBookPage(
+  bookId: string,
+  pageIndex: number,
+  engine?: string | null,
+  lang?: string | null,
+): Promise<OcrPageResult> {
+  return invoke<OcrPageResult>("ocr_book_page", {
+    bookId,
+    pageIndex,
+    engine: engine ?? null,
+    lang: lang ?? null,
+  });
+}
+
+export async function clearBookOcrCache(bookId: string): Promise<number> {
+  if (!isTauriRuntime()) return 0;
+  return invoke<number>("clear_book_ocr_cache", { bookId });
 }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlignLeft,
   BookOpen,
   Columns2,
   FileText,
@@ -7,12 +8,17 @@ import {
   MessageSquare,
   MoveHorizontal,
   PenTool,
+  ScanText,
   ScrollText,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
 import * as pdfjsLib from "pdfjs-dist";
-import { loadPdfDocument, renderPdfCoverDataUrl } from "../../lib/pdfCoverGenerator";
+import { renderPdfCoverDataUrl } from "../../lib/pdfCoverGenerator";
+import {
+  acquirePdfDocument,
+  renderPdfPageToPngBytes,
+} from "../../lib/pdfDocumentCache";
 import {
   applyAdaptiveTextLayerGapBridging,
   capturePdfHighlightRange,
@@ -21,10 +27,15 @@ import {
 } from "../../lib/pdfInkEngine";
 import {
   type Note,
+  type OcrPageResult,
   type PdfHighlightRange,
   type TocNode,
+  getOcrPage,
+  ocrPdfPageBytes,
   saveBookCover,
 } from "../../lib/tauri";
+import { OcrPopoverControl } from "./OcrPopoverControl";
+import { OcrTextLayerOverlay } from "./OcrTextLayerOverlay";
 import { PdfInkLayer, type PdfInkLayerHandle } from "./PdfInkLayer";
 import {
   DEFAULT_INK_TOOL_STATE,
@@ -48,12 +59,14 @@ interface PdfCanvasViewerProps {
   currentPage: number; // 0-based index
   hasCover: boolean;
   notes?: Note[];
+  onSwitchToReflow?: () => void;
   onTotalPagesLoaded?: (total: number) => void;
   onOutlineLoaded?: (nodes: TocNode[]) => void;
   onChangePage?: (page: number) => void;
   onCoverSaved?: (coverHash: string) => void;
   onTextSelected?: (payload: PdfSelectionPayload) => void;
   onClickHighlightNote?: (note: Note) => void;
+  onStatus?: (msg: string) => void;
 }
 
 interface RawOutlineItem {
@@ -155,6 +168,10 @@ interface PdfPageSurfaceProps {
   onTextSelected?: (payload: PdfSelectionPayload) => void;
   onClickHighlightNote?: (note: Note) => void;
   onRenderState?: (rendering: boolean) => void;
+  ocrResult?: OcrPageResult | null;
+  showOcrLayer?: boolean;
+  showOcrBoxes?: boolean;
+  onScannedDetected?: (pageIndex: number, isScanned: boolean) => void;
 }
 
 function PdfPageSurface({
@@ -173,6 +190,10 @@ function PdfPageSurface({
   onTextSelected,
   onClickHighlightNote,
   onRenderState,
+  ocrResult,
+  showOcrLayer = true,
+  showOcrBoxes = false,
+  onScannedDetected,
 }: PdfPageSurfaceProps) {
   const pageIndex = pageNumber - 1;
   const wrapperRef = useRef<HTMLDivElement | null>(null);
@@ -276,6 +297,10 @@ function PdfPageSurface({
           if (!cancelled) {
             // Adaptive TextLayer line-height gap-bridging (applies on all OSes)
             applyAdaptiveTextLayerGapBridging(textContainer);
+            const nativeLen = (textContainer.textContent ?? "")
+              .replace(/\s+/g, "")
+              .length;
+            onScannedDetected?.(pageIndex, nativeLen < 12);
           }
         }
       })
@@ -339,7 +364,7 @@ function PdfPageSurface({
       if (!text) return;
 
     const range = sel.getRangeAt(0);
-    if (!textLayer.contains(range.commonAncestorContainer)) return;
+    if (!wrapper.contains(range.commonAncestorContainer)) return;
 
     const pdfRange = capturePdfHighlightRange(
       range,
@@ -429,9 +454,24 @@ function PdfPageSurface({
             onMouseUp={handleTextMouseUp}
             className="hr-pdf-text-layer"
             style={{
-              pointerEvents: inkToolState.tool === "read" ? "auto" : "none",
+              pointerEvents:
+                inkToolState.tool === "read" && !(showOcrLayer && ocrResult)
+                  ? "auto"
+                  : "none",
             }}
           />
+
+          {/* Local Offline OCR Selectable Text Overlay (for scanned PDF pages) */}
+          {showOcrLayer && ocrResult && inkToolState.tool === "read" && (
+            <div onMouseUp={handleTextMouseUp} className="absolute inset-0">
+              <OcrTextLayerOverlay
+                ocrResult={ocrResult}
+                widthPx={renderedSize.width}
+                heightPx={renderedSize.height}
+                showBoxes={showOcrBoxes}
+              />
+            </div>
+          )}
 
           {/* Interactive PDF Note Badges mounted in sibling z-[4] overlay above TextLayer */}
           {projectedHighlights.some((hl) => hl.badgePos) && (
@@ -495,12 +535,14 @@ export function PdfCanvasViewer({
   currentPage,
   hasCover,
   notes = [],
+  onSwitchToReflow,
   onTotalPagesLoaded,
   onOutlineLoaded,
   onChangePage,
   onCoverSaved,
   onTextSelected,
   onClickHighlightNote,
+  onStatus,
 }: PdfCanvasViewerProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const coverAttemptedRef = useRef<Set<string>>(new Set());
@@ -508,6 +550,11 @@ export function PdfCanvasViewer({
   const inkRefsMap = useRef<Map<number, PdfInkLayerHandle>>(new Map());
 
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
+  const [ocrByPage, setOcrByPage] = useState<Record<number, OcrPageResult | null>>({});
+  const [scannedByPage, setScannedByPage] = useState<Record<number, boolean>>({});
+  const [showOcrLayer, setShowOcrLayer] = useState<boolean>(true);
+  const [showOcrBoxes, setShowOcrBoxes] = useState<boolean>(false);
+  const [quickScanning, setQuickScanning] = useState<boolean>(false);
   const [baseSize, setBaseSize] = useState<{ width: number; height: number }>({
     width: 612,
     height: 792,
@@ -626,19 +673,21 @@ export function PdfCanvasViewer({
 
   useEffect(() => {
     let cancelled = false;
-    let loadedTask: { destroy: () => Promise<void> } | null = null;
+    let releaseDoc: (() => void) | null = null;
     setError(null);
     setPdfDoc(null);
+    setOcrByPage({});
+    setScannedByPage({});
 
     void (async () => {
       try {
-        const loaded = await loadPdfDocument(bookId, protocolOrigin);
+        const acquired = await acquirePdfDocument(bookId, protocolOrigin);
         if (cancelled) {
-          void loaded.task.destroy().catch(() => undefined);
+          acquired.release();
           return;
         }
-        loadedTask = loaded.task;
-        const doc = loaded.doc;
+        releaseDoc = acquired.release;
+        const doc = acquired.doc;
         setPdfDoc(doc);
         onTotalPagesLoaded?.(doc.numPages);
 
@@ -686,7 +735,7 @@ export function PdfCanvasViewer({
 
     return () => {
       cancelled = true;
-      if (loadedTask) void loadedTask.destroy().catch(() => undefined);
+      releaseDoc?.();
     };
   }, [
     bookId,
@@ -725,6 +774,68 @@ export function PdfCanvasViewer({
     () => computePdfSpreadPages(currentPage, totalPages, startFromEven),
     [currentPage, totalPages, startFromEven],
   );
+
+  // Load cached OCR results for currently visible PDF pages
+  useEffect(() => {
+    if (!pdfDoc) return;
+    const targets = layoutMode === "double" ? spreadPages : [currentPage];
+    let cancelled = false;
+    for (const pIdx of targets) {
+      if (pIdx < 0 || pIdx >= totalPages || ocrByPage[pIdx] !== undefined) {
+        continue;
+      }
+      void getOcrPage(bookId, pIdx)
+        .then((res) => {
+          if (!cancelled) {
+            setOcrByPage((prev) => ({ ...prev, [pIdx]: res }));
+          }
+        })
+        .catch(() => undefined);
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [bookId, currentPage, layoutMode, ocrByPage, pdfDoc, spreadPages, totalPages]);
+
+  const handleScannedDetected = useCallback(
+    (pageIdx: number, isScanned: boolean) => {
+      setScannedByPage((prev) =>
+        prev[pageIdx] === isScanned ? prev : { ...prev, [pageIdx]: isScanned },
+      );
+    },
+    [],
+  );
+
+  const handleRecognizePdfPage = useCallback(
+    async (pageIdx: number, engine: string | null, lang: string | null) => {
+      if (!pdfDoc) {
+        throw new Error("Dokumen PDF belum siap.");
+      }
+      const { bytes } = await renderPdfPageToPngBytes(pdfDoc, pageIdx + 1, 2.2);
+      const res = await ocrPdfPageBytes(bookId, pageIdx, bytes, engine, lang);
+      setOcrByPage((prev) => ({ ...prev, [pageIdx]: res }));
+      return res;
+    },
+    [bookId, pdfDoc],
+  );
+
+  const handleQuickScanCurrent = useCallback(async () => {
+    if (quickScanning) return;
+    setQuickScanning(true);
+    try {
+      const res = await handleRecognizePdfPage(currentPage, null, null);
+      setShowOcrLayer(true);
+      onStatus?.(
+        res.plainText.trim()
+          ? `OCR halaman ${currentPage + 1} selesai (${res.lines.length} baris dikenali).`
+          : `OCR halaman ${currentPage + 1} selesai, tidak ada teks terdeteksi.`,
+      );
+    } catch (err) {
+      onStatus?.(`Gagal menjalankan OCR lokal: ${String(err)}`);
+    } finally {
+      setQuickScanning(false);
+    }
+  }, [currentPage, handleRecognizePdfPage, onStatus, quickScanning]);
 
   useEffect(() => {
     if (layoutMode !== "double" || !onChangePage || totalPages <= 0) return;
@@ -883,6 +994,28 @@ export function PdfCanvasViewer({
             <span>Tinta PDF</span>
           </button>
 
+          {onSwitchToReflow && (
+            <div className="hr-segment ml-1" title="Pilih tampilan asli atau teks mengalir">
+              <button
+                type="button"
+                className="hr-segment-btn"
+                data-active={true}
+              >
+                <FileText className="h-3.5 w-3.5" />
+                <span>Asli</span>
+              </button>
+              <button
+                type="button"
+                onClick={onSwitchToReflow}
+                className="hr-segment-btn"
+                data-active={false}
+              >
+                <AlignLeft className="h-3.5 w-3.5" />
+                <span>Reflow</span>
+              </button>
+            </div>
+          )}
+
           {rendering && (
             <span
               className="ml-1 hidden text-[11px] xl:inline"
@@ -894,6 +1027,22 @@ export function PdfCanvasViewer({
         </div>
 
         <div className="flex items-center gap-1">
+          {totalPages > 0 && (
+            <OcrPopoverControl
+              bookId={bookId}
+              currentPage={currentPage}
+              totalPages={totalPages}
+              currentPageOcr={ocrByPage[currentPage] ?? null}
+              showTextLayer={showOcrLayer}
+              onToggleTextLayer={setShowOcrLayer}
+              showBoxes={showOcrBoxes}
+              onToggleBoxes={setShowOcrBoxes}
+              onRecognizePage={handleRecognizePdfPage}
+              onCacheCleared={() => setOcrByPage({})}
+              onStatus={onStatus}
+            />
+          )}
+
           <button
             type="button"
             onClick={() => setZoomMode("fit-width")}
@@ -972,6 +1121,34 @@ export function PdfCanvasViewer({
         onScroll={layoutMode === "scroll" ? handleContinuousScroll : undefined}
         className="flex flex-1 flex-col items-center overflow-auto p-6"
       >
+        {scannedByPage[currentPage] && !ocrByPage[currentPage] && pdfDoc && (
+          <div
+            className="mb-3 flex items-center gap-2.5 rounded-full border px-3.5 py-1.5 text-[11px]"
+            style={{
+              backgroundColor: "var(--hr-surface)",
+              borderColor: "var(--hr-border-subtle)",
+              color: "var(--hr-text-muted)",
+            }}
+          >
+            <ScanText className="h-3.5 w-3.5 shrink-0" />
+            <span>
+              Halaman {currentPage + 1} tampak berupa gambar pindaian.
+            </span>
+            <button
+              type="button"
+              disabled={quickScanning}
+              onClick={() => void handleQuickScanCurrent()}
+              className="rounded-full px-2.5 py-0.5 font-medium transition-colors hover:bg-[var(--hr-hover)] disabled:opacity-45"
+              style={{
+                backgroundColor: "var(--hr-bg)",
+                color: "var(--hr-text)",
+              }}
+            >
+              {quickScanning ? "Memindai…" : "Jalankan OCR Lokal"}
+            </button>
+          </div>
+        )}
+
         {error ? (
           <div
             className="hr-card rounded-2xl px-5 py-4 text-xs"
@@ -1005,6 +1182,10 @@ export function PdfCanvasViewer({
                 onHistoryChange={handleHistoryChange}
                 onTextSelected={onTextSelected}
                 onClickHighlightNote={onClickHighlightNote}
+                ocrResult={ocrByPage[idx]}
+                showOcrLayer={showOcrLayer}
+                showOcrBoxes={showOcrBoxes}
+                onScannedDetected={handleScannedDetected}
               />
             ))}
           </div>
@@ -1027,6 +1208,10 @@ export function PdfCanvasViewer({
                 onTextSelected={onTextSelected}
                 onClickHighlightNote={onClickHighlightNote}
                 onRenderState={setRendering}
+                ocrResult={ocrByPage[pageIdx]}
+                showOcrLayer={showOcrLayer}
+                showOcrBoxes={showOcrBoxes}
+                onScannedDetected={handleScannedDetected}
               />
             ))}
           </div>
@@ -1046,6 +1231,10 @@ export function PdfCanvasViewer({
             onTextSelected={onTextSelected}
             onClickHighlightNote={onClickHighlightNote}
             onRenderState={setRendering}
+            ocrResult={ocrByPage[currentPage]}
+            showOcrLayer={showOcrLayer}
+            showOcrBoxes={showOcrBoxes}
+            onScannedDetected={handleScannedDetected}
           />
         )}
       </div>

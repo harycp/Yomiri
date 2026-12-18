@@ -7,14 +7,17 @@ import {
   useState,
 } from "react";
 import {
+  AlignLeft,
   ArrowLeft,
   Bookmark as BookmarkIcon,
   ChevronLeft,
   ChevronRight,
+  FileText,
   Highlighter,
   ListTree,
   MessageSquare,
   RotateCcw,
+  ScanText,
   Search,
   Send,
   SlidersHorizontal,
@@ -25,6 +28,15 @@ import {
   type ExtractedFootnote,
   tryExtractFootnote,
 } from "../../lib/footnoteEngine";
+import {
+  acquirePdfDocument,
+  renderPdfPageToPngBytes,
+} from "../../lib/pdfDocumentCache";
+import {
+  type PdfReflowDocumentProfile,
+  analyzePdfDocumentProfile,
+  reflowPdfPage,
+} from "../../lib/pdfReflowEngine";
 import {
   type NoteBadgePin,
   type ResolvedHighlightEntry,
@@ -76,9 +88,11 @@ import {
   deleteTextRule,
   getBookSection,
   getBookStyleOverride,
+  getOcrPage,
   listBookmarks,
   listNotes,
   listTextRules,
+  ocrPdfPageBytes,
   pickAndImportFont,
   saveBookStyleOverride,
   searchInBook,
@@ -88,6 +102,7 @@ import {
 import { type OpenBookTab, useHareadStore } from "../../store/useHareadStore";
 import { type QuoteCardData, QuoteCardModal } from "../library/QuoteCardModal";
 import { ComicViewer } from "./ComicViewer";
+import { FixedDocumentViewer } from "./FixedDocumentViewer";
 import { FootnotePopover } from "./FootnotePopover";
 import { NoteEditorDrawer } from "./NoteEditorDrawer";
 import { PdfCanvasViewer, type PdfSelectionPayload } from "./PdfCanvasViewer";
@@ -185,6 +200,16 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   const [sectionError, setSectionError] = useState<string | null>(null);
   const [pdfPageCount, setPdfPageCount] = useState<number | null>(null);
   const [pdfOutline, setPdfOutline] = useState<TocNode[] | null>(null);
+  const [pdfViewMode, setPdfViewMode] = useState<"fixed" | "reflow">("fixed");
+  const [pdfReflowMeta, setPdfReflowMeta] = useState<{
+    isScannedLikely: boolean;
+    usedOcr: boolean;
+    scanning: boolean;
+  }>({ isScannedLikely: false, usedOcr: false, scanning: false });
+  const [pdfReflowTick, setPdfReflowTick] = useState(0);
+  const pdfProfileCacheRef = useRef<Map<string, PdfReflowDocumentProfile>>(
+    new Map(),
+  );
 
   // In-book search state
   const [searchInput, setSearchInput] = useState("");
@@ -261,8 +286,27 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   const { session, currentSection, bookId, pendingJump } = tab;
   const format = session.book.format.toLowerCase();
   const isPdf = format === "pdf";
-  const isComic = format === "cbz" || format === "cbt" || format === "cb7";
-  const isReflowable = !isPdf && !isComic;
+  const isPdfReflow = isPdf && pdfViewMode === "reflow";
+  const isComic =
+    format === "cbz" ||
+    format === "cbr" ||
+    format === "cbt" ||
+    format === "cb7" ||
+    ((format === "umd" || format === "azw3" || format === "mobi") &&
+      session.layout === "fixed");
+  const isFixedDoc =
+    format === "xps" ||
+    format === "oxps" ||
+    format === "ofd" ||
+    format === "pptx" ||
+    format === "ppt" ||
+    format === "djvu";
+  const isReflowable = (!isPdf && !isComic && !isFixedDoc) || isPdfReflow;
+
+  useEffect(() => {
+    setPdfViewMode("fixed");
+    setPdfReflowMeta({ isScannedLikely: false, usedOcr: false, scanning: false });
+  }, [bookId]);
 
   // Merge effective typography: global + per-book sparse override when enabled
   const typography: ReaderTypography = useMemo(() => {
@@ -732,13 +776,71 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     totalUnits,
   ]);
 
-  // Load reflowable section HTML + scoped CSS from Rust via IPC
+  // Load reflowable section HTML + scoped CSS (or spatial PDF Reflow HTML when PDF is in Reflow mode)
   useEffect(() => {
     if (!isReflowable) return;
     let cancelled = false;
+    let releasePdf: (() => void) | null = null;
     setLoadingSection(true);
     setSectionError(null);
     setNeedsTailSpacer(false);
+
+    if (isPdfReflow) {
+      void (async () => {
+        try {
+          const acquired = await acquirePdfDocument(bookId, protocolOrigin);
+          if (cancelled) {
+            acquired.release();
+            return;
+          }
+          releasePdf = acquired.release;
+          setPdfPageCount(acquired.doc.numPages);
+
+          let profile = pdfProfileCacheRef.current.get(bookId);
+          if (!profile) {
+            profile = await analyzePdfDocumentProfile(acquired.doc);
+            pdfProfileCacheRef.current.set(bookId, profile);
+          }
+
+          const cachedOcr = await getOcrPage(bookId, currentSection).catch(
+            () => null,
+          );
+          const reflowed = await reflowPdfPage(
+            acquired.doc,
+            currentSection,
+            profile,
+            cachedOcr,
+          );
+          if (cancelled) return;
+
+          setPdfReflowMeta({
+            isScannedLikely: reflowed.isScannedLikely,
+            usedOcr: reflowed.usedOcr,
+            scanning: false,
+          });
+          setSectionPayload({
+            index: currentSection,
+            href: `page-${currentSection + 1}`,
+            html:
+              reflowed.html ||
+              `<p style="color: var(--hr-text-muted)">Tidak ada teks digital pada halaman ${currentSection + 1}.</p>`,
+            base_path: "",
+            scoped_css: [],
+          });
+          setLoadingSection(false);
+        } catch (err: unknown) {
+          if (!cancelled) {
+            setSectionError(`Gagal memproses PDF Reflow: ${String(err)}`);
+            setLoadingSection(false);
+          }
+        }
+      })();
+
+      return () => {
+        cancelled = true;
+        releasePdf?.();
+      };
+    }
 
     getBookSection(bookId, currentSection)
       .then((payload) => {
@@ -757,7 +859,41 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     return () => {
       cancelled = true;
     };
-  }, [bookId, currentSection, isReflowable]);
+  }, [bookId, currentSection, isPdfReflow, isReflowable, pdfReflowTick, protocolOrigin]);
+
+  const handleRunOcrForReflowPage = useCallback(async () => {
+    if (!isPdfReflow || pdfReflowMeta.scanning) return;
+    setPdfReflowMeta((prev) => ({ ...prev, scanning: true }));
+    let releasePdf: (() => void) | null = null;
+    try {
+      const acquired = await acquirePdfDocument(bookId, protocolOrigin);
+      releasePdf = acquired.release;
+      const { bytes } = await renderPdfPageToPngBytes(
+        acquired.doc,
+        currentSection + 1,
+        2.2,
+      );
+      const res = await ocrPdfPageBytes(bookId, currentSection, bytes, null, null);
+      setStatusMessage(
+        res.plainText.trim()
+          ? `OCR halaman ${currentSection + 1} selesai (${res.lines.length} baris dikenali).`
+          : `OCR halaman ${currentSection + 1} selesai, tidak ada teks terdeteksi.`,
+      );
+      setPdfReflowTick((t) => t + 1);
+    } catch (err) {
+      setStatusMessage(`OCR gagal: ${String(err)}`);
+      setPdfReflowMeta((prev) => ({ ...prev, scanning: false }));
+    } finally {
+      releasePdf?.();
+    }
+  }, [
+    bookId,
+    currentSection,
+    isPdfReflow,
+    pdfReflowMeta.scanning,
+    protocolOrigin,
+    setStatusMessage,
+  ]);
 
   const chapterNotes = useMemo(
     () =>
@@ -1481,12 +1617,10 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
-        if (isReflowable) {
-          e.preventDefault();
-          setTocOpen(true);
-          setLeftTab("search");
-          requestAnimationFrame(() => searchInputRef.current?.focus());
-        }
+        e.preventDefault();
+        setTocOpen(true);
+        setLeftTab("search");
+        requestAnimationFrame(() => searchInputRef.current?.focus());
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d") {
@@ -1573,9 +1707,9 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     zenParagraphs.length,
   ]);
 
-  // Debounced full-text in-book search via Rust backend
+  // Debounced full-text in-book search via Rust backend (includes FTS5 OCR results for PDF/Comic/DjVu)
   useEffect(() => {
-    if (!isReflowable || leftTab !== "search") return;
+    if (leftTab !== "search") return;
     const trimmed = searchInput.trim();
     if (trimmed.length < 2) {
       setSearchResults([]);
@@ -2156,22 +2290,20 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
             <Send className="h-4 w-4" />
           </button>
 
-          {isReflowable && (
-            <button
-              type="button"
-              onClick={() => {
-                setTocOpen(true);
-                setLeftTab("search");
-                requestAnimationFrame(() => searchInputRef.current?.focus());
-              }}
-              title="Cari teks dalam buku (Ctrl+F)"
-              className="hr-icon-btn"
-              data-active={tocOpen && leftTab === "search"}
-              style={{ width: 32, height: 32 }}
-            >
-              <Search className="h-4 w-4" />
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => {
+              setTocOpen(true);
+              setLeftTab("search");
+              requestAnimationFrame(() => searchInputRef.current?.focus());
+            }}
+            title="Cari teks dalam buku (Ctrl+F)"
+            className="hr-icon-btn"
+            data-active={tocOpen && leftTab === "search"}
+            style={{ width: 32, height: 32 }}
+          >
+            <Search className="h-4 w-4" />
+          </button>
 
           <button
             type="button"
@@ -2273,15 +2405,11 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                       label: "Isi",
                       icon: <ListTree className="h-3 w-3" />,
                     },
-                    ...(isReflowable
-                      ? [
-                          {
-                            id: "search" as LeftPanelTab,
-                            label: "Cari",
-                            icon: <Search className="h-3 w-3" />,
-                          },
-                        ]
-                      : []),
+                    {
+                      id: "search",
+                      label: "Cari",
+                      icon: <Search className="h-3 w-3" />,
+                    },
                     {
                       id: "bookmarks",
                       label: `${bookBookmarks.length}`,
@@ -2350,7 +2478,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                   )}
                 </div>
               </>
-            ) : leftTab === "search" && isReflowable ? (
+            ) : leftTab === "search" ? (
               <>
                 <div className="px-3 pb-2">
                   <div className="relative flex items-center">
@@ -2622,13 +2750,14 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
         )}
 
         {/* Format-Specific Viewport */}
-        {isPdf ? (
+        {isPdf && !isPdfReflow ? (
           <PdfCanvasViewer
             bookId={bookId}
             protocolOrigin={protocolOrigin}
             currentPage={currentSection}
             hasCover={Boolean(session.book.cover_hash)}
             notes={visibleBookNotes}
+            onSwitchToReflow={() => setPdfViewMode("reflow")}
             onTotalPagesLoaded={setPdfPageCount}
             onOutlineLoaded={setPdfOutline}
             onChangePage={(page) => goToSection(page)}
@@ -2638,6 +2767,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
               setEditingNote(note);
               setInspectorOpen(false);
             }}
+            onStatus={setStatusMessage}
           />
         ) : isComic ? (
           <ComicViewer
@@ -2646,6 +2776,18 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
             totalPages={totalUnits}
             currentPage={currentSection}
             onChangePage={(page) => goToSection(page)}
+            onStatus={setStatusMessage}
+          />
+        ) : isFixedDoc ? (
+          <FixedDocumentViewer
+            bookId={bookId}
+            format={format}
+            protocolOrigin={protocolOrigin}
+            totalPages={totalUnits}
+            currentPage={currentSection}
+            pageDimensions={session.page_dimensions}
+            onChangePage={(page) => goToSection(page)}
+            onStatus={setStatusMessage}
           />
         ) : (
           <div
@@ -2660,6 +2802,63 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                   : undefined,
             }}
           >
+            {/* PDF Reflow Mode Quiet Ivory Sub-Bar */}
+            {isPdfReflow && (
+              <div
+                className="flex h-11 shrink-0 items-center justify-between gap-3 border-b px-4 text-xs"
+                style={{
+                  backgroundColor: "var(--hr-surface)",
+                  borderColor: "var(--hr-border-subtle)",
+                }}
+              >
+                <div className="flex items-center gap-2.5">
+                  <div className="hr-segment">
+                    <button
+                      type="button"
+                      onClick={() => setPdfViewMode("fixed")}
+                      className="hr-segment-btn"
+                      data-active={false}
+                    >
+                      <FileText className="h-3.5 w-3.5" />
+                      <span>Asli</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="hr-segment-btn"
+                      data-active={true}
+                    >
+                      <AlignLeft className="h-3.5 w-3.5" />
+                      <span>Reflow</span>
+                    </button>
+                  </div>
+                  <span
+                    className="text-[11px] tabular-nums"
+                    style={{ color: "var(--hr-text-muted)" }}
+                  >
+                    Halaman {currentSection + 1} / {totalUnits}
+                    {pdfReflowMeta.usedOcr ? " · Teks dari OCR Lokal" : ""}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {pdfReflowMeta.isScannedLikely && !pdfReflowMeta.usedOcr && (
+                    <button
+                      type="button"
+                      disabled={pdfReflowMeta.scanning}
+                      onClick={() => void handleRunOcrForReflowPage()}
+                      className="hr-pill-btn h-7 px-3 text-[11px] disabled:opacity-45"
+                    >
+                      <ScanText className="h-3.5 w-3.5" />
+                      <span>
+                        {pdfReflowMeta.scanning
+                          ? "Memindai OCR…"
+                          : "Pindai Halaman Ini (OCR Lokal)"}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
             {/* Scoped book stylesheet + Per-Book Custom CSS injection */}
             {scopedCssText && (
               <style data-haread-book-css="true">{scopedCssText}</style>
