@@ -147,9 +147,9 @@ function FixedPageSurface({
         setSvgMarkup(text);
         setLoading(false);
       })
-      .catch((err) => {
+      .catch(() => {
         if (!cancelled) {
-          setError(`Gagal merender halaman ${pageIndex + 1}: ${String(err)}`);
+          setError(`Halaman ${pageIndex + 1} belum dapat ditampilkan.`);
           setLoading(false);
         }
       });
@@ -166,13 +166,11 @@ function FixedPageSurface({
     <div
       ref={hostRef}
       data-fixed-page={pageIndex}
-      className="relative shrink-0 overflow-hidden rounded-lg border"
+      className="relative shrink-0 overflow-hidden rounded-lg border bg-white shadow-lg"
       style={{
         width: `${widthPx}px`,
         height: `${heightPx}px`,
-        backgroundColor: "#ffffff",
         borderColor: "var(--hr-border-subtle)",
-        boxShadow: "0 4px 18px rgba(0, 0, 0, 0.08)",
       }}
     >
       {isVectorSvg ? (
@@ -420,7 +418,7 @@ export function FixedDocumentViewer({
           borderColor: "var(--hr-border-subtle)",
         }}
       >
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           <div className="hr-segment">
             {(
               [
@@ -449,7 +447,7 @@ export function FixedDocumentViewer({
                 key={m.id}
                 type="button"
                 onClick={() => setLayout(m.id)}
-                className="hr-segment-btn h-7 px-2.5 text-[11px]"
+                className="hr-segment-btn"
                 data-active={layout === m.id}
               >
                 {m.icon}
@@ -462,12 +460,12 @@ export function FixedDocumentViewer({
             <button
               type="button"
               onClick={() => setStartFromEven((v) => !v)}
-              className="hr-pill-btn h-7 px-2.5 text-[11px]"
+              className="hr-btn-ghost"
               data-active={startFromEven}
-              title="Halaman sampul tunggal sebelum berpasangan"
+              title="Halaman sampul tampil sendiri sebelum berpasangan"
             >
               <BookOpen className="h-3.5 w-3.5" />
-              <span>Sampul Tunggal</span>
+              <span>Sampul solo</span>
             </button>
           )}
 
@@ -475,23 +473,23 @@ export function FixedDocumentViewer({
             <button
               type="button"
               onClick={() => setShowNotes((v) => !v)}
-              className="hr-pill-btn h-7 px-2.5 text-[11px]"
+              className="hr-btn-ghost"
               data-active={showNotes}
               title="Tampilkan catatan pembicara untuk slide ini"
             >
               <StickyNote className="h-3.5 w-3.5" />
-              <span>Catatan Pembicara</span>
+              <span>Catatan pembicara</span>
               {currentNotes && (
                 <span
                   className="h-1.5 w-1.5 rounded-full"
-                  style={{ backgroundColor: "var(--hr-accent)" }}
+                  style={{ backgroundColor: "var(--hr-text-muted)" }}
                 />
               )}
             </button>
           )}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1">
           {isDjvu && (
             <OcrPopoverControl
               bookId={bookId}
@@ -514,11 +512,11 @@ export function FixedDocumentViewer({
               setZoomMode("fit-width");
               setZoomPct(100);
             }}
-            className="hr-pill-btn h-7 px-2.5 text-[11px]"
+            className="hr-btn-ghost"
             data-active={zoomMode === "fit-width"}
           >
             <MoveHorizontal className="h-3.5 w-3.5" />
-            <span>Sesuai Lebar</span>
+            <span>Fit lebar</span>
           </button>
 
           <button
@@ -527,11 +525,11 @@ export function FixedDocumentViewer({
               setZoomMode("fit-page");
               setZoomPct(100);
             }}
-            className="hr-pill-btn h-7 px-2.5 text-[11px]"
+            className="hr-btn-ghost"
             data-active={zoomMode === "fit-page"}
           >
             <Maximize2 className="h-3.5 w-3.5" />
-            <span>Sesuai Halaman</span>
+            <span>Fit halaman</span>
           </button>
 
           <div className="ml-1 flex items-center gap-0.5">
@@ -542,13 +540,13 @@ export function FixedDocumentViewer({
                 setZoomPct((z) => Math.max(50, z - 15));
               }}
               className="hr-icon-btn"
-              style={{ width: 28, height: 28 }}
+              style={{ width: 30, height: 30 }}
               title="Perkecil"
             >
               <ZoomOut className="h-3.5 w-3.5" />
             </button>
             <span
-              className="min-w-11 text-center text-[11px] tabular-nums"
+              className="w-11 text-center text-[12px] font-medium tabular-nums"
               style={{ color: "var(--hr-text-muted)" }}
             >
               {zoomMode === "custom" ? `${zoomPct}%` : "Auto"}
@@ -560,7 +558,7 @@ export function FixedDocumentViewer({
                 setZoomPct((z) => Math.min(400, z + 15));
               }}
               className="hr-icon-btn"
-              style={{ width: 28, height: 28 }}
+              style={{ width: 30, height: 30 }}
               title="Perbesar"
             >
               <ZoomIn className="h-3.5 w-3.5" />
@@ -643,18 +641,18 @@ export function FixedDocumentViewer({
           }}
         >
           <div
-            className="mb-1 text-[11px] font-semibold tracking-wide uppercase"
+            className="mb-1.5 text-[12px] font-semibold"
             style={{ color: "var(--hr-text-muted)" }}
           >
             Catatan Pembicara · Slide {currentPage + 1}
           </div>
           <p
-            className="whitespace-pre-wrap text-xs leading-relaxed"
+            className="whitespace-pre-wrap text-[13px] leading-relaxed"
             style={{
               color: currentNotes ? "var(--hr-text)" : "var(--hr-text-faint)",
             }}
           >
-            {currentNotes || "Tidak ada catatan pembicara pada slide ini."}
+            {currentNotes || "Tidak ada catatan pada slide ini."}
           </p>
         </div>
       )}

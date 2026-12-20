@@ -216,15 +216,15 @@ Konsistensi bentuk di **Quiet Ivory** mengikuti tingkat kedekatan dan ukuran ele
 
 ### 6.2 Ruang Baca (`ReaderWorkspace.tsx`, `TocTree.tsx`, `PdfCanvasViewer.tsx`, `FixedDocumentViewer.tsx`, `ComicViewer.tsx`, `OcrPopoverControl.tsx`)
 
-- **Top Bar (`h-12`)**: Tombol ghost `← Pustaka`, ikon panel kiri, ikon pencarian buku (`Ctrl+F` aktif di seluruh format termasuk hasil OCR lokal), ikon bookmark (`--hr-amber` hanya saat halaman ditandai), tombol ikon **Kirim ke Kindle**, info judul + bab ringkas, stepper halaman `tabular-nums`, dan pil `Aa`.
+- **Top Bar (`h-12`)**: Tombol ghost `← Pustaka`, ikon panel kiri, ikon pencarian buku (`Ctrl+F` aktif di seluruh format termasuk teks hasil pengenalan gambar), ikon bookmark (`--hr-amber` hanya saat halaman ditandai), tombol ikon **Kirim ke Kindle**, info judul + bab ringkas, stepper halaman `tabular-nums`, dan pil `Aa`.
 - **Single-Active TOC (`TocTree.tsx`)**: Hanya boleh ada **satu** node TOC aktif pada satu waktu. Node aktif memakai latar `--hr-selected`, teks `--hr-text`, dan `font-weight: 600` (tanpa garis aksen mencolok).
 - **Stage & Overlays**:
   - Pin catatan melayang memakai lingkaran `h-5 w-5 rounded-full` berlatar `--hr-elevated`, border warna sorotan catatan, dan ikon `var(--hr-text)`.
   - Pita bookmark di sudut kanan atas halaman memakai `--hr-accent` / `--hr-accent-fg` atau penanda sunyi.
   - Zen Focus Card dan Return Banner tampil sebagai permukaan melayang bersih (`rounded-2xl` / `rounded-full`).
 - **Fixed-Layout (PDF, XPS/OXPS, OFD, PPTX/PPT, DjVu & Komik)**:
-  - Toolbar sekunder memakai `h-11` dengan `.hr-segment` (`Tunggal | Dua halaman | Gulir`), `.hr-segment` perpindahan mode PDF (`Asli | Reflow`), `.hr-btn-ghost` / `.hr-pill-btn` untuk zoom/fit/tinta/**OCR Lokal**/**Catatan Pembicara**, dan kartu halaman `rounded-lg bg-white` dengan border `--hr-border-subtle`.
-  - **Popover OCR Lokal (`OcrPopoverControl.tsx`)**: Memakai `.hr-popover` dengan pemilih bahasa lokal, checkbox kustom Quiet Ivory global, bar progres batch + tombol **Batal**, dan tombol utama `.hr-btn-primary-sm` — tanpa aksen biru maupun istilah teknis internal.
+  - Toolbar sekunder memakai `h-11` dengan `.hr-segment` (`Tunggal | Dua halaman | Gulir`), `.hr-segment` perpindahan mode PDF (`Asli | Teks`), `.hr-btn-ghost` untuk seluruh aksi ringan (`Sampul solo`, `Tinta PDF`, `Kenali teks`, `Catatan pembicara`, `Fit lebar`, `Fit halaman`), tombol zoom `30×30`, dan kartu halaman `rounded-lg border bg-white shadow-lg` dengan border `--hr-border-subtle`.
+  - **Popover Kenali Teks (`OcrPopoverControl.tsx`)**: Memakai `.hr-popover` (`p-4`), grup dalam memakai `.hr-card-inset`, pemilih bahasa bersih, checkbox kustom Quiet Ivory global, bar progres tipis `3px` + tombol **Batal**, tombol utama `.hr-btn-primary-sm` (**Baca Halaman**) / `.hr-pill-btn` (**Baca Semua**), dan footer **Salin teks** / **Hapus hasil** — tanpa aksen biru maupun istilah teknis (`OCR`, `Tesseract`, `WinRT`, `Cache`).
   - **Panel Catatan Pembicara (`FixedDocumentViewer.tsx`)**: Panel lipat tonal (`--hr-surface`, `border-t var(--hr-border-subtle)`) di bawah panggung slide untuk `PPTX`/`PPT`.
 
 ### 6.3 Sub-Halaman Workspace (`NotesWorkspace`, `StatsDashboard`, `SettingsPanel`, `QuoteCardModal`)
@@ -257,7 +257,7 @@ Konsistensi bentuk di **Quiet Ivory** mengikuti tingkat kedekatan dan ukuran ele
 | Status Pustaka        | `...diimpor ke LocalVault`, `...ke Trash`              | `...diimpor ke perpustakaan.`, `Buku dipindahkan ke Sampah.`                                    |
 | Penamaan Fitur        | `Quote Card Studio`, `WAL-Safe Snapshot`               | `Kartu Kutipan`, `Cadangan & Snapshot` / istilah pembaca yang wajar                             |
 | Status Sinkronisasi   | `Row-level LWW delta commit`, `Keyring secret missing` | `Tersinkron baru saja`, `Tersimpan aman di sistem`, `Perlu masuk ulang`                         |
-| Tombol & Tab          | Kata teknis internal (`Engine`, `Query`, `Index`)      | Kata kerja pembaca langsung (`Impor`, `Buka`, `Isi`, `Cari`, `Catatan`, `Simpan`, `Sinkronkan`) |
+| Tombol & Tab          | Kata teknis internal (`Engine`, `Query`, `Index`, `OCR`, `Reflow`, `Cache`, `WinRT`, `Tesseract`) | Kata kerja pembaca langsung (`Impor`, `Buka`, `Isi`, `Cari`, `Catatan`, `Kenali teks`, `Asli | Teks`, `Hapus hasil`, `Simpan`, `Sinkronkan`) |
 
 ---
 
@@ -268,6 +268,6 @@ Setiap perubahan UI di **haread** wajib lolos pemeriksaan berikut sebelum diangg
 1. **Zero Synthetic Blue Check**: Tidak ada `#74ade8`, `#5c78e2`, `#38bdf8`, `accent-[...]`, atau warna biru aksen di chrome UI.
 2. **Zero Boxy Wireframe Cards**: Tidak ada `rounded border` kaku untuk membungkus sampul buku atau item navigasi/list.
 3. **Zero Monospace Readouts**: `.font-mono-hr` hanya muncul pada input kode CSS (`<textarea>`) dan blok kode isi buku—tidak pernah dipakai pada angka halaman, persentase, statistik, OTP, atau label pintasan.
-4. **Zero Technical Jargon**: Tidak ada string `SQLite`, `FTS5`, `LocalVault`, `Rust`, atau `WAL-Safe` di copy antarmuka pengguna (kecuali catatan teknis di luar UI).
+4. **Zero Technical Jargon**: Tidak ada string `SQLite`, `FTS5`, `LocalVault`, `Rust`, `WAL-Safe`, `OCR`, `Reflow`, `Tesseract`, `WinRT`, atau `Cache` di copy antarmuka pengguna (kecuali catatan teknis di luar UI).
 5. **Three-Theme Verification**: Setiap komponen baru terbaca jelas dan harmonis di ketiga tema: **Obsidian Dark**, **Paper Light**, dan **Warm Sepia**.
 6. **Brand Leak Check**: Nilai pemindaian nama merek pihak ketiga (sesuai daftar larangan di `AGENTS.md`) adalah `0` di seluruh file UI, CSS, dan dokumentasi.

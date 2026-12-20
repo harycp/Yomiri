@@ -91,7 +91,7 @@ export function OcrTextLayerOverlay({
     <div
       className={`hr-pdf-text-layer absolute inset-0 overflow-hidden select-text ${className}`}
       style={{ zIndex: 3, pointerEvents: "auto" }}
-      aria-label="Lapisan teks terdeteksi"
+      aria-label="Lapisan teks"
     >
       {spans.map((span) => {
         const boxH = Math.max(8, span.h * heightPx);
@@ -113,7 +113,7 @@ export function OcrTextLayerOverlay({
               cursor: "text",
               borderRadius: showBoxes ? "2px" : undefined,
               outline: showBoxes
-                ? "1px solid rgba(154, 107, 47, 0.35)"
+                ? "1px solid color-mix(in srgb, var(--hr-amber) 45%, transparent)"
                 : undefined,
             }}
           >

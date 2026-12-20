@@ -830,7 +830,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
           setLoadingSection(false);
         } catch (err: unknown) {
           if (!cancelled) {
-            setSectionError(`Gagal memproses PDF Reflow: ${String(err)}`);
+            setSectionError(`Tampilan teks belum dapat dimuat: ${String(err)}`);
             setLoadingSection(false);
           }
         }
@@ -876,12 +876,12 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
       const res = await ocrPdfPageBytes(bookId, currentSection, bytes, null, null);
       setStatusMessage(
         res.plainText.trim()
-          ? `OCR halaman ${currentSection + 1} selesai (${res.lines.length} baris dikenali).`
-          : `OCR halaman ${currentSection + 1} selesai, tidak ada teks terdeteksi.`,
+          ? `Teks halaman ${currentSection + 1} berhasil dikenali (${res.lines.length} baris).`
+          : `Halaman ${currentSection + 1} selesai dibaca, belum ada teks terdeteksi.`,
       );
       setPdfReflowTick((t) => t + 1);
-    } catch (err) {
-      setStatusMessage(`OCR gagal: ${String(err)}`);
+    } catch {
+      setStatusMessage("Teks pada halaman ini belum dapat dikenali.");
       setPdfReflowMeta((prev) => ({ ...prev, scanning: false }));
     } finally {
       releasePdf?.();
@@ -2802,7 +2802,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                   : undefined,
             }}
           >
-            {/* PDF Reflow Mode Quiet Ivory Sub-Bar */}
+            {/* Text Mode Secondary Bar */}
             {isPdfReflow && (
               <div
                 className="flex h-11 shrink-0 items-center justify-between gap-3 border-b px-4 text-xs"
@@ -2812,7 +2812,10 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                 }}
               >
                 <div className="flex items-center gap-2.5">
-                  <div className="hr-segment">
+                  <div
+                    className="hr-segment"
+                    title="Pilih tampilan halaman asli atau teks yang mengalir"
+                  >
                     <button
                       type="button"
                       onClick={() => setPdfViewMode("fixed")}
@@ -2828,15 +2831,15 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                       data-active={true}
                     >
                       <AlignLeft className="h-3.5 w-3.5" />
-                      <span>Reflow</span>
+                      <span>Teks</span>
                     </button>
                   </div>
                   <span
-                    className="text-[11px] tabular-nums"
+                    className="text-[12px] tabular-nums"
                     style={{ color: "var(--hr-text-muted)" }}
                   >
                     Halaman {currentSection + 1} / {totalUnits}
-                    {pdfReflowMeta.usedOcr ? " · Teks dari OCR Lokal" : ""}
+                    {pdfReflowMeta.usedOcr ? " · Teks dari gambar" : ""}
                   </span>
                 </div>
 
@@ -2846,13 +2849,13 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                       type="button"
                       disabled={pdfReflowMeta.scanning}
                       onClick={() => void handleRunOcrForReflowPage()}
-                      className="hr-pill-btn h-7 px-3 text-[11px] disabled:opacity-45"
+                      className="hr-btn-ghost disabled:opacity-45"
                     >
                       <ScanText className="h-3.5 w-3.5" />
                       <span>
                         {pdfReflowMeta.scanning
-                          ? "Memindai OCR…"
-                          : "Pindai Halaman Ini (OCR Lokal)"}
+                          ? "Membaca…"
+                          : "Kenali teks"}
                       </span>
                     </button>
                   )}

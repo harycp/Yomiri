@@ -1458,7 +1458,7 @@ fn get_fixed_page_meta(
 async fn get_ocr_capabilities() -> Result<OcrCapabilities, String> {
     tauri::async_runtime::spawn_blocking(local_ocr::detect_ocr_capabilities)
         .await
-        .map_err(|e| format!("Gagal mendeteksi mesin OCR lokal: {e}"))
+        .map_err(|e| format!("Gagal memeriksa fitur pengenalan teks: {e}"))
 }
 
 #[tauri::command]
@@ -1515,7 +1515,7 @@ async fn ocr_pdf_page_bytes(
     let bytes = match request.body() {
         tauri::ipc::InvokeBody::Raw(raw) => raw.clone(),
         tauri::ipc::InvokeBody::Json(_) => {
-            return Err("Body gambar OCR harus berupa binary raw bytes".to_string());
+            return Err("Data gambar halaman tidak valid".to_string());
         }
     };
 
@@ -1553,7 +1553,7 @@ async fn ocr_book_page(
         Ok(rendered.image_bytes)
     })
     .await
-    .map_err(|e| format!("Gagal merender halaman untuk OCR: {e}"))??;
+    .map_err(|e| format!("Gagal menyiapkan gambar halaman: {e}"))??;
 
     let result = local_ocr::recognize_page_local(book_id, page_index, image_bytes, engine, lang)
         .await

@@ -305,10 +305,10 @@ pub fn search_open_book(
                 .sections()
                 .get(page_idx)
                 .and_then(|s| s.title.clone())
-                .unwrap_or_else(|| format!("Halaman {} (OCR)", page_idx + 1));
+                .unwrap_or_else(|| format!("Halaman {}", page_idx + 1));
             matches.push(BookSearchMatch {
                 section_index: page_idx,
-                section_title: format!("{title} · OCR"),
+                section_title: format!("{title} · Teks gambar"),
                 snippet: hit.snippet,
                 match_text: needle.clone(),
                 occurrence_in_section: 0,

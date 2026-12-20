@@ -134,8 +134,8 @@ export function OcrPopoverControl({
       onToggleTextLayer(true);
       onStatus?.(
         res.plainText.trim()
-          ? `OCR halaman ${currentPage + 1} selesai (${res.lines.length} baris dikenali).`
-          : `OCR halaman ${currentPage + 1} selesai, tidak ada teks terdeteksi.`,
+          ? `Teks halaman ${currentPage + 1} berhasil dikenali (${res.lines.length} baris).`
+          : `Halaman ${currentPage + 1} selesai dibaca, belum ada teks terdeteksi.`,
       );
     } catch (err) {
       setErrorMsg(String(err));
@@ -179,8 +179,8 @@ export function OcrPopoverControl({
             : [...prev, pageIdx].sort((a, b) => a - b),
         );
         setBatchProgress({ done: completed, total: queue.length });
-      } catch (err) {
-        setErrorMsg(`Gagal pada halaman ${pageIdx + 1}: ${String(err)}`);
+      } catch {
+        setErrorMsg(`Halaman ${pageIdx + 1} belum dapat dibaca.`);
         break;
       }
     }
@@ -190,8 +190,8 @@ export function OcrPopoverControl({
       onToggleTextLayer(true);
       onStatus?.(
         cancelBatchRef.current
-          ? `Pemindaian OCR dibatalkan (${completed} halaman tersimpan).`
-          : `Pemindaian OCR selesai (${completed} halaman terindeks dan dapat dicari).`,
+          ? `Pembacaan dihentikan (${completed} halaman tersimpan).`
+          : `Semua halaman selesai dibaca dan siap dicari (${completed} halaman).`,
       );
     }
   }, [
@@ -208,7 +208,7 @@ export function OcrPopoverControl({
     if (!currentPageOcr?.plainText.trim()) return;
     void navigator.clipboard.writeText(currentPageOcr.plainText);
     setCopied(true);
-    onStatus?.("Teks hasil OCR disalin ke clipboard.");
+    onStatus?.("Teks halaman berhasil disalin.");
     setTimeout(() => setCopied(false), 1800);
   }, [currentPageOcr, onStatus]);
 
@@ -218,9 +218,9 @@ export function OcrPopoverControl({
       const removed = await clearBookOcrCache(bookId);
       setIndexedPages([]);
       onCacheCleared?.();
-      onStatus?.(`Cache OCR dibersihkan (${removed} halaman).`);
-    } catch (err) {
-      setErrorMsg(String(err));
+      onStatus?.(`Hasil pembacaan teks dibersihkan (${removed} halaman).`);
+    } catch {
+      setErrorMsg("Gagal membersihkan hasil pembacaan teks.");
     }
   }, [bookId, onCacheCleared, onStatus]);
 
@@ -231,23 +231,20 @@ export function OcrPopoverControl({
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="hr-pill-btn h-7 px-2.5 text-[11px]"
+        className="hr-btn-ghost"
         data-active={open || Boolean(currentPageOcr)}
-        title="Kenali teks secara lokal tanpa internet (OCR Lokal)"
+        title="Kenali teks pada halaman gambar agar dapat disorot, disalin, dan dicari"
       >
         {isBusy ? (
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
         ) : (
           <ScanText className="h-3.5 w-3.5" />
         )}
-        <span>OCR Lokal</span>
+        <span>Kenali teks</span>
         {indexedPages.length > 0 && (
           <span
-            className="ml-0.5 rounded-full px-1.5 py-0.2 text-[10px] tabular-nums"
-            style={{
-              backgroundColor: "var(--hr-bg)",
-              color: "var(--hr-text-muted)",
-            }}
+            className="text-[11px] tabular-nums"
+            style={{ color: "var(--hr-text-faint)" }}
           >
             {indexedPages.length}/{totalPages}
           </span>
@@ -256,26 +253,27 @@ export function OcrPopoverControl({
 
       {open && (
         <div
-          className="hr-popover absolute top-9 right-0 z-40 w-80 p-3.5 text-xs"
+          className="hr-popover absolute top-10 right-0 z-40 w-80 p-4 text-[12px]"
           style={{ color: "var(--hr-text)" }}
         >
-          <div className="mb-2.5 flex items-center justify-between">
+          <div className="mb-3 flex items-start justify-between gap-2">
             <div>
-              <div className="text-[12px] font-semibold">
-                Pengenalan Teks Lokal
+              <div className="text-[13px] font-semibold">
+                Kenali Teks dari Gambar
               </div>
               <div
-                className="text-[11px]"
+                className="mt-0.5 text-[11px]"
                 style={{ color: "var(--hr-text-muted)" }}
               >
-                100% offline di perangkat · Terindeks pencarian
+                Supaya teks dapat disorot, disalin, dan dicari
               </div>
             </div>
             <button
               type="button"
               onClick={() => setOpen(false)}
               className="hr-icon-btn"
-              style={{ width: 24, height: 24 }}
+              style={{ width: 28, height: 28 }}
+              title="Tutup"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -283,34 +281,31 @@ export function OcrPopoverControl({
 
           {!caps ? (
             <div
-              className="flex items-center gap-2 py-4 text-[11px]"
+              className="flex items-center gap-2 py-4 text-[12px]"
               style={{ color: "var(--hr-text-muted)" }}
             >
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              <span>Memeriksa mesin OCR lokal…</span>
+              <span>Menyiapkan pembaca teks…</span>
             </div>
           ) : !hasEngine ? (
             <div
-              className="rounded-xl p-3 text-[11px] leading-relaxed"
-              style={{
-                backgroundColor: "var(--hr-surface)",
-                color: "var(--hr-text-muted)",
-              }}
+              className="hr-card-inset p-3 text-[12px] leading-relaxed"
+              style={{ color: "var(--hr-text-muted)" }}
             >
-              Belum ada mesin OCR lokal yang aktif. Aktifkan paket bahasa
-              Windows OCR atau pasang Tesseract OCR di perangkat Anda.
+              Fitur pengenalan teks belum aktif di perangkat ini. Pastikan paket
+              bahasa pada pengaturan perangkat Anda sudah terpasang.
             </div>
           ) : (
             <div className="space-y-3">
-              {/* Engine & Language Selectors */}
-              <div className="grid grid-cols-1 gap-2">
+              {/* Language & optional method selector */}
+              <div className="space-y-2.5">
                 {availableEngines.length > 1 && (
                   <label className="block space-y-1">
                     <span
                       className="text-[11px]"
                       style={{ color: "var(--hr-text-muted)" }}
                     >
-                      Mesin OCR
+                      Metode pembacaan
                     </span>
                     <select
                       value={selectedEngine}
@@ -321,7 +316,7 @@ export function OcrPopoverControl({
                         setSelectedLang(eng?.languages[0]?.code ?? "auto");
                       }}
                       disabled={isBusy}
-                      className="hr-select h-8 w-full px-2.5 text-xs"
+                      className="hr-select h-8 w-full px-2.5 text-[12px]"
                     >
                       {availableEngines.map((e) => (
                         <option key={e.id} value={e.id}>
@@ -337,18 +332,18 @@ export function OcrPopoverControl({
                     className="text-[11px]"
                     style={{ color: "var(--hr-text-muted)" }}
                   >
-                    Bahasa Teks ({activeEngineInfo?.label ?? "Sistem"})
+                    Bahasa teks
                   </span>
                   <select
                     value={selectedLang}
                     onChange={(e) => setSelectedLang(e.target.value)}
                     disabled={isBusy}
-                    className="hr-select h-8 w-full px-2.5 text-xs"
+                    className="hr-select h-8 w-full px-2.5 text-[12px]"
                   >
-                    <option value="auto">Otomatis (Bahasa Sistem)</option>
+                    <option value="auto">Otomatis (sesuai perangkat)</option>
                     {(activeEngineInfo?.languages ?? []).map((lang) => (
                       <option key={lang.code} value={lang.code}>
-                        {lang.label} ({lang.code})
+                        {lang.label}
                       </option>
                     ))}
                   </select>
@@ -356,21 +351,18 @@ export function OcrPopoverControl({
               </div>
 
               {/* Layer toggles */}
-              <div
-                className="space-y-1.5 rounded-xl p-2.5"
-                style={{ backgroundColor: "var(--hr-surface)" }}
-              >
-                <label className="flex cursor-pointer items-center justify-between text-[11px]">
-                  <span>Lapisan teks dapat disorot & disalin</span>
+              <div className="hr-card-inset space-y-2 p-3">
+                <label className="flex cursor-pointer items-center justify-between gap-3 text-[12px]">
+                  <span>Aktifkan teks yang bisa dipilih</span>
                   <input
                     type="checkbox"
                     checked={showTextLayer}
                     onChange={(e) => onToggleTextLayer(e.target.checked)}
                   />
                 </label>
-                <label className="flex cursor-pointer items-center justify-between text-[11px]">
+                <label className="flex cursor-pointer items-center justify-between gap-3 text-[12px]">
                   <span style={{ color: "var(--hr-text-muted)" }}>
-                    Tandai posisi kotak kata
+                    Tampilkan garis bantu kata
                   </span>
                   <input
                     type="checkbox"
@@ -382,35 +374,32 @@ export function OcrPopoverControl({
 
               {/* Batch progress */}
               {batchProgress && (
-                <div
-                  className="space-y-1.5 rounded-xl p-2.5"
-                  style={{ backgroundColor: "var(--hr-surface)" }}
-                >
-                  <div className="flex items-center justify-between text-[11px] tabular-nums">
+                <div className="hr-card-inset space-y-2 p-3">
+                  <div className="flex items-center justify-between text-[12px] tabular-nums">
                     <span>
-                      Memindai {batchProgress.done} / {batchProgress.total}…
+                      Membaca {batchProgress.done} / {batchProgress.total}…
                     </span>
                     <button
                       type="button"
                       onClick={() => {
                         cancelBatchRef.current = true;
                       }}
-                      className="flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium hover:bg-[var(--hr-hover)]"
-                      style={{ color: "var(--hr-red)" }}
+                      className="hr-btn-ghost h-6 px-2 text-[11px]"
+                      data-danger="true"
                     >
                       <Square className="h-2.5 w-2.5 fill-current" />
                       <span>Batal</span>
                     </button>
                   </div>
                   <div
-                    className="h-1.5 w-full overflow-hidden rounded-full"
-                    style={{ backgroundColor: "var(--hr-bg)" }}
+                    className="h-[3px] w-full overflow-hidden rounded-full"
+                    style={{ backgroundColor: "var(--hr-border)" }}
                   >
                     <div
                       className="h-full rounded-full transition-all"
                       style={{
                         width: `${Math.round((batchProgress.done / Math.max(batchProgress.total, 1)) * 100)}%`,
-                        backgroundColor: "var(--hr-accent)",
+                        backgroundColor: "var(--hr-text)",
                       }}
                     />
                   </div>
@@ -419,23 +408,20 @@ export function OcrPopoverControl({
 
               {errorMsg && (
                 <div
-                  className="rounded-xl p-2.5 text-[11px]"
-                  style={{
-                    backgroundColor: "var(--hr-surface)",
-                    color: "var(--hr-red)",
-                  }}
+                  className="hr-card-inset p-3 text-[12px]"
+                  style={{ color: "var(--hr-red)" }}
                 >
                   {errorMsg}
                 </div>
               )}
 
               {/* Primary actions */}
-              <div className="flex flex-col gap-1.5">
+              <div className="flex flex-col gap-2">
                 <button
                   type="button"
                   disabled={isBusy}
                   onClick={() => void handleScanCurrent()}
-                  className="hr-btn-primary-sm w-full justify-center text-xs disabled:opacity-45"
+                  className="hr-btn-primary-sm w-full justify-center disabled:opacity-45"
                 >
                   {scanningSingle ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -444,8 +430,8 @@ export function OcrPopoverControl({
                   )}
                   <span>
                     {currentPageOcr
-                      ? `Pindai Ulang Halaman ${currentPage + 1}`
-                      : `Pindai Halaman ${currentPage + 1}`}
+                      ? `Baca Ulang Halaman ${currentPage + 1}`
+                      : `Baca Halaman ${currentPage + 1}`}
                   </span>
                 </button>
 
@@ -453,43 +439,40 @@ export function OcrPopoverControl({
                   type="button"
                   disabled={isBusy || totalPages <= 1}
                   onClick={() => void handleScanAll()}
-                  className="hr-pill-btn h-8 w-full justify-center text-xs disabled:opacity-45"
+                  className="hr-pill-btn w-full justify-center disabled:opacity-45"
                 >
-                  <span>
-                    Pindai Semua ({totalPages} halaman)
-                  </span>
+                  <span>Baca Semua ({totalPages} halaman)</span>
                 </button>
               </div>
 
               {/* Footer utility actions */}
               <div
-                className="flex items-center justify-between border-t pt-2.5 text-[11px]"
+                className="flex items-center justify-between border-t pt-2.5"
                 style={{ borderColor: "var(--hr-border-subtle)" }}
               >
                 <button
                   type="button"
                   disabled={!currentPageOcr?.plainText.trim()}
                   onClick={handleCopyText}
-                  className="flex items-center gap-1 rounded-full px-2 py-1 transition-colors hover:bg-[var(--hr-hover)] disabled:opacity-35"
-                  style={{ color: "var(--hr-text)" }}
+                  className="hr-btn-ghost disabled:opacity-35"
                 >
                   {copied ? (
                     <Check className="h-3.5 w-3.5" />
                   ) : (
                     <Copy className="h-3.5 w-3.5" />
                   )}
-                  <span>{copied ? "Tersalin" : "Salin Teks"}</span>
+                  <span>{copied ? "Tersalin" : "Salin teks"}</span>
                 </button>
 
                 <button
                   type="button"
                   disabled={indexedPages.length === 0 || isBusy}
                   onClick={() => void handleClearCache()}
-                  className="flex items-center gap-1 rounded-full px-2 py-1 transition-colors hover:bg-[var(--hr-hover)] disabled:opacity-35"
-                  style={{ color: "var(--hr-text-muted)" }}
+                  className="hr-btn-ghost disabled:opacity-35"
+                  data-danger={indexedPages.length > 0 ? "true" : undefined}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  <span>Hapus Cache</span>
+                  <span>Hapus hasil</span>
                 </button>
               </div>
             </div>

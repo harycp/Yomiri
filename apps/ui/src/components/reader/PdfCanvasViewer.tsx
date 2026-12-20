@@ -827,11 +827,11 @@ export function PdfCanvasViewer({
       setShowOcrLayer(true);
       onStatus?.(
         res.plainText.trim()
-          ? `OCR halaman ${currentPage + 1} selesai (${res.lines.length} baris dikenali).`
-          : `OCR halaman ${currentPage + 1} selesai, tidak ada teks terdeteksi.`,
+          ? `Teks halaman ${currentPage + 1} berhasil dikenali (${res.lines.length} baris).`
+          : `Halaman ${currentPage + 1} selesai dibaca, belum ada teks terdeteksi.`,
       );
-    } catch (err) {
-      onStatus?.(`Gagal menjalankan OCR lokal: ${String(err)}`);
+    } catch {
+      onStatus?.("Teks pada halaman ini belum dapat dikenali.");
     } finally {
       setQuickScanning(false);
     }
@@ -995,7 +995,10 @@ export function PdfCanvasViewer({
           </button>
 
           {onSwitchToReflow && (
-            <div className="hr-segment ml-1" title="Pilih tampilan asli atau teks mengalir">
+            <div
+              className="hr-segment ml-1"
+              title="Pilih tampilan halaman asli atau teks yang mengalir"
+            >
               <button
                 type="button"
                 className="hr-segment-btn"
@@ -1011,7 +1014,7 @@ export function PdfCanvasViewer({
                 data-active={false}
               >
                 <AlignLeft className="h-3.5 w-3.5" />
-                <span>Reflow</span>
+                <span>Teks</span>
               </button>
             </div>
           )}
@@ -1123,28 +1126,23 @@ export function PdfCanvasViewer({
       >
         {scannedByPage[currentPage] && !ocrByPage[currentPage] && pdfDoc && (
           <div
-            className="mb-3 flex items-center gap-2.5 rounded-full border px-3.5 py-1.5 text-[11px]"
+            className="mb-3 flex items-center gap-3 rounded-full border py-1 pr-1.5 pl-3.5 text-[12px]"
             style={{
-              backgroundColor: "var(--hr-surface)",
-              borderColor: "var(--hr-border-subtle)",
+              backgroundColor: "var(--hr-elevated)",
+              borderColor: "var(--hr-border)",
               color: "var(--hr-text-muted)",
+              boxShadow: "0 4px 14px rgba(0, 0, 0, 0.08)",
             }}
           >
             <ScanText className="h-3.5 w-3.5 shrink-0" />
-            <span>
-              Halaman {currentPage + 1} tampak berupa gambar pindaian.
-            </span>
+            <span>Halaman {currentPage + 1} berupa gambar pindaian.</span>
             <button
               type="button"
               disabled={quickScanning}
               onClick={() => void handleQuickScanCurrent()}
-              className="rounded-full px-2.5 py-0.5 font-medium transition-colors hover:bg-[var(--hr-hover)] disabled:opacity-45"
-              style={{
-                backgroundColor: "var(--hr-bg)",
-                color: "var(--hr-text)",
-              }}
+              className="hr-btn-primary-sm h-7 px-3 text-[12px] disabled:opacity-45"
             >
-              {quickScanning ? "Memindai…" : "Jalankan OCR Lokal"}
+              {quickScanning ? "Membaca…" : "Kenali teks"}
             </button>
           </div>
         )}
@@ -1161,7 +1159,7 @@ export function PdfCanvasViewer({
             className="flex h-full items-center justify-center text-xs"
             style={{ color: "var(--hr-text-muted)" }}
           >
-            Memuat dokumen PDF...
+            Memuat dokumen…
           </div>
         ) : layoutMode === "scroll" ? (
           <div className="flex flex-col items-center gap-4 pb-10">

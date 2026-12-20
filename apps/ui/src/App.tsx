@@ -399,7 +399,7 @@ export function App() {
             }
           } else if (payload.paths.length > 0) {
             setStatusMessage(
-              "Format file tidak didukung. Gunakan EPUB, PDF, CBZ/CBT/CB7, TXT, MD, HTML, MHTML, FB2, atau HDZ.",
+              "Format berkas belum didukung. Pilih buku EPUB, PDF, MOBI, AZW3, DOCX, DOC, RTF, TXT, MD, HTML, FB2, komik, DjVu, XPS, OFD, PPTX, atau arsip HDZ.",
             );
           }
         }
@@ -664,7 +664,7 @@ export function App() {
               Lepaskan berkas untuk menambahkannya ke perpustakaan
             </div>
             <div className="text-xs" style={{ color: "var(--hr-text-muted)" }}>
-              EPUB · PDF · CBZ · TXT · Markdown · HTML · FB2 · HDZ
+              EPUB · PDF · MOBI/AZW3 · DOCX · RTF · Komik · DjVu · XPS · PPTX · TXT · HDZ
             </div>
           </div>
         </div>

@@ -35,18 +35,17 @@ fn ocr_semaphore() -> &'static Semaphore {
 pub fn validate_ocr_image_bytes(bytes: &[u8]) -> HareadResult<()> {
     if bytes.is_empty() {
         return Err(HareadError::ValidationError(
-            "Data gambar untuk OCR tidak boleh kosong".to_string(),
+            "Data gambar halaman tidak boleh kosong".to_string(),
         ));
     }
     if bytes.len() > MAX_OCR_IMAGE_BYTES {
-        return Err(HareadError::ValidationError(format!(
-            "Ukuran gambar OCR melebihi batas 20 MiB ({} byte)",
-            bytes.len()
-        )));
+        return Err(HareadError::ValidationError(
+            "Ukuran gambar halaman terlalu besar (maksimal 20 MB)".to_string(),
+        ));
     }
     if !is_supported_image_magic(bytes) {
         return Err(HareadError::ValidationError(
-            "Format gambar OCR tidak valid (harus PNG, JPEG, BMP, WebP, atau GIF)".to_string(),
+            "Format gambar halaman tidak didukung".to_string(),
         ));
     }
     Ok(())
@@ -72,7 +71,7 @@ pub fn detect_ocr_capabilities() -> OcrCapabilities {
         let available = !langs.is_empty();
         engines.push(OcrEngineInfo {
             id: "windows-ocr".to_string(),
-            label: "Windows OCR (Bawaan Sistem)".to_string(),
+            label: "Bawaan perangkat".to_string(),
             available,
             offline: true,
             languages: langs,
@@ -82,7 +81,7 @@ pub fn detect_ocr_capabilities() -> OcrCapabilities {
     if let Some(tess_langs) = probe_tesseract_languages() {
         engines.push(OcrEngineInfo {
             id: "tesseract".to_string(),
-            label: "Tesseract OCR (Lokal)".to_string(),
+            label: "Tambahan lokal".to_string(),
             available: true,
             offline: true,
             languages: tess_langs,
@@ -90,7 +89,7 @@ pub fn detect_ocr_capabilities() -> OcrCapabilities {
     } else {
         engines.push(OcrEngineInfo {
             id: "tesseract".to_string(),
-            label: "Tesseract OCR (Belum terpasang)".to_string(),
+            label: "Tambahan lokal (belum terpasang)".to_string(),
             available: false,
             offline: true,
             languages: Vec::new(),
@@ -132,10 +131,9 @@ pub async fn recognize_page_local(
     lang: Option<String>,
 ) -> HareadResult<OcrPageResult> {
     validate_ocr_image_bytes(&image_bytes)?;
-    let _permit = ocr_semaphore()
-        .acquire()
-        .await
-        .map_err(|_| HareadError::ServiceError("Antrean OCR lokal tertutup".to_string()))?;
+    let _permit = ocr_semaphore().acquire().await.map_err(|_| {
+        HareadError::ServiceError("Layanan pengenalan teks sedang tidak tersedia".to_string())
+    })?;
 
     tokio::task::spawn_blocking(move || {
         recognize_page_blocking(
@@ -147,7 +145,7 @@ pub async fn recognize_page_local(
         )
     })
     .await
-    .map_err(|e| HareadError::ServiceError(format!("Worker OCR gagal dijalankan: {e}")))?
+    .map_err(|e| HareadError::ServiceError(format!("Gagal memproses pengenalan teks: {e}")))?
 }
 
 fn recognize_page_blocking(
@@ -187,8 +185,7 @@ fn recognize_page_blocking(
             return run_tesseract_tsv(&book_id, page_index, image_bytes, clean_lang);
         }
         Err(HareadError::ServiceError(
-            "Mesin OCR lokal belum tersedia. Pasang Tesseract OCR agar pemindaian offline dapat berjalan."
-                .to_string(),
+            "Fitur pengenalan teks belum tersedia di perangkat ini.".to_string(),
         ))
     }
 }
@@ -309,37 +306,51 @@ mod winrt_ocr {
 
         let (engine, effective_lang) = create_winrt_engine(lang_tag)?;
 
-        let stream = InMemoryRandomAccessStream::new()
-            .map_err(|e| HareadError::ServiceError(format!("WinRT stream gagal: {e}")))?;
-        let writer = DataWriter::CreateDataWriter(&stream)
-            .map_err(|e| HareadError::ServiceError(format!("WinRT DataWriter gagal: {e}")))?;
+        let stream = InMemoryRandomAccessStream::new().map_err(|e| {
+            HareadError::ServiceError(format!("Gagal menyiapkan gambar halaman: {e}"))
+        })?;
+        let writer = DataWriter::CreateDataWriter(&stream).map_err(|e| {
+            HareadError::ServiceError(format!("Gagal memproses gambar halaman: {e}"))
+        })?;
         writer
             .WriteBytes(image_bytes)
-            .map_err(|e| HareadError::ServiceError(format!("WinRT WriteBytes gagal: {e}")))?;
+            .map_err(|e| HareadError::ServiceError(format!("Gagal membaca gambar halaman: {e}")))?;
         writer
             .StoreAsync()
-            .map_err(|e| HareadError::ServiceError(format!("WinRT StoreAsync gagal: {e}")))?
+            .map_err(|e| {
+                HareadError::ServiceError(format!("Gagal menyimpan sementara gambar halaman: {e}"))
+            })?
             .join()
-            .map_err(|e| HareadError::ServiceError(format!("WinRT StoreAsync wait gagal: {e}")))?;
+            .map_err(|e| {
+                HareadError::ServiceError(format!("Gagal memproses gambar halaman: {e}"))
+            })?;
         writer
             .FlushAsync()
-            .map_err(|e| HareadError::ServiceError(format!("WinRT FlushAsync gagal: {e}")))?
+            .map_err(|e| HareadError::ServiceError(format!("Gagal memproses gambar halaman: {e}")))?
             .join()
-            .map_err(|e| HareadError::ServiceError(format!("WinRT FlushAsync wait gagal: {e}")))?;
+            .map_err(|e| {
+                HareadError::ServiceError(format!("Gagal memproses gambar halaman: {e}"))
+            })?;
         let _ = writer.DetachStream();
         stream
             .Seek(0)
-            .map_err(|e| HareadError::ServiceError(format!("WinRT Seek gagal: {e}")))?;
+            .map_err(|e| HareadError::ServiceError(format!("Gagal membuka gambar halaman: {e}")))?;
 
         let decoder = BitmapDecoder::CreateAsync(&stream)
-            .map_err(|e| HareadError::ServiceError(format!("WinRT BitmapDecoder gagal: {e}")))?
+            .map_err(|e| HareadError::ServiceError(format!("Gagal membuka gambar halaman: {e}")))?
             .join()
-            .map_err(|e| HareadError::ServiceError(format!("Gagal mendekode gambar OCR: {e}")))?;
+            .map_err(|e| {
+                HareadError::ServiceError(format!("Gambar halaman tidak dapat dibuka: {e}"))
+            })?;
         let raw_bmp = decoder
             .GetSoftwareBitmapAsync()
-            .map_err(|e| HareadError::ServiceError(format!("GetSoftwareBitmap gagal: {e}")))?
+            .map_err(|e| {
+                HareadError::ServiceError(format!("Gagal membaca isi gambar halaman: {e}"))
+            })?
             .join()
-            .map_err(|e| HareadError::ServiceError(format!("Gagal membaca bitmap OCR: {e}")))?;
+            .map_err(|e| {
+                HareadError::ServiceError(format!("Gagal membaca isi gambar halaman: {e}"))
+            })?;
 
         let bmp = SoftwareBitmap::Convert(&raw_bmp, BitmapPixelFormat::Bgra8).unwrap_or(raw_bmp);
         let width = u32::try_from(bmp.PixelWidth().unwrap_or(1).max(1)).unwrap_or(1);
@@ -349,9 +360,13 @@ mod winrt_ocr {
 
         let ocr_result = engine
             .RecognizeAsync(&bmp)
-            .map_err(|e| HareadError::ServiceError(format!("WinRT RecognizeAsync gagal: {e}")))?
+            .map_err(|e| {
+                HareadError::ServiceError(format!("Gagal mengenali teks pada halaman: {e}"))
+            })?
             .join()
-            .map_err(|e| HareadError::ServiceError(format!("Pemindaian Windows OCR gagal: {e}")))?;
+            .map_err(|e| {
+                HareadError::ServiceError(format!("Gagal mengenali teks pada halaman: {e}"))
+            })?;
 
         let mut lines = Vec::new();
         if let Ok(win_lines) = ocr_result.Lines() {
@@ -456,7 +471,7 @@ mod winrt_ocr {
         }
 
         Err(HareadError::ServiceError(
-            "Tidak ada paket bahasa Windows OCR yang terpasang pada perangkat ini".to_string(),
+            "Belum ada paket bahasa pengenalan teks yang terpasang di perangkat ini.".to_string(),
         ))
     }
 }
@@ -498,7 +513,7 @@ fn probe_tesseract_languages() -> Option<Vec<OcrLangOption>> {
         }
         langs.push(OcrLangOption {
             code: code.to_string(),
-            label: format!("Tesseract ({code})"),
+            label: code.to_uppercase(),
         });
     }
     Some(langs)
@@ -526,21 +541,21 @@ fn run_tesseract_tsv(
 
     let mut child = cmd
         .spawn()
-        .map_err(|e| HareadError::ServiceError(format!("Gagal menjalankan Tesseract OCR: {e}")))?;
+        .map_err(|e| HareadError::ServiceError(format!("Gagal memulai pembacaan teks: {e}")))?;
 
     if let Some(mut stdin) = child.stdin.take() {
         stdin.write_all(image_bytes).map_err(|e| {
-            HareadError::ServiceError(format!("Gagal mengirim gambar ke Tesseract: {e}"))
+            HareadError::ServiceError(format!("Gagal mengirim gambar halaman: {e}"))
         })?;
     }
 
-    let output = child
-        .wait_with_output()
-        .map_err(|e| HareadError::ServiceError(format!("Gagal membaca keluaran Tesseract: {e}")))?;
+    let output = child.wait_with_output().map_err(|e| {
+        HareadError::ServiceError(format!("Gagal membaca hasil pengenalan teks: {e}"))
+    })?;
     if !output.status.success() {
         let err_msg = String::from_utf8_lossy(&output.stderr);
         return Err(HareadError::ServiceError(format!(
-            "Tesseract OCR gagal: {}",
+            "Gagal mengenali teks pada halaman: {}",
             err_msg.trim()
         )));
     }
