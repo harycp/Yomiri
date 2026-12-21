@@ -1,0 +1,688 @@
+//! Phase 5 desktop orchestration helpers: KOReader Sync, OPDS catalog management & downloads,
+//! Obsidian/Anki note & vocab exports, App Lock secret lifecycle, and GitHub Releases updates.
+
+use std::{fs, path::PathBuf};
+
+use chrono::{DateTime, Utc};
+use haread_formats::compute_partial_md5;
+use haread_models::{
+    AnkiExportReport, AppLockConfig, AppLockMode, AppLockStatus, Book, HareadError, HareadResult,
+    IntegrationsConfig, IntegrationsConfigView, KoreaderConfig, KoreaderConfigView,
+    KoreaderSyncReport, NoteFilter, ObsidianExportReport, OpdsCatalog, OpdsCatalogView, OpdsFeed,
+    ReadingProgress, UpdateCheckResult, VocabQuery,
+};
+use haread_services::{
+    anki, app_lock, koreader,
+    opds::{self, OpdsAuth},
+    updater,
+};
+use haread_storage::StorageEngine;
+use uuid::Uuid;
+
+use crate::{
+    keyring_vault,
+    session::{BookSessionPool, import_book_into_vault, resolve_book_vault_path},
+};
+
+/// Returns all configured OPDS catalogs with Keyring `has_password` status (never exposing passwords).
+pub fn list_opds_catalog_views(storage: &StorageEngine) -> HareadResult<Vec<OpdsCatalogView>> {
+    let list = storage.list_opds_catalogs()?;
+    Ok(list
+        .into_iter()
+        .map(|catalog| {
+            let has_password = keyring_vault::has_opds_password(&catalog.id);
+            OpdsCatalogView {
+                catalog,
+                has_password,
+            }
+        })
+        .collect())
+}
+
+/// Adds or updates an OPDS catalog, validating its URL and saving any password solely in OS Keyring.
+pub fn save_opds_catalog_entry(
+    storage: &StorageEngine,
+    id: Option<String>,
+    name: String,
+    url: String,
+    username: String,
+    password: Option<String>,
+    allow_local_network: bool,
+) -> HareadResult<OpdsCatalogView> {
+    let clean_name = name.trim().to_string();
+    let clean_url = url.trim().to_string();
+    if clean_name.is_empty() || clean_url.is_empty() {
+        return Err(HareadError::ValidationError(
+            "Nama dan alamat katalog wajib diisi.".to_string(),
+        ));
+    }
+    let effective_local = allow_local_network || opds::is_local_catalog_url(&clean_url);
+    opds::validate_opds_url(&clean_url, effective_local)?;
+
+    let mut list = storage.list_opds_catalogs()?;
+    let now = Utc::now();
+    let cat_id = id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .unwrap_or_else(|| Uuid::new_v4().to_string());
+
+    let updated = if let Some(existing) = list.iter_mut().find(|c| c.id == cat_id) {
+        existing.name = clean_name;
+        existing.url = clean_url;
+        existing.username = username.trim().to_string();
+        existing.allow_local_network = effective_local;
+        existing.updated_at = now;
+        existing.clone()
+    } else {
+        let entry = OpdsCatalog {
+            id: cat_id.clone(),
+            name: clean_name,
+            url: clean_url,
+            username: username.trim().to_string(),
+            allow_local_network: effective_local,
+            created_at: now,
+            updated_at: now,
+        };
+        list.push(entry.clone());
+        entry
+    };
+
+    storage.save_opds_catalogs(&list)?;
+    if let Some(pw) = password {
+        let trimmed = pw.trim();
+        if trimmed.is_empty() {
+            keyring_vault::save_opds_password(&cat_id, None)?;
+        } else {
+            keyring_vault::save_opds_password(&cat_id, Some(&pw))?;
+        }
+    }
+
+    Ok(OpdsCatalogView {
+        has_password: keyring_vault::has_opds_password(&cat_id),
+        catalog: updated,
+    })
+}
+
+pub fn delete_opds_catalog_entry(storage: &StorageEngine, catalog_id: &str) -> HareadResult<()> {
+    let mut list = storage.list_opds_catalogs()?;
+    list.retain(|c| c.id != catalog_id);
+    storage.save_opds_catalogs(&list)?;
+    let _ = keyring_vault::save_opds_password(catalog_id, None);
+    Ok(())
+}
+
+fn find_catalog(storage: &StorageEngine, catalog_id: &str) -> HareadResult<OpdsCatalog> {
+    storage
+        .list_opds_catalogs()?
+        .into_iter()
+        .find(|c| c.id == catalog_id)
+        .ok_or_else(|| HareadError::NotFound("Katalog tidak ditemukan.".to_string()))
+}
+
+pub async fn browse_opds_catalog_feed(
+    storage: &StorageEngine,
+    catalog_id: &str,
+    feed_url: Option<String>,
+) -> HareadResult<OpdsFeed> {
+    let cat = find_catalog(storage, catalog_id)?;
+    let pw = keyring_vault::load_opds_password(&cat.id);
+    let target = feed_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&cat.url);
+    let auth = OpdsAuth {
+        catalog_root_url: &cat.url,
+        username: &cat.username,
+        password: pw.as_deref(),
+        allow_local_network: cat.allow_local_network,
+    };
+    opds::fetch_opds_feed(target, &auth).await
+}
+
+pub async fn search_opds_catalog_feed(
+    storage: &StorageEngine,
+    catalog_id: &str,
+    search_url: &str,
+    query: &str,
+) -> HareadResult<OpdsFeed> {
+    let cat = find_catalog(storage, catalog_id)?;
+    let pw = keyring_vault::load_opds_password(&cat.id);
+    let auth = OpdsAuth {
+        catalog_root_url: &cat.url,
+        username: &cat.username,
+        password: pw.as_deref(),
+        allow_local_network: cat.allow_local_network,
+    };
+    opds::search_opds_catalog(search_url, query, &auth).await
+}
+
+pub async fn download_and_import_opds_book(
+    storage: &StorageEngine,
+    catalog_id: &str,
+    acquisition_url: &str,
+    title_hint: &str,
+    format_ext: Option<&str>,
+) -> HareadResult<Book> {
+    let cat = find_catalog(storage, catalog_id)?;
+    let pw = keyring_vault::load_opds_password(&cat.id);
+    let auth = OpdsAuth {
+        catalog_root_url: &cat.url,
+        username: &cat.username,
+        password: pw.as_deref(),
+        allow_local_network: cat.allow_local_network,
+    };
+
+    let safe_ext = format_ext
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric()))
+        .unwrap_or("epub");
+    let tmp_name = format!("opds-{}.{safe_ext}", Uuid::new_v4());
+    let tmp_path = storage.vault().cache_dir().join(tmp_name);
+
+    opds::download_opds_book_to_path(acquisition_url, &auth, &tmp_path).await?;
+    let imported = import_book_into_vault(storage, &tmp_path);
+    let _ = fs::remove_file(&tmp_path);
+    let mut book = imported?;
+    if book.title.starts_with("opds-") && !title_hint.trim().is_empty() {
+        book.title = title_hint.trim().to_string();
+        book.updated_at = Utc::now();
+        storage.upsert_book(&book)?;
+    }
+    Ok(book)
+}
+
+// ============================================================================
+// KOReader Progress Sync (`kosync` v1)
+// ============================================================================
+
+pub fn get_koreader_config_view(storage: &StorageEngine) -> HareadResult<KoreaderConfigView> {
+    let config = storage.get_koreader_config()?;
+    Ok(KoreaderConfigView {
+        config,
+        has_password: keyring_vault::has_kosync_auth_key(),
+    })
+}
+
+pub fn save_koreader_config_entry(
+    storage: &StorageEngine,
+    mut config: KoreaderConfig,
+    password: Option<String>,
+) -> HareadResult<KoreaderConfigView> {
+    config.server_url = koreader::normalize_kosync_server(&config.server_url)?;
+    config.username = config.username.trim().to_string();
+    storage.save_koreader_config(&config)?;
+
+    if let Some(pw) = password {
+        if pw.is_empty() {
+            keyring_vault::save_kosync_auth_key(None)?;
+        } else {
+            let auth_key = koreader::hash_kosync_password(&pw);
+            keyring_vault::save_kosync_auth_key(Some(&auth_key))?;
+        }
+    }
+
+    Ok(KoreaderConfigView {
+        config,
+        has_password: keyring_vault::has_kosync_auth_key(),
+    })
+}
+
+pub async fn register_koreader_account_entry(
+    storage: &StorageEngine,
+    server_url: &str,
+    username: &str,
+    password: &str,
+) -> HareadResult<KoreaderConfigView> {
+    if password.is_empty() {
+        return Err(HareadError::ValidationError(
+            "Kata sandi wajib diisi.".to_string(),
+        ));
+    }
+    let clean_server = koreader::normalize_kosync_server(server_url)?;
+    let auth_key = koreader::hash_kosync_password(password);
+    koreader::kosync_register(&clean_server, username, &auth_key).await?;
+
+    let mut cfg = storage.get_koreader_config()?;
+    cfg.enabled = true;
+    cfg.server_url = clean_server;
+    cfg.username = username.trim().to_string();
+    storage.save_koreader_config(&cfg)?;
+    keyring_vault::save_kosync_auth_key(Some(&auth_key))?;
+
+    Ok(KoreaderConfigView {
+        config: cfg,
+        has_password: true,
+    })
+}
+
+pub async fn test_koreader_connection_entry(storage: &StorageEngine) -> HareadResult<()> {
+    let cfg = storage.get_koreader_config()?;
+    let auth_key = keyring_vault::load_kosync_auth_key().ok_or_else(|| {
+        HareadError::Unauthorized("Masukkan kata sandi KOReader terlebih dahulu.".to_string())
+    })?;
+    koreader::kosync_verify_auth(&cfg.server_url, &cfg.username, &auth_key).await
+}
+
+pub async fn sync_koreader_books(
+    storage: &StorageEngine,
+    pool: &BookSessionPool,
+    book_id: Option<&str>,
+) -> HareadResult<KoreaderSyncReport> {
+    let mut cfg = storage.get_koreader_config()?;
+    let auth_key = keyring_vault::load_kosync_auth_key().ok_or_else(|| {
+        HareadError::Unauthorized("Masukkan kata sandi KOReader terlebih dahulu.".to_string())
+    })?;
+    if cfg.username.trim().is_empty() {
+        return Err(HareadError::ValidationError(
+            "Nama pengguna KOReader belum diisi.".to_string(),
+        ));
+    }
+
+    let device_id = storage.get_or_create_device_id()?;
+    let device_name = format!("haread Desktop ({})", std::env::consts::OS);
+
+    let books: Vec<Book> = match book_id {
+        Some(bid) => storage.get_book(bid)?.into_iter().collect(),
+        None => storage.list_books(false)?,
+    };
+
+    let mut report = KoreaderSyncReport::default();
+
+    for mut book in books {
+        // Lazily backfill partial_md5 for legacy books if missing
+        let partial_md5 = match book.partial_md5.clone().filter(|s| s.len() == 32) {
+            Some(h) => h,
+            None => {
+                if let Ok(path) = resolve_book_vault_path(storage, &book.id)
+                    && let Ok(computed) = compute_partial_md5(&path)
+                {
+                    let _ = storage.update_book_partial_md5(&book.id, &computed);
+                    book.partial_md5 = Some(computed.clone());
+                    computed
+                } else {
+                    continue;
+                }
+            }
+        };
+
+        report.checked_books += 1;
+        let local_prog = storage.get_reading_progress(&book.id)?;
+        let remote_res =
+            koreader::kosync_pull_progress(&cfg.server_url, &cfg.username, &auth_key, &partial_md5)
+                .await;
+
+        let remote_prog = match remote_res {
+            Ok(p) => p,
+            Err(err) => {
+                report.errors.push(format!("{}: {err}", book.title));
+                continue;
+            }
+        };
+
+        match (local_prog, remote_prog) {
+            (None, None) => {
+                report.unchanged += 1;
+            }
+            (Some(local), None) => {
+                // Push local progress if user has read past 0%
+                if local.percentage > 0.0 || local.page > 1 || local.chapter_index > 0 {
+                    let payload = koreader::KosyncProgress {
+                        document: partial_md5,
+                        percentage: koreader::haread_pct_to_kosync(local.percentage),
+                        progress: koreader::format_kosync_progress_pointer(
+                            book.layout,
+                            local.chapter_index,
+                            local.page,
+                            local.xpath.as_deref(),
+                        ),
+                        device: device_name.clone(),
+                        device_id: device_id.clone(),
+                        timestamp: local.updated_at.timestamp(),
+                    };
+                    match koreader::kosync_push_progress(
+                        &cfg.server_url,
+                        &cfg.username,
+                        &auth_key,
+                        &payload,
+                    )
+                    .await
+                    {
+                        Ok(_) => report.pushed += 1,
+                        Err(e) => report.errors.push(format!("{}: {e}", book.title)),
+                    }
+                } else {
+                    report.unchanged += 1;
+                }
+            }
+            (None, Some(remote)) => {
+                // Pull remote progress onto an unread book!
+                let pct = koreader::kosync_pct_to_haread(remote.percentage);
+                let total_sections = pool
+                    .get_or_open(storage, &book.id)
+                    .map(|d| d.sections().len())
+                    .unwrap_or(book.page_count.max(1) as usize);
+                let (ch, page, xpath) = koreader::parse_kosync_progress_pointer(
+                    book.layout,
+                    &remote.progress,
+                    pct,
+                    total_sections,
+                );
+                let ts = DateTime::from_timestamp(remote.timestamp, 0).unwrap_or_else(Utc::now);
+                let next = ReadingProgress {
+                    book_id: book.id.clone(),
+                    user_id: book.user_id.clone(),
+                    cfi: None,
+                    xpath,
+                    chapter_index: ch,
+                    chapter_href: None,
+                    chapter_title: None,
+                    percentage: pct,
+                    page,
+                    snippet_text: Some(format!("Disinkronkan dari {}", remote.device)),
+                    device_id: Some(remote.device_id),
+                    updated_at: ts,
+                    deleted_at: None,
+                };
+                storage.save_reading_progress(&next)?;
+                report.pulled += 1;
+            }
+            (Some(mut local), Some(remote)) => {
+                let local_ts = local.updated_at.timestamp();
+                let remote_pct = koreader::kosync_pct_to_haread(remote.percentage);
+                if (local.percentage - remote_pct).abs() < 0.05
+                    && (local_ts - remote.timestamp).abs() <= 2
+                {
+                    report.unchanged += 1;
+                } else if remote.timestamp > local_ts + 1 {
+                    let total_sections = pool
+                        .get_or_open(storage, &book.id)
+                        .map(|d| d.sections().len())
+                        .unwrap_or(book.page_count.max(1) as usize);
+                    let (ch, page, xpath) = koreader::parse_kosync_progress_pointer(
+                        book.layout,
+                        &remote.progress,
+                        remote_pct,
+                        total_sections,
+                    );
+                    local.chapter_index = ch;
+                    local.page = page;
+                    local.xpath = xpath;
+                    local.percentage = remote_pct;
+                    local.updated_at =
+                        DateTime::from_timestamp(remote.timestamp, 0).unwrap_or_else(Utc::now);
+                    storage.save_reading_progress(&local)?;
+                    report.pulled += 1;
+                } else if local_ts > remote.timestamp + 1 {
+                    let payload = koreader::KosyncProgress {
+                        document: partial_md5,
+                        percentage: koreader::haread_pct_to_kosync(local.percentage),
+                        progress: koreader::format_kosync_progress_pointer(
+                            book.layout,
+                            local.chapter_index,
+                            local.page,
+                            local.xpath.as_deref(),
+                        ),
+                        device: device_name.clone(),
+                        device_id: device_id.clone(),
+                        timestamp: local_ts,
+                    };
+                    match koreader::kosync_push_progress(
+                        &cfg.server_url,
+                        &cfg.username,
+                        &auth_key,
+                        &payload,
+                    )
+                    .await
+                    {
+                        Ok(_) => report.pushed += 1,
+                        Err(e) => report.errors.push(format!("{}: {e}", book.title)),
+                    }
+                } else {
+                    report.unchanged += 1;
+                }
+            }
+        }
+    }
+
+    let now = Utc::now();
+    cfg.last_synced_at = Some(now);
+    let _ = storage.save_koreader_config(&cfg);
+    report.synced_at = Some(now);
+    Ok(report)
+}
+
+// ============================================================================
+// Obsidian / Markdown Folder & AnkiConnect Integrations
+// ============================================================================
+
+pub fn get_integrations_config_view(
+    storage: &StorageEngine,
+) -> HareadResult<IntegrationsConfigView> {
+    let config = storage.get_integrations_config()?;
+    Ok(IntegrationsConfigView {
+        config,
+        has_anki_api_key: keyring_vault::has_anki_api_key(),
+    })
+}
+
+pub fn save_integrations_config_entry(
+    storage: &StorageEngine,
+    config: IntegrationsConfig,
+    anki_api_key: Option<String>,
+) -> HareadResult<IntegrationsConfigView> {
+    storage.save_integrations_config(&config)?;
+    if let Some(key) = anki_api_key {
+        let trimmed = key.trim();
+        if trimmed.is_empty() {
+            keyring_vault::save_anki_api_key(None)?;
+        } else {
+            keyring_vault::save_anki_api_key(Some(trimmed))?;
+        }
+    }
+    Ok(IntegrationsConfigView {
+        config,
+        has_anki_api_key: keyring_vault::has_anki_api_key(),
+    })
+}
+
+pub fn sync_obsidian_folder_now(
+    storage: &StorageEngine,
+    book_id: Option<&str>,
+) -> HareadResult<ObsidianExportReport> {
+    let cfg = storage.get_integrations_config()?;
+    let folder = cfg.obsidian_folder.trim();
+    if folder.is_empty() {
+        return Err(HareadError::ValidationError(
+            "Pilih folder catatan Markdown / Obsidian terlebih dahulu.".to_string(),
+        ));
+    }
+    storage.export_notes_to_obsidian_folder(
+        &PathBuf::from(folder),
+        book_id,
+        cfg.obsidian_include_frontmatter,
+    )
+}
+
+/// Non-fatal helper invoked after `upsert_note` / `delete_note` when auto-sync is enabled.
+pub fn maybe_auto_sync_obsidian_book(storage: &StorageEngine, book_id: &str) {
+    if let Ok(cfg) = storage.get_integrations_config()
+        && cfg.obsidian_enabled
+        && cfg.obsidian_auto_sync
+        && !cfg.obsidian_folder.trim().is_empty()
+    {
+        let _ = storage.export_notes_to_obsidian_folder(
+            &PathBuf::from(cfg.obsidian_folder.trim()),
+            Some(book_id),
+            cfg.obsidian_include_frontmatter,
+        );
+    }
+}
+
+pub async fn test_anki_connection_entry(storage: &StorageEngine) -> HareadResult<Vec<String>> {
+    let cfg = storage.get_integrations_config()?;
+    let key = keyring_vault::load_anki_api_key();
+    anki::test_anki_connection(&cfg.anki_url, key.as_deref()).await
+}
+
+pub async fn export_notes_to_anki_entry(
+    storage: &StorageEngine,
+    book_id: Option<&str>,
+    note_id: Option<&str>,
+) -> HareadResult<AnkiExportReport> {
+    let cfg = storage.get_integrations_config()?;
+    let key = keyring_vault::load_anki_api_key();
+    let books = storage.list_books(false)?;
+    let book_map: std::collections::HashMap<String, (String, String)> = books
+        .into_iter()
+        .map(|b| (b.id, (b.title, b.author)))
+        .collect();
+
+    let notes = storage.list_notes(&NoteFilter {
+        book_id: book_id.map(str::to_string),
+        ..Default::default()
+    })?;
+    let filtered: Vec<_> = notes
+        .into_iter()
+        .filter(|n| note_id.is_none_or(|id| n.id == id))
+        .map(|n| {
+            let (title, author) = book_map
+                .get(&n.book_id)
+                .cloned()
+                .unwrap_or_else(|| ("Tanpa Judul".to_string(), String::new()));
+            (n, title, author)
+        })
+        .collect();
+
+    anki::send_notes_to_anki(
+        &cfg.anki_url,
+        key.as_deref(),
+        &cfg.anki_deck_name,
+        &filtered,
+    )
+    .await
+}
+
+pub async fn export_vocab_to_anki_entry(
+    storage: &StorageEngine,
+    book_id: Option<&str>,
+) -> HareadResult<AnkiExportReport> {
+    let cfg = storage.get_integrations_config()?;
+    let key = keyring_vault::load_anki_api_key();
+    let rows = storage.list_vocab_words(&VocabQuery {
+        book_id: book_id.map(str::to_string),
+        ..Default::default()
+    })?;
+    let items: Vec<_> = rows.into_iter().map(|r| (r.vocab, r.book_title)).collect();
+    anki::send_vocab_to_anki(
+        &cfg.anki_url,
+        key.as_deref(),
+        &cfg.anki_vocab_deck_name,
+        &items,
+    )
+    .await
+}
+
+// ============================================================================
+// App Lock (Argon2id in OS Keyring) & GitHub Releases Update Checker
+// ============================================================================
+
+pub fn get_app_lock_status_entry(storage: &StorageEngine) -> HareadResult<AppLockStatus> {
+    let config = storage.get_app_lock_config()?;
+    Ok(AppLockStatus {
+        config,
+        has_secret: keyring_vault::has_app_lock_hash(),
+    })
+}
+
+pub fn configure_app_lock_entry(
+    storage: &StorageEngine,
+    mode: AppLockMode,
+    new_secret: Option<String>,
+    current_secret: Option<String>,
+    lock_on_startup: bool,
+    idle_timeout_minutes: u32,
+) -> HareadResult<AppLockStatus> {
+    let existing_cfg = storage.get_app_lock_config()?;
+    let existing_hash = keyring_vault::load_app_lock_hash();
+
+    // Require verifying current PIN/password before changing an active lock
+    if existing_cfg.enabled
+        && let Some(ref stored) = existing_hash
+    {
+        let provided = current_secret.as_deref().unwrap_or("");
+        if !app_lock::verify_app_lock_secret(provided, stored) {
+            return Err(HareadError::Unauthorized(
+                "Kode kunci saat ini tidak cocok.".to_string(),
+            ));
+        }
+    }
+
+    if let Some(secret) = new_secret.as_deref().filter(|s| !s.trim().is_empty()) {
+        let hash = app_lock::hash_app_lock_secret(mode, secret)?;
+        keyring_vault::save_app_lock_hash(Some(&hash))?;
+    } else if existing_hash.is_none() {
+        return Err(HareadError::ValidationError(
+            "Buat PIN atau kata sandi baru untuk mengaktifkan kunci aplikasi.".to_string(),
+        ));
+    }
+
+    let next = AppLockConfig {
+        enabled: true,
+        mode,
+        lock_on_startup,
+        idle_timeout_minutes,
+    };
+    storage.save_app_lock_config(&next)?;
+    Ok(AppLockStatus {
+        config: next,
+        has_secret: true,
+    })
+}
+
+pub fn verify_app_lock_entry(secret: &str) -> bool {
+    match keyring_vault::load_app_lock_hash() {
+        Some(hash) => app_lock::verify_app_lock_secret(secret, &hash),
+        None => true,
+    }
+}
+
+pub fn disable_app_lock_entry(
+    storage: &StorageEngine,
+    current_secret: &str,
+) -> HareadResult<AppLockStatus> {
+    if let Some(hash) = keyring_vault::load_app_lock_hash()
+        && !app_lock::verify_app_lock_secret(current_secret, &hash)
+    {
+        return Err(HareadError::Unauthorized(
+            "Kode kunci yang dimasukkan salah.".to_string(),
+        ));
+    }
+    keyring_vault::save_app_lock_hash(None)?;
+    let cfg = AppLockConfig {
+        enabled: false,
+        ..storage.get_app_lock_config()?
+    };
+    storage.save_app_lock_config(&cfg)?;
+    Ok(AppLockStatus {
+        config: cfg,
+        has_secret: false,
+    })
+}
+
+pub async fn check_updates_entry(
+    storage: &StorageEngine,
+    include_prerelease_override: Option<bool>,
+) -> HareadResult<UpdateCheckResult> {
+    let settings = storage.get_settings()?;
+    let include_pre = include_prerelease_override
+        .unwrap_or_else(|| settings.update_channel.eq_ignore_ascii_case("prerelease"));
+    updater::check_github_updates(
+        &settings.update_repo,
+        env!("CARGO_PKG_VERSION"),
+        include_pre,
+    )
+    .await
+}

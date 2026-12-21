@@ -1,0 +1,335 @@
+import { useCallback, useEffect, useState } from "react";
+import {
+  BookMarked,
+  BookOpen,
+  Copy,
+  Edit3,
+  Layers,
+  Loader2,
+  Search,
+  Trash2,
+  X,
+} from "lucide-react";
+import {
+  type Book,
+  type VocabWordWithBook,
+  deleteVocabWord,
+  exportVocabToAnki,
+  listVocabWords,
+  upsertVocabWord,
+} from "../../lib/tauri";
+
+interface VocabWorkspaceProps {
+  books: Book[];
+  onOpenBook: (bookId: string) => void;
+  onStatus: (msg: string) => void;
+}
+
+export function VocabWorkspace({
+  books,
+  onOpenBook,
+  onStatus,
+}: VocabWorkspaceProps) {
+  const [items, setItems] = useState<VocabWordWithBook[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState("");
+  const [bookFilter, setBookFilter] = useState<string>("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editDef, setEditDef] = useState("");
+  const [exportingAnki, setExportingAnki] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const list = await listVocabWords({
+        book_id: bookFilter || null,
+        search: search.trim() || null,
+        limit: 500,
+      });
+      setItems(list);
+    } catch {
+      onStatus("Gagal memuat daftar kosakata.");
+    } finally {
+      setLoading(false);
+    }
+  }, [bookFilter, onStatus, search]);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => void load(), 160);
+    return () => window.clearTimeout(t);
+  }, [load]);
+
+  const handleSaveEdit = async (item: VocabWordWithBook) => {
+    try {
+      await upsertVocabWord({
+        id: item.id,
+        bookId: item.book_id,
+        word: item.word,
+        sentence: item.sentence,
+        definition: editDef,
+        chapterTitle: item.chapter_title,
+      });
+      setEditingId(null);
+      onStatus(`Arti kata "${item.word}" diperbarui.`);
+      void load();
+    } catch {
+      onStatus("Gagal menyimpan perubahan arti kata.");
+    }
+  };
+
+  const handleDelete = async (item: VocabWordWithBook) => {
+    try {
+      await deleteVocabWord(item.id);
+      setItems((prev) => prev.filter((x) => x.id !== item.id));
+      onStatus(`"${item.word}" dihapus dari Kosakata.`);
+    } catch {
+      onStatus("Gagal menghapus kata.");
+    }
+  };
+
+  const handleSendToAnki = async () => {
+    if (exportingAnki || items.length === 0) return;
+    setExportingAnki(true);
+    try {
+      const rep = await exportVocabToAnki(bookFilter || null);
+      onStatus(
+        `Terkirim ke Anki (${rep.deck_name}): ${rep.added} baru, ${rep.skipped_duplicates} sudah ada.`,
+      );
+    } catch (err) {
+      onStatus(String(err));
+    } finally {
+      setExportingAnki(false);
+    }
+  };
+
+  return (
+    <div className="mx-auto flex h-full w-full max-w-5xl flex-col px-6 py-6">
+      {/* Header */}
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-[20px] font-semibold">Kosakata</h1>
+          <p
+            className="mt-0.5 text-[13px]"
+            style={{ color: "var(--hr-text-muted)" }}
+          >
+            Kata dan istilah yang Anda simpan saat membaca buku
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={exportingAnki || items.length === 0}
+            onClick={() => void handleSendToAnki()}
+            className="hr-pill-btn disabled:opacity-45"
+            title="Kirim daftar kosakata ini ke aplikasi Anki"
+          >
+            {exportingAnki ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Layers className="h-3.5 w-3.5" />
+            )}
+            <span>Kirim ke Anki</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Filter bar */}
+      <div className="mb-5 flex flex-wrap items-center gap-3">
+        <div
+          className="flex h-9 flex-1 items-center gap-2 rounded-full px-3.5"
+          style={{ backgroundColor: "var(--hr-surface)" }}
+        >
+          <Search
+            className="h-4 w-4 shrink-0"
+            style={{ color: "var(--hr-text-muted)" }}
+          />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Cari kata, kalimat, atau arti…"
+            className="w-full bg-transparent text-[13px] outline-none"
+            style={{ color: "var(--hr-text)" }}
+          />
+          {search && (
+            <button
+              type="button"
+              onClick={() => setSearch("")}
+              className="hr-icon-btn"
+              style={{ width: 24, height: 24 }}
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+
+        <select
+          value={bookFilter}
+          onChange={(e) => setBookFilter(e.target.value)}
+          className="hr-select h-9 max-w-[240px] px-3 text-[13px]"
+        >
+          <option value="">Semua buku</option>
+          {books.map((b) => (
+            <option key={b.id} value={b.id}>
+              {b.title}
+            </option>
+          ))}
+        </select>
+
+        <span
+          className="text-[12px] tabular-nums"
+          style={{ color: "var(--hr-text-muted)" }}
+        >
+          {items.length} kata
+        </span>
+      </div>
+
+      {/* List */}
+      <div className="flex-1 overflow-y-auto pr-1">
+        {loading ? (
+          <div
+            className="flex items-center justify-center gap-2 py-16 text-[13px]"
+            style={{ color: "var(--hr-text-muted)" }}
+          >
+            <Loader2 className="h-4 w-4 animate-spin" />
+            <span>Memuat kosakata…</span>
+          </div>
+        ) : items.length === 0 ? (
+          <div className="flex flex-col items-center justify-center py-20 text-center">
+            <BookMarked
+              className="mb-3 h-10 w-10"
+              style={{ color: "var(--hr-text-faint)" }}
+            />
+            <div className="text-[15px] font-semibold">
+              Belum ada kosakata tersimpan
+            </div>
+            <p
+              className="mt-1 max-w-sm text-[13px]"
+              style={{ color: "var(--hr-text-muted)" }}
+            >
+              Sorot kata saat membaca buku, lalu pilih{" "}
+              <strong>Cari arti</strong> untuk melihat definisi kamus lokal dan
+              menyimpannya di sini.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-3 pb-10">
+            {items.map((item) => {
+              const isEditing = editingId === item.id;
+              return (
+                <article
+                  key={item.id}
+                  className="hr-card space-y-2 rounded-2xl p-4"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h2 className="text-[16px] font-semibold">{item.word}</h2>
+                      <div
+                        className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[12px]"
+                        style={{ color: "var(--hr-text-muted)" }}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onOpenBook(item.book_id)}
+                          className="inline-flex items-center gap-1 hover:underline"
+                        >
+                          <BookOpen className="h-3 w-3" />
+                          <span>{item.book_title}</span>
+                        </button>
+                        {item.chapter_title && (
+                          <span>· {item.chapter_title}</span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard.writeText(
+                            `${item.word}${item.definition ? ` — ${item.definition}` : ""}`,
+                          );
+                          onStatus("Kata disalin.");
+                        }}
+                        className="hr-icon-btn"
+                        style={{ width: 30, height: 30 }}
+                        title="Salin"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingId(item.id);
+                          setEditDef(item.definition ?? "");
+                        }}
+                        className="hr-icon-btn"
+                        style={{ width: 30, height: 30 }}
+                        title="Ubah arti"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDelete(item)}
+                        className="hr-icon-btn"
+                        style={{ width: 30, height: 30, color: "var(--hr-red)" }}
+                        title="Hapus"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {isEditing ? (
+                    <div className="space-y-2 pt-1">
+                      <textarea
+                        rows={3}
+                        value={editDef}
+                        onChange={(e) => setEditDef(e.target.value)}
+                        placeholder="Tulis arti atau catatan kata…"
+                        className="hr-input w-full p-2.5 text-[13px]"
+                      />
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setEditingId(null)}
+                          className="hr-pill-btn"
+                        >
+                          Batal
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleSaveEdit(item)}
+                          className="hr-btn-primary-sm"
+                        >
+                          Simpan
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    item.definition && (
+                      <p className="text-[13px] leading-relaxed">
+                        {item.definition}
+                      </p>
+                    )
+                  )}
+
+                  {item.sentence && (
+                    <blockquote
+                      className="hr-card-inset px-3 py-2 text-[12px] italic"
+                      style={{ color: "var(--hr-text-muted)" }}
+                    >
+                      “{item.sentence}”
+                    </blockquote>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

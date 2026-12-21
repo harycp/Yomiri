@@ -1020,6 +1020,7 @@ impl StorageEngine {
                 ],
             )
             .map_err(|e| HareadError::StorageError(e.to_string()))?;
+            crate::vocab_repo::refresh_vocab_fts(&tx, vw)?;
             applied += 1;
         }
 

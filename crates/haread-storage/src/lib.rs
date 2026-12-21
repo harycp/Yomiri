@@ -1,9 +1,11 @@
 //! Thread-safe unified local SQLite WAL + FTS5 storage engine and `LocalVault` filesystem manager.
 
 pub mod bookmarks_repo;
+pub mod dicts_repo;
 pub mod exporter;
 pub mod migrations;
 pub mod notes_repo;
+pub mod obsidian;
 pub mod ocr_repo;
 pub mod package_hdz;
 pub mod snapshot;
@@ -11,6 +13,7 @@ pub mod stats_repo;
 pub mod styles_repo;
 pub mod sync_repo;
 pub mod vault;
+pub mod vocab_repo;
 
 use std::{path::Path, sync::Mutex};
 
@@ -167,6 +170,27 @@ impl StorageEngine {
         .map_err(|e| HareadError::StorageError(e.to_string()))
     }
 
+    pub fn find_book_by_partial_md5(&self, partial_md5: &str) -> HareadResult<Option<Book>> {
+        let conn = self.lock_conn()?;
+        conn.query_row(
+            "SELECT * FROM books WHERE partial_md5 = ?1 AND deleted_at IS NULL LIMIT 1",
+            params![partial_md5],
+            map_book_row,
+        )
+        .optional()
+        .map_err(|e| HareadError::StorageError(e.to_string()))
+    }
+
+    pub fn update_book_partial_md5(&self, book_id: &str, partial_md5: &str) -> HareadResult<()> {
+        let conn = self.lock_conn()?;
+        conn.execute(
+            "UPDATE books SET partial_md5 = ?1 WHERE id = ?2",
+            params![partial_md5, book_id],
+        )
+        .map_err(|e| HareadError::StorageError(e.to_string()))?;
+        Ok(())
+    }
+
     pub fn list_books(&self, include_deleted: bool) -> HareadResult<Vec<Book>> {
         let conn = self.lock_conn()?;
         let sql = if include_deleted {
@@ -276,6 +300,11 @@ impl StorageEngine {
             .map_err(|e| HareadError::StorageError(e.to_string()))?;
         conn.execute(
             "DELETE FROM ocr_pages_fts WHERE book_id = ?1",
+            params![book_id],
+        )
+        .map_err(|e| HareadError::StorageError(e.to_string()))?;
+        conn.execute(
+            "DELETE FROM vocab_words_fts WHERE book_id = ?1",
             params![book_id],
         )
         .map_err(|e| HareadError::StorageError(e.to_string()))?;

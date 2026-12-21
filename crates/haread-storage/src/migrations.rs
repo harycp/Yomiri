@@ -309,6 +309,39 @@ CREATE VIRTUAL TABLE IF NOT EXISTS ocr_pages_fts USING fts5(
 );
 "#;
 
+const MIGRATION_V5_ECOSYSTEM_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS local_dictionaries (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    format TEXT NOT NULL,
+    dir_name TEXT NOT NULL,
+    entry_file TEXT NOT NULL,
+    companion_files_json TEXT NOT NULL DEFAULT '[]',
+    entry_count INTEGER NOT NULL DEFAULT 0,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    priority INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_books_partial_md5 ON books(partial_md5);
+CREATE INDEX IF NOT EXISTS idx_vocab_words_book_id ON vocab_words(book_id);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS vocab_words_fts USING fts5(
+    vocab_id UNINDEXED,
+    book_id UNINDEXED,
+    word,
+    sentence,
+    definition,
+    tokenize='unicode61'
+);
+
+INSERT INTO vocab_words_fts (vocab_id, book_id, word, sentence, definition)
+SELECT id, book_id, word, COALESCE(sentence, ''), COALESCE(definition, '')
+FROM vocab_words
+WHERE deleted_at IS NULL;
+"#;
+
 #[must_use]
 pub fn deterministic_ink_uuid(book_id: &str, page_index: u32) -> String {
     let key = format!("haread:ink:{book_id}:{page_index}");
@@ -383,6 +416,18 @@ pub fn run_migrations(conn: &Connection) -> HareadResult<()> {
             .map_err(|e| HareadError::StorageError(format!("Migration v4 OCR failed: {e}")))?;
         conn.execute(
             "INSERT INTO schema_migrations (version, applied_at) VALUES (4, datetime('now'))",
+            [],
+        )
+        .map_err(|e| HareadError::StorageError(e.to_string()))?;
+    }
+
+    if !is_migration_applied(conn, 5)? {
+        conn.execute_batch(MIGRATION_V5_ECOSYSTEM_SQL)
+            .map_err(|e| {
+                HareadError::StorageError(format!("Migration v5 ecosystem failed: {e}"))
+            })?;
+        conn.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (5, datetime('now'))",
             [],
         )
         .map_err(|e| HareadError::StorageError(e.to_string()))?;

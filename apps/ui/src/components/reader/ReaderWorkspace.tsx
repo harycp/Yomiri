@@ -13,6 +13,7 @@ import {
   ChevronLeft,
   ChevronRight,
   FileText,
+  Headphones,
   Highlighter,
   ListTree,
   MessageSquare,
@@ -28,6 +29,21 @@ import {
   type ExtractedFootnote,
   tryExtractFootnote,
 } from "../../lib/footnoteEngine";
+import {
+  type ReadAloudSegment,
+  clearReadAloudHighlight,
+  extractPlainTextReadAloudSegments,
+  extractProseReadAloudSegments,
+  findInitialSegmentIndex,
+  setReadAloudHighlight,
+} from "../../lib/readAloudEngine";
+import { eventMatchesAction } from "../../lib/shortcuts";
+import {
+  type FriendlyVoiceOption,
+  OfflineSpeechController,
+  type SleepTimerMode,
+  discoverLocalVoices,
+} from "../../lib/speechController";
 import {
   acquirePdfDocument,
   renderPdfPageToPngBytes,
@@ -102,10 +118,12 @@ import {
 import { type OpenBookTab, useHareadStore } from "../../store/useHareadStore";
 import { type QuoteCardData, QuoteCardModal } from "../library/QuoteCardModal";
 import { ComicViewer } from "./ComicViewer";
+import { DictionaryPopover } from "./DictionaryPopover";
 import { FixedDocumentViewer } from "./FixedDocumentViewer";
 import { FootnotePopover } from "./FootnotePopover";
 import { NoteEditorDrawer } from "./NoteEditorDrawer";
 import { PdfCanvasViewer, type PdfSelectionPayload } from "./PdfCanvasViewer";
+import { ReadAloudBar } from "./ReadAloudBar";
 import { ReadingRulerOverlay } from "./ReadingRulerOverlay";
 import { RsvpOverlay } from "./RsvpOverlay";
 import {
@@ -171,6 +189,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   const theme = useHareadStore((s) => s.theme);
   const globalTypography = useHareadStore((s) => s.settings.typography);
   const globalNoteTags = useHareadStore((s) => s.settings.note_tags);
+  const userShortcuts = useHareadStore((s) => s.settings.shortcuts);
   const storeWebSearchUrl = useHareadStore((s) => s.settings.web_search_url);
   const effectiveWebSearchUrl = webSearchUrl ?? storeWebSearchUrl;
   const customFonts = useHareadStore((s) => s.customFonts);
@@ -182,6 +201,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   const addGlobalNoteTag = useHareadStore((s) => s.addGlobalNoteTag);
   const refreshCustomFonts = useHareadStore((s) => s.refreshCustomFonts);
   const setActiveTab = useHareadStore((s) => s.setActiveTab);
+  const setActiveNav = useHareadStore((s) => s.setActiveNav);
   const setTabSection = useHareadStore((s) => s.setTabSection);
   const clearPendingJump = useHareadStore((s) => s.clearPendingJump);
   const persistProgress = useHareadStore((s) => s.persistProgress);
@@ -228,6 +248,39 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   const [editingNote, setEditingNote] = useState<Note | null>(null);
   const [footnote, setFootnote] = useState<ExtractedFootnote | null>(null);
   const [quoteCard, setQuoteCard] = useState<QuoteCardData | null>(null);
+  const [dictLookup, setDictLookup] = useState<{
+    word: string;
+    sentence?: string;
+    rect: { left: number; top: number; bottom: number; width: number };
+  } | null>(null);
+
+  // Phase 5: Offline Read Aloud (Zero-DOM CSS.highlights + Sleep Timer)
+  const speechCtrlRef = useRef<OfflineSpeechController | null>(null);
+  const readAloudSegmentsRef = useRef<ReadAloudSegment[]>([]);
+  const readAloudPendingContinueRef = useRef(false);
+  const readAloudEmptySkipsRef = useRef(0);
+  const sleepDeadlineRef = useRef<number | null>(null);
+  const sleepModeRef = useRef<SleepTimerMode>("off");
+  const readAloudRateRef = useRef<number>(1);
+  const readAloudVoiceRef = useRef<string | null>(null);
+  const readAloudVoicesRef = useRef<FriendlyVoiceOption[]>([]);
+
+  const [readAloudOpen, setReadAloudOpen] = useState(false);
+  const [readAloudPlaying, setReadAloudPlaying] = useState(false);
+  const [readAloudIndex, setReadAloudIndex] = useState(0);
+  const [readAloudTotal, setReadAloudTotal] = useState(0);
+  const [readAloudActiveText, setReadAloudActiveText] = useState("");
+  const [readAloudRate, setReadAloudRate] = useState(1);
+  const [readAloudVoices, setReadAloudVoices] = useState<FriendlyVoiceOption[]>(
+    [],
+  );
+  const [readAloudVoiceUri, setReadAloudVoiceUri] = useState<string | null>(
+    null,
+  );
+  const [sleepMode, setSleepMode] = useState<SleepTimerMode>("off");
+  const [sleepRemainingSec, setSleepRemainingSec] = useState<number | null>(
+    null,
+  );
   const [noteBadges, setNoteBadges] = useState<NoteBadgePin[]>([]);
   const [returnBanner, setReturnBanner] = useState<ReturnSnapshot | null>(null);
   const [rsvpState, setRsvpState] = useState<{
@@ -1613,25 +1666,316 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     ],
   );
 
-  // Keyboard shortcuts: Page stepping + Ctrl+F search + Ctrl+D bookmark + Escape dismiss
+  const refreshReadAloudVoices = useCallback(async () => {
+    const list = await discoverLocalVoices();
+    readAloudVoicesRef.current = list;
+    setReadAloudVoices(list);
+  }, []);
+
+  // Phase 5: Read Aloud controller lifecycle, voice discovery & sleep countdown
+  useEffect(() => {
+    const ctrl = new OfflineSpeechController();
+    speechCtrlRef.current = ctrl;
+    void refreshReadAloudVoices();
+    const onUnload = () => ctrl.stop();
+    window.addEventListener("beforeunload", onUnload);
+    return () => {
+      window.removeEventListener("beforeunload", onUnload);
+      ctrl.stop();
+      clearReadAloudHighlight();
+    };
+  }, [refreshReadAloudVoices]);
+
+  useEffect(() => {
+    sleepModeRef.current = sleepMode;
+    if (sleepMode === "off" || sleepMode === "chapter") {
+      sleepDeadlineRef.current = null;
+      setSleepRemainingSec(null);
+      return;
+    }
+    const mins = Number(sleepMode);
+    if (!Number.isFinite(mins) || mins <= 0) return;
+    sleepDeadlineRef.current = Date.now() + mins * 60_000;
+    setSleepRemainingSec(mins * 60);
+    const timer = window.setInterval(() => {
+      if (!sleepDeadlineRef.current) {
+        setSleepRemainingSec(null);
+        return;
+      }
+      const rem = Math.max(
+        0,
+        Math.ceil((sleepDeadlineRef.current - Date.now()) / 1000),
+      );
+      setSleepRemainingSec(rem);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [sleepMode]);
+
+  useEffect(() => {
+    readAloudRateRef.current = readAloudRate;
+  }, [readAloudRate]);
+
+  useEffect(() => {
+    readAloudVoiceRef.current = readAloudVoiceUri;
+  }, [readAloudVoiceUri]);
+
+  const stopReadAloud = useCallback(() => {
+    readAloudPendingContinueRef.current = false;
+    readAloudEmptySkipsRef.current = 0;
+    speechCtrlRef.current?.stop();
+    clearReadAloudHighlight();
+    setReadAloudPlaying(false);
+    setReadAloudOpen(false);
+  }, []);
+
+  // Stop speech cleanly when switching books
+  useEffect(() => {
+    stopReadAloud();
+    setDictLookup(null);
+  }, [bookId, stopReadAloud]);
+
+  const speakSegmentAt = useCallback(
+    (idx: number) => {
+      const segs = readAloudSegmentsRef.current;
+      if (idx < 0 || idx >= segs.length) {
+        clearReadAloudHighlight();
+        setReadAloudPlaying(false);
+        return;
+      }
+      const seg = segs[idx];
+      setReadAloudIndex(idx);
+      setReadAloudActiveText(seg.spokenText);
+      setReadAloudPlaying(true);
+      setReadAloudHighlight(seg.range);
+
+      // Keep spoken sentence visible in viewport (paginated or scroll)
+      if (seg.range && scrollerRef.current) {
+        const rect = seg.range.getBoundingClientRect();
+        const vp = scrollerRef.current.getBoundingClientRect();
+        if (isPaginated) {
+          if (rect.right < vp.left + 8 || rect.left > vp.right - 8) {
+            const relLeft =
+              rect.left - vp.left + scrollerRef.current.scrollLeft;
+            const stride = Math.max(scrollerRef.current.clientWidth, 1);
+            const targetP = Math.max(0, Math.floor(relLeft / stride));
+            if (targetP !== currentPage) {
+              setCurrentPage(targetP);
+              scrollerRef.current.scrollLeft = targetP * stride;
+            }
+          }
+        } else if (
+          rect.top < vp.top + vp.height * 0.14 ||
+          rect.bottom > vp.bottom - vp.height * 0.18
+        ) {
+          const targetTop =
+            scrollerRef.current.scrollTop +
+            (rect.top - vp.top) -
+            vp.height * 0.35;
+          scrollerRef.current.scrollTo({
+            top: Math.max(0, targetTop),
+            behavior: "smooth",
+          });
+        }
+      }
+
+      speechCtrlRef.current?.speakText({
+        text: seg.spokenText,
+        rate: readAloudRateRef.current,
+        voiceUri: readAloudVoiceRef.current,
+        langHint: session.metadata.language || "id-ID",
+        availableVoices: readAloudVoicesRef.current,
+        onFinished: () => {
+          // Soft stop if sleep timer expired during this sentence
+          if (
+            sleepDeadlineRef.current !== null &&
+            Date.now() >= sleepDeadlineRef.current
+          ) {
+            sleepDeadlineRef.current = null;
+            setSleepMode("off");
+            setReadAloudPlaying(false);
+            setStatusMessage("Waktu tidur tercapai. Baca suara dijeda.");
+            return;
+          }
+          if (idx + 1 < readAloudSegmentsRef.current.length) {
+            speakSegmentAt(idx + 1);
+            return;
+          }
+          // End of section / page
+          if (sleepModeRef.current === "chapter") {
+            setSleepMode("off");
+            setReadAloudPlaying(false);
+            setStatusMessage("Selesai membacakan bab ini.");
+            return;
+          }
+          if (currentSection < totalUnits - 1) {
+            readAloudPendingContinueRef.current = true;
+            setTabSection(bookId, currentSection + 1);
+          } else {
+            clearReadAloudHighlight();
+            setReadAloudPlaying(false);
+            setStatusMessage("Selesai membacakan buku.");
+          }
+        },
+        onError: (msg) => {
+          setReadAloudPlaying(false);
+          setStatusMessage(msg);
+        },
+      });
+    },
+    [
+      bookId,
+      currentPage,
+      currentSection,
+      isPaginated,
+      session.metadata.language,
+      setStatusMessage,
+      setTabSection,
+      totalUnits,
+    ],
+  );
+
+  const buildAndStartReadAloud = useCallback(
+    async (startFromText?: string | null) => {
+      const lang = session.metadata.language || "id";
+      let segments: ReadAloudSegment[] = [];
+
+      if (isReflowable && proseRef.current) {
+        segments = extractProseReadAloudSegments(proseRef.current, lang);
+      } else if (isPdf) {
+        try {
+          const cachedOcr = await getOcrPage(bookId, currentSection).catch(
+            () => null,
+          );
+          if (cachedOcr?.plainText.trim()) {
+            segments = extractPlainTextReadAloudSegments(
+              cachedOcr.plainText,
+              lang,
+            );
+          } else {
+            const acquired = await acquirePdfDocument(bookId, protocolOrigin);
+            try {
+              const page = await acquired.doc.getPage(currentSection + 1);
+              const content = await page.getTextContent();
+              const rawText = (content.items as { str?: string }[])
+                .map((it) => it.str ?? "")
+                .join(" ");
+              segments = extractPlainTextReadAloudSegments(rawText, lang);
+            } finally {
+              acquired.release();
+            }
+          }
+        } catch {
+          segments = [];
+        }
+      }
+
+      if (segments.length === 0) {
+        if (
+          readAloudPendingContinueRef.current &&
+          readAloudEmptySkipsRef.current < 5 &&
+          currentSection < totalUnits - 1
+        ) {
+          readAloudEmptySkipsRef.current += 1;
+          setTabSection(bookId, currentSection + 1);
+          return;
+        }
+        readAloudPendingContinueRef.current = false;
+        setReadAloudPlaying(false);
+        setStatusMessage("Belum ada teks yang dapat dibacakan pada halaman ini.");
+        return;
+      }
+
+      readAloudEmptySkipsRef.current = 0;
+      readAloudPendingContinueRef.current = false;
+      readAloudSegmentsRef.current = segments;
+      setReadAloudTotal(segments.length);
+      setReadAloudOpen(true);
+
+      const initialIdx = findInitialSegmentIndex(
+        segments,
+        scrollerRef.current,
+        startFromText,
+      );
+      speakSegmentAt(initialIdx);
+    },
+    [
+      bookId,
+      currentSection,
+      isPdf,
+      isReflowable,
+      protocolOrigin,
+      session.metadata.language,
+      setStatusMessage,
+      setTabSection,
+      speakSegmentAt,
+      totalUnits,
+    ],
+  );
+
+  // Auto-continue Read Aloud after chapter/page finishes loading
+  useEffect(() => {
+    if (!readAloudPendingContinueRef.current) return;
+    if (isReflowable && (loadingSection || !sectionPayload)) return;
+    const t = window.setTimeout(() => {
+      if (readAloudPendingContinueRef.current) {
+        void buildAndStartReadAloud(null);
+      }
+    }, 180);
+    return () => window.clearTimeout(t);
+  }, [
+    buildAndStartReadAloud,
+    currentSection,
+    isReflowable,
+    loadingSection,
+    sectionPayload,
+  ]);
+
+  const handleToggleReadAloud = useCallback(() => {
+    if (!readAloudOpen) {
+      void buildAndStartReadAloud(null);
+      return;
+    }
+    if (readAloudPlaying) {
+      speechCtrlRef.current?.stop();
+      setReadAloudPlaying(false);
+    } else if (readAloudSegmentsRef.current.length > 0) {
+      speakSegmentAt(readAloudIndex);
+    } else {
+      void buildAndStartReadAloud(null);
+    }
+  }, [
+    buildAndStartReadAloud,
+    readAloudIndex,
+    readAloudOpen,
+    readAloudPlaying,
+    speakSegmentAt,
+  ]);
+
+  // Keyboard shortcuts: Page stepping + Search + Bookmark + Read Aloud + Escape dismiss
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+      if (eventMatchesAction(e, "reader_search", userShortcuts)) {
         e.preventDefault();
         setTocOpen(true);
         setLeftTab("search");
         requestAnimationFrame(() => searchInputRef.current?.focus());
         return;
       }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d") {
+      if (eventMatchesAction(e, "reader_bookmark", userShortcuts)) {
         e.preventDefault();
         void handleToggleBookmark();
         return;
       }
-      if (e.key === "Escape") {
+      if (eventMatchesAction(e, "reader_read_aloud", userShortcuts)) {
+        e.preventDefault();
+        handleToggleReadAloud();
+        return;
+      }
+      if (eventMatchesAction(e, "reader_exit", userShortcuts)) {
         setSelectionState(null);
         setFootnote(null);
         setOverlapPicker(null);
+        setDictLookup(null);
         if (typography.paragraph_focus && typography.paragraph_focus_zen_card) {
           handlePatchTypography({ paragraph_focus_zen_card: false });
         }
@@ -1667,26 +2011,21 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
         }
       }
 
-      if (e.key === "ArrowRight" || e.key === "PageDown") {
+      if (eventMatchesAction(e, "reader_next_page", userShortcuts)) {
+        if (e.key === " " && !isPaginated) return;
         e.preventDefault();
         if (isRtl && e.key === "ArrowRight") {
           prevStep();
         } else {
           nextStep();
         }
-      } else if (e.key === "ArrowLeft" || e.key === "PageUp") {
+      } else if (eventMatchesAction(e, "reader_prev_page", userShortcuts)) {
+        if (e.key === " " && !isPaginated) return;
         e.preventDefault();
         if (isRtl && e.key === "ArrowLeft") {
           nextStep();
         } else {
           prevStep();
-        }
-      } else if (e.key === " " && isPaginated) {
-        e.preventDefault();
-        if (e.shiftKey) {
-          prevStep();
-        } else {
-          nextStep();
         }
       }
     };
@@ -1695,6 +2034,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   }, [
     handlePatchTypography,
     handleToggleBookmark,
+    handleToggleReadAloud,
     isPaginated,
     isReflowable,
     isRtl,
@@ -1704,6 +2044,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     stepZenParagraph,
     typography.paragraph_focus,
     typography.paragraph_focus_zen_card,
+    userShortcuts,
     zenParagraphs.length,
   ]);
 
@@ -2319,6 +2660,19 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
           >
             <BookmarkIcon className="h-4 w-4" />
           </button>
+
+          {(isReflowable || isPdf) && (
+            <button
+              type="button"
+              onClick={handleToggleReadAloud}
+              title="Baca suara (dengarkan buku)"
+              className="hr-icon-btn"
+              data-active={readAloudOpen}
+              style={{ width: 32, height: 32 }}
+            >
+              <Headphones className="h-4 w-4" />
+            </button>
+          )}
 
           <div className="ml-2 min-w-0">
             <div className="truncate text-[13px] font-semibold">
@@ -3305,6 +3659,22 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
               coverUrl: bookCoverUrl,
             });
           }}
+          onLookupDictionary={(text) => {
+            const rect = selectionState.anchor.rect;
+            const sentence = selectionState.textAnchor?.text_quote
+              ? `${selectionState.textAnchor.text_quote.prefix}${selectionState.textAnchor.text_quote.exact}${selectionState.textAnchor.text_quote.suffix}`.trim()
+              : undefined;
+            setSelectionState(null);
+            setDictLookup({ word: text, sentence, rect });
+          }}
+          onReadFromHere={
+            isReflowable || isPdf
+              ? (text) => {
+                  setSelectionState(null);
+                  void buildAndStartReadAloud(text);
+                }
+              : undefined
+          }
           onSearchInBook={
             isReflowable
               ? (text) => {
@@ -3434,6 +3804,64 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
           data={quoteCard}
           onClose={() => setQuoteCard(null)}
           onStatus={(msg) => setStatusMessage(msg)}
+        />
+      )}
+
+      {/* Offline Local Dictionary Popover */}
+      {dictLookup && (
+        <DictionaryPopover
+          bookId={bookId}
+          chapterTitle={
+            session.sections[currentSection]?.title ??
+            `Bagian ${currentSection + 1}`
+          }
+          initialWord={dictLookup.word}
+          contextSentence={dictLookup.sentence}
+          rect={dictLookup.rect}
+          onClose={() => setDictLookup(null)}
+          onOpenSettings={() => {
+            setActiveTab("library");
+            setActiveNav("settings");
+          }}
+          onStatus={(msg) => setStatusMessage(msg)}
+        />
+      )}
+
+      {/* Floating Quiet Ivory Read Aloud Player Bar */}
+      {readAloudOpen && (
+        <ReadAloudBar
+          playing={readAloudPlaying}
+          currentIndex={readAloudIndex}
+          totalSegments={readAloudTotal}
+          activeText={readAloudActiveText}
+          rate={readAloudRate}
+          voices={readAloudVoices}
+          selectedVoiceUri={readAloudVoiceUri}
+          sleepMode={sleepMode}
+          sleepRemainingSec={sleepRemainingSec}
+          onTogglePlay={handleToggleReadAloud}
+          onPrev={() => {
+            if (readAloudIndex > 0) speakSegmentAt(readAloudIndex - 1);
+          }}
+          onNext={() => {
+            if (readAloudIndex + 1 < readAloudTotal) {
+              speakSegmentAt(readAloudIndex + 1);
+            }
+          }}
+          onStop={stopReadAloud}
+          onChangeRate={(r) => {
+            setReadAloudRate(r);
+            readAloudRateRef.current = r;
+            if (readAloudPlaying) speakSegmentAt(readAloudIndex);
+          }}
+          onChangeVoice={(uri) => {
+            setReadAloudVoiceUri(uri);
+            readAloudVoiceRef.current = uri;
+            if (readAloudPlaying) speakSegmentAt(readAloudIndex);
+          }}
+          onRefreshVoices={refreshReadAloudVoices}
+          onChangeSleepMode={setSleepMode}
+          onStatus={setStatusMessage}
         />
       )}
     </div>

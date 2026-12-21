@@ -123,6 +123,54 @@ body,
     color: inherit;
 }
 
+/* Active sentence highlight for Read Aloud (zero-DOM mutation, isolated from user/search highlights) */
+::highlight(hr-read-aloud) {
+    background-color: color-mix(in srgb, var(--hr-amber) 32%, transparent);
+    color: inherit;
+}
+
+/* Scoped local dictionary definition prose */
+.hr-dict-scope {
+    color: var(--hr-text);
+    font-size: 13px;
+    line-height: 1.65;
+    overflow-wrap: break-word;
+}
+
+.hr-dict-scope p {
+    margin: 0 0 0.55em;
+}
+
+.hr-dict-scope p:last-child {
+    margin-bottom: 0;
+}
+
+.hr-dict-scope a[data-dict-entry] {
+    color: var(--hr-text);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+}
+
+.hr-dict-scope .hr-dict-phonetic {
+    color: var(--hr-text-muted);
+    font-size: 12px;
+    margin-bottom: 4px;
+}
+
+.hr-dict-scope blockquote {
+    margin: 0.4em 0;
+    padding: 0.35em 0.75em;
+    border-left: 2px solid var(--hr-border);
+    color: var(--hr-text-muted);
+}
+
+.hr-dict-scope img {
+    max-width: 100%;
+    height: auto;
+    border-radius: 6px;
+}
+
 /* Reflowable book prose styling (strictly preserves DOM text offsets for Anti-Drift highlights) */
 .hr-reader-prose {
     user-select: text;

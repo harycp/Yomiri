@@ -78,6 +78,8 @@ export type NavSection =
   | "recent"
   | "favorites"
   | "notes"
+  | "vocab"
+  | "catalog"
   | "stats"
   | "sync"
   | "settings"

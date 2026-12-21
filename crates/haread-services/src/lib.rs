@@ -1,7 +1,13 @@
 //! Client-side HTTP adapters for `haread-server` Gateway API, direct OpenLibrary/Google Books
 //! metadata lookup fallback, verified cover image downloader, native offline OCR, and free-tier BYO AI presets.
 
+pub mod anki;
+pub mod app_lock;
+pub mod koreader;
 pub mod ocr;
+pub mod opds;
+pub mod speech;
+pub mod updater;
 
 use std::time::Duration;
 

@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -105,6 +107,14 @@ fn default_select_action() -> String {
 
 fn default_web_search_url() -> String {
     "https://www.google.com/search?q={query}".to_string()
+}
+
+fn default_update_channel() -> String {
+    "stable".to_string()
+}
+
+fn default_update_repo() -> String {
+    "harycp/hareader".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -268,6 +278,21 @@ pub struct UserSettings {
     /// Remembered default `@kindle.com` recipient address (synced safely as non-secret).
     #[serde(default)]
     pub kindle_email: String,
+    /// Custom keyboard shortcut bindings keyed by canonical action id (e.g. `"command_palette": ["Mod+K"]`).
+    #[serde(default)]
+    pub shortcuts: HashMap<String, Vec<String>>,
+    /// Automatically check GitHub Releases for newer app versions on startup.
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
+    /// `"stable"` | `"prerelease"`.
+    #[serde(default = "default_update_channel")]
+    pub update_channel: String,
+    /// Version tag skipped by the user (e.g. `"0.2.0"`).
+    #[serde(default)]
+    pub skipped_update_version: String,
+    /// GitHub `<owner>/<repo>` slug checked for updates.
+    #[serde(default = "default_update_repo")]
+    pub update_repo: String,
     pub updated_at: DateTime<Utc>,
 }
 
@@ -291,6 +316,11 @@ impl Default for UserSettings {
             ],
             web_search_url: default_web_search_url(),
             kindle_email: String::new(),
+            shortcuts: HashMap::new(),
+            auto_check_updates: true,
+            update_channel: default_update_channel(),
+            skipped_update_version: String::new(),
+            update_repo: default_update_repo(),
             updated_at: Utc::now(),
         }
     }

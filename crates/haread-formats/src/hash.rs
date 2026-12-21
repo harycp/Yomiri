@@ -53,8 +53,7 @@ pub fn compute_file_fingerprint(path: &Path) -> HareadResult<FileFingerprint> {
         }
         file.seek(SeekFrom::Start(offset))
             .map_err(|e| HareadError::IoError(e.to_string()))?;
-        let n = file
-            .read(&mut sample)
+        let n = read_at_most(&mut file, &mut sample)
             .map_err(|e| HareadError::IoError(e.to_string()))?;
         if n > 0 {
             partial_hasher.update(&sample[..n]);
@@ -67,6 +66,48 @@ pub fn compute_file_fingerprint(path: &Path) -> HareadResult<FileFingerprint> {
         partial_md5,
         file_size: i64::try_from(file_size).unwrap_or(i64::MAX),
     })
+}
+
+/// Computes only KOReader-compatible partial MD5 for an existing file without reading the full file.
+pub fn compute_partial_md5(path: &Path) -> HareadResult<String> {
+    let mut file = File::open(path).map_err(|e| HareadError::IoError(e.to_string()))?;
+    let file_size = file
+        .metadata()
+        .map_err(|e| HareadError::IoError(e.to_string()))?
+        .len();
+    let mut partial_hasher = Md5::new();
+    let mut sample = [0u8; 1024];
+    for step in -1i32..=10 {
+        let offset = if step < 0 {
+            0u64
+        } else {
+            1024u64.checked_shl((step as u32) * 2).unwrap_or(u64::MAX)
+        };
+        if offset >= file_size {
+            break;
+        }
+        file.seek(SeekFrom::Start(offset))
+            .map_err(|e| HareadError::IoError(e.to_string()))?;
+        let n = read_at_most(&mut file, &mut sample)
+            .map_err(|e| HareadError::IoError(e.to_string()))?;
+        if n > 0 {
+            partial_hasher.update(&sample[..n]);
+        }
+    }
+    Ok(hex::encode(partial_hasher.finalize()))
+}
+
+fn read_at_most(reader: &mut impl Read, buf: &mut [u8]) -> std::io::Result<usize> {
+    let mut total = 0usize;
+    while total < buf.len() {
+        match reader.read(&mut buf[total..]) {
+            Ok(0) => break,
+            Ok(n) => total += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(total)
 }
 
 /// Computes a fast MD5 hex digest for raw in-memory bytes (e.g., cover images).

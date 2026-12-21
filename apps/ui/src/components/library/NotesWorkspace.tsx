@@ -5,8 +5,10 @@ import {
   Copy,
   Download,
   ExternalLink,
+  FolderSync,
   Highlighter,
   Image as ImageIcon,
+  Layers,
   MessageSquare,
   Palette,
   Search,
@@ -24,10 +26,12 @@ import {
   deleteBookmark,
   deleteNote,
   exportAnnotations,
+  exportNotesToAnki,
   listBookmarks,
   listNoteTags,
   listNotes,
   pickAndImportAnnotations,
+  syncObsidianNow,
   upsertNote,
 } from "../../lib/tauri";
 import { NoteEditorDrawer } from "../reader/NoteEditorDrawer";
@@ -295,7 +299,41 @@ export function NotesWorkspace({
             ))}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                void syncObsidianNow(selectedBookId || null)
+                  .then((rep) =>
+                    onStatus(
+                      `Disimpan ke folder Markdown: ${rep.files_written} berkas (${rep.notes_exported} catatan).`,
+                    ),
+                  )
+                  .catch((err) => onStatus(String(err)));
+              }}
+              className="hr-pill-btn"
+              title="Ekspor catatan ke folder Markdown / Obsidian"
+            >
+              <FolderSync className="h-3.5 w-3.5" />
+              <span>Markdown</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void exportNotesToAnki(selectedBookId || null, null)
+                  .then((rep) =>
+                    onStatus(
+                      `Terkirim ke Anki (${rep.deck_name}): ${rep.added} kartu baru, ${rep.skipped_duplicates} sudah ada.`,
+                    ),
+                  )
+                  .catch((err) => onStatus(String(err)));
+              }}
+              className="hr-pill-btn"
+              title="Kirim catatan ke aplikasi Anki lokal"
+            >
+              <Layers className="h-3.5 w-3.5" />
+              <span>Anki</span>
+            </button>
             <button
               type="button"
               onClick={() => void handleImport()}

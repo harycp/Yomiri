@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowUpDown,
   BarChart3,
+  BookMarked,
   Check,
   ChevronDown,
   Clock,
@@ -11,12 +12,14 @@ import {
   Coffee,
   Command,
   FilePlus2,
+  Globe,
   Heart,
   Highlighter,
   LayoutGrid,
   LayoutList,
   Library,
   List,
+  Lock,
   Moon,
   Package,
   PanelLeft,
@@ -34,14 +37,20 @@ import { CommandPalette } from "./components/command/CommandPalette";
 import { BookCard } from "./components/library/BookCard";
 import { BookMetadataModal } from "./components/library/BookMetadataModal";
 import { NotesWorkspace } from "./components/library/NotesWorkspace";
+import { OpdsCatalogWorkspace } from "./components/library/OpdsCatalogWorkspace";
 import { SendToKindleModal } from "./components/library/SendToKindleModal";
 import { SettingsPanel } from "./components/library/SettingsPanel";
 import { StatsDashboard } from "./components/library/StatsDashboard";
+import { VocabWorkspace } from "./components/library/VocabWorkspace";
 import { ReaderWorkspace } from "./components/reader/ReaderWorkspace";
+import { AppLockOverlay } from "./components/security/AppLockOverlay";
 import { generateMissingPdfCover } from "./lib/pdfCoverGenerator";
 import {
+  type AppLockStatus,
   type HdzInspectReport,
   buildHareadUrl,
+  checkAppUpdates,
+  getAppLockStatus,
   importBookHdzPath,
   inspectBookHdzPath,
   isTauriRuntime,
@@ -115,6 +124,16 @@ const MAIN_NAV: { id: NavSection; label: string; icon: React.ReactNode }[] = [
     id: "notes",
     label: "Catatan & Sorotan",
     icon: <Highlighter className="h-[18px] w-[18px]" />,
+  },
+  {
+    id: "vocab",
+    label: "Kosakata",
+    icon: <BookMarked className="h-[18px] w-[18px]" />,
+  },
+  {
+    id: "catalog",
+    label: "Katalog Buku",
+    icon: <Globe className="h-[18px] w-[18px]" />,
   },
   {
     id: "trash",
@@ -335,6 +354,82 @@ export function App() {
   useEffect(() => {
     void bootstrap();
   }, [bootstrap]);
+
+  // Phase 5: App Lock state (startup lock + inactivity auto-lock) & quiet update check
+  const [appLockStatus, setAppLockStatus] = useState<AppLockStatus | null>(
+    null,
+  );
+  const [appLocked, setAppLocked] = useState(false);
+  const lastActivityRef = useRef<number>(Date.now());
+  const updateCheckedRef = useRef(false);
+
+  useEffect(() => {
+    void getAppLockStatus()
+      .then((st) => {
+        setAppLockStatus(st);
+        if (st.enabled && st.has_secret && st.lock_on_startup) {
+          setAppLocked(true);
+        }
+      })
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    if (
+      !appLockStatus?.enabled ||
+      !appLockStatus.has_secret ||
+      appLockStatus.idle_timeout_minutes <= 0 ||
+      appLocked
+    ) {
+      return;
+    }
+    const touch = () => {
+      lastActivityRef.current = Date.now();
+    };
+    const events = ["mousemove", "keydown", "mousedown", "wheel"] as const;
+    events.forEach((ev) => window.addEventListener(ev, touch, { passive: true }));
+    const timer = window.setInterval(() => {
+      const idleMs = Date.now() - lastActivityRef.current;
+      if (idleMs >= appLockStatus.idle_timeout_minutes * 60_000) {
+        setAppLocked(true);
+      }
+    }, 15_000);
+    return () => {
+      events.forEach((ev) => window.removeEventListener(ev, touch));
+      window.clearInterval(timer);
+    };
+  }, [appLockStatus, appLocked]);
+
+  useEffect(() => {
+    if (
+      updateCheckedRef.current ||
+      !isTauriRuntime() ||
+      settings.auto_check_updates === false
+    ) {
+      return;
+    }
+    updateCheckedRef.current = true;
+    const t = window.setTimeout(() => {
+      void checkAppUpdates(settings.update_channel === "prerelease")
+        .then((res) => {
+          if (
+            res.has_update &&
+            res.latest_version !== settings.skipped_update_version
+          ) {
+            setStatusMessage(
+              `Versi baru haread ${res.latest_version} tersedia. Buka Pengaturan → Pembaruan Aplikasi untuk mengunduh.`,
+            );
+          }
+        })
+        .catch(() => undefined);
+    }, 4500);
+    return () => window.clearTimeout(t);
+  }, [
+    setStatusMessage,
+    settings.auto_check_updates,
+    settings.skipped_update_version,
+    settings.update_channel,
+  ]);
 
   // Listen for background sync & deep-link auth events emitted by the desktop host
   useEffect(() => {
@@ -862,6 +957,18 @@ export function App() {
             <Command className="h-5 w-5" />
           </button>
 
+          {appLockStatus?.enabled && appLockStatus.has_secret && (
+            <button
+              type="button"
+              onClick={() => setAppLocked(true)}
+              title="Kunci aplikasi sekarang"
+              className="hr-icon-btn"
+              style={{ width: 38, height: 38 }}
+            >
+              <Lock className="h-[18px] w-[18px]" />
+            </button>
+          )}
+
           <button
             type="button"
             onClick={cycleTheme}
@@ -1077,6 +1184,17 @@ export function App() {
                 }
                 onStatus={(msg) => setStatusMessage(msg)}
               />
+            ) : activeNav === "vocab" && !activeShelfId ? (
+              <VocabWorkspace
+                books={books}
+                onOpenBook={(bid) => void openBookInTab(bid)}
+                onStatus={(msg) => setStatusMessage(msg)}
+              />
+            ) : activeNav === "catalog" && !activeShelfId ? (
+              <OpdsCatalogWorkspace
+                onBookImported={refreshLibrary}
+                onStatus={(msg) => setStatusMessage(msg)}
+              />
             ) : activeNav === "stats" && !activeShelfId ? (
               <div className="flex-1 overflow-y-auto p-6">
                 <StatsDashboard
@@ -1099,6 +1217,8 @@ export function App() {
                   onRefreshFonts={refreshCustomFonts}
                   onRefreshLibrary={refreshLibrary}
                   onStatus={(msg) => setStatusMessage(msg)}
+                  onAppLockChanged={(st) => setAppLockStatus(st)}
+                  onLockNow={() => setAppLocked(true)}
                 />
               </div>
             ) : displayedBooks.length === 0 ? (
@@ -1353,7 +1473,19 @@ export function App() {
 
       <CommandPalette
         onRequestImportHdz={() => void handlePickAndImportHdz()}
+        lockEnabled={Boolean(appLockStatus?.enabled && appLockStatus.has_secret)}
+        onLockNow={() => setAppLocked(true)}
       />
+
+      {appLocked && appLockStatus?.enabled && (
+        <AppLockOverlay
+          mode={appLockStatus.mode}
+          onUnlocked={() => {
+            lastActivityRef.current = Date.now();
+            setAppLocked(false);
+          }}
+        />
+      )}
     </div>
   );
 }

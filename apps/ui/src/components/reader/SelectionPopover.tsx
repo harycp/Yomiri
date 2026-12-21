@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  BookMarked,
   Copy,
   Globe,
   Highlighter,
@@ -8,6 +9,7 @@ import {
   Search,
   Strikethrough,
   Underline,
+  Volume2,
   Waves,
 } from "lucide-react";
 import { HIGHLIGHT_PALETTES } from "../../lib/highlightEngine";
@@ -29,6 +31,8 @@ interface SelectionPopoverProps {
   onAddNote: (style: HighlightStyle, colorHex: string) => Promise<void> | void;
   onCopy: (text: string) => void;
   onQuoteCard: (text: string) => void;
+  onLookupDictionary?: (text: string) => void;
+  onReadFromHere?: (text: string) => void;
   onSearchInBook?: (text: string) => void;
   onSearchWeb: (text: string) => void;
   onDismiss: () => void;
@@ -69,6 +73,8 @@ export function SelectionPopover({
   onAddNote,
   onCopy,
   onQuoteCard,
+  onLookupDictionary,
+  onReadFromHere,
   onSearchInBook,
   onSearchWeb,
   onDismiss,
@@ -96,8 +102,8 @@ export function SelectionPopover({
   };
 
   const pos = useMemo(() => {
-    const estW = 330;
-    const estH = 100;
+    const estW = 372;
+    const estH = 104;
     const centerX = anchor.rect.left + anchor.rect.width / 2;
     const left = Math.max(
       12,
@@ -124,7 +130,7 @@ export function SelectionPopover({
       ref={popoverRef}
       onMouseDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
-      className="hr-popover fixed z-50 w-[330px] p-2.5"
+      className="hr-popover fixed z-50 w-[372px] max-w-[calc(100vw-24px)] p-2.5"
       style={{
         left: `${pos.left}px`,
         top: `${pos.top}px`,
@@ -239,6 +245,31 @@ export function SelectionPopover({
           <ImageIcon className="h-3.5 w-3.5" />
           <span>Kartu</span>
         </button>
+
+        {onLookupDictionary && (
+          <button
+            type="button"
+            onClick={() => onLookupDictionary(anchor.text)}
+            title="Cari arti di kamus lokal"
+            className="hr-btn-ghost"
+            style={{ color: "var(--hr-text)" }}
+          >
+            <BookMarked className="h-3.5 w-3.5" />
+            <span>Arti</span>
+          </button>
+        )}
+
+        {onReadFromHere && (
+          <button
+            type="button"
+            onClick={() => onReadFromHere(anchor.text)}
+            title="Bacakan dari teks ini"
+            className="hr-icon-btn"
+            style={{ width: 30, height: 30 }}
+          >
+            <Volume2 className="h-3.5 w-3.5" />
+          </button>
+        )}
 
         {onSearchInBook && (
           <button

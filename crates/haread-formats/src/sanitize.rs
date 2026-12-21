@@ -735,6 +735,134 @@ pub fn guess_image_extension(mime: &str, bytes: &[u8]) -> &'static str {
     }
 }
 
+/// Strictly sanitizes untrusted local dictionary HTML (`.mdx`, StarDict `h`/`x`/`k`),
+/// stripping `<script>`, `<style>`, inline `style`, iframes, forms, and event handlers,
+/// while rewriting `entry://`/`bword://` cross-links to `data-dict-entry` and relative/MDD
+/// image & audio URLs to `asset_prefix` (`http://haread.localhost/dict/<id>/asset/...`).
+#[must_use]
+pub fn sanitize_dictionary_html(raw_html: &str, asset_prefix: &str) -> String {
+    let rewritten_links = rewrite_dict_entry_links(raw_html);
+    let rewritten_assets = rewrite_html_asset_urls(&rewritten_links, "", asset_prefix);
+
+    let mut builder = ammonia::Builder::default();
+    builder
+        .tags(HashSet::from([
+            "div",
+            "span",
+            "p",
+            "br",
+            "b",
+            "i",
+            "em",
+            "strong",
+            "u",
+            "sub",
+            "sup",
+            "ul",
+            "ol",
+            "li",
+            "dl",
+            "dt",
+            "dd",
+            "table",
+            "thead",
+            "tbody",
+            "tr",
+            "td",
+            "th",
+            "ruby",
+            "rt",
+            "rp",
+            "img",
+            "audio",
+            "source",
+            "a",
+            "hr",
+            "h1",
+            "h2",
+            "h3",
+            "h4",
+            "h5",
+            "h6",
+            "blockquote",
+            "small",
+            "mark",
+            "code",
+            "pre",
+        ]))
+        .generic_attributes(HashSet::from(["class"]))
+        .tag_attributes(std::collections::HashMap::from([
+            ("a", HashSet::from(["href", "data-dict-entry", "title"])),
+            ("img", HashSet::from(["src", "alt", "width", "height"])),
+            ("audio", HashSet::from(["src", "controls"])),
+            ("source", HashSet::from(["src", "type"])),
+            ("td", HashSet::from(["colspan", "rowspan"])),
+            ("th", HashSet::from(["colspan", "rowspan"])),
+        ]))
+        .url_schemes(HashSet::from(["http", "https", "haread", "data"]))
+        .clean(&rewritten_assets)
+        .to_string()
+}
+
+fn rewrite_dict_entry_links(html: &str) -> String {
+    let mut out = String::with_capacity(html.len() + 32);
+    let mut rest = html;
+    while let Some(pos) = find_ascii_ci(rest, "href=") {
+        out.push_str(&rest[..pos]);
+        let after = &rest[pos + 5..];
+        let Some(quote) = after.as_bytes().first().copied() else {
+            out.push_str("href=");
+            rest = after;
+            break;
+        };
+        if quote != b'"' && quote != b'\'' {
+            out.push_str("href=");
+            rest = after;
+            continue;
+        }
+        let val_start = &after[1..];
+        if let Some(end_q) = val_start.find(quote as char) {
+            let val = &val_start[..end_q];
+            let lower = val.trim().to_ascii_lowercase();
+            let entry_target = if lower.starts_with("entry://") || lower.starts_with("bword://") {
+                Some(&val.trim()[8..])
+            } else {
+                None
+            };
+            if let Some(target) = entry_target {
+                let clean_target = target.trim().replace('"', "&quot;");
+                out.push_str(&format!(r##"href="#" data-dict-entry="{clean_target}""##));
+            } else {
+                out.push_str("href=");
+                out.push(quote as char);
+                out.push_str(val);
+                out.push(quote as char);
+            }
+            rest = &val_start[end_q + 1..];
+        } else {
+            out.push_str("href=");
+            rest = after;
+            break;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn find_ascii_ci(haystack: &str, needle: &str) -> Option<usize> {
+    let hb = haystack.as_bytes();
+    let nb = needle.as_bytes();
+    if nb.is_empty() || hb.len() < nb.len() {
+        return None;
+    }
+    for i in 0..=hb.len() - nb.len() {
+        if hb[i..i + nb.len()].eq_ignore_ascii_case(nb) {
+            return Some(i);
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

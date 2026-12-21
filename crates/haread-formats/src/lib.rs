@@ -6,6 +6,7 @@
 
 pub mod cfi;
 pub mod detector;
+pub mod dictionary;
 pub mod engines;
 pub mod hash;
 pub mod markdown_render;
@@ -98,10 +99,12 @@ pub trait BookDocument: Send + Sync {
 
 pub use cfi::{CfiPath, CfiStep, EpubCfi, compare_cfi_strings};
 pub use detector::detect_format;
+pub use dictionary::{LocalDictionaryHandle, build_lookup_candidates};
 pub use engines::open_book;
-pub use hash::{FileFingerprint, compute_file_fingerprint, md5_bytes_hex};
+pub use hash::{FileFingerprint, compute_file_fingerprint, compute_partial_md5, md5_bytes_hex};
 pub use markdown_render::{render_note_content_safe, sanitize_note_html};
 pub use sanitize::{
     guess_image_extension, guess_mime_type, rewrite_html_asset_urls, sanitize_and_scope_book_css,
+    sanitize_dictionary_html, strip_html_to_plain_text,
 };
 pub use search::{BookSearchMatch, search_document};

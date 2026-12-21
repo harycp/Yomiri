@@ -1,5 +1,7 @@
-//! Tauri v2 desktop host registering the `haread://` streaming protocol and Phase 1 / 1.5 / 2 / 3 IPC commands.
+//! Tauri v2 desktop host registering the `haread://` streaming protocol and Phase 1–5 IPC commands.
 
+mod dict_session;
+mod ecosystem;
 mod keyring_vault;
 mod protocol;
 mod session;
@@ -12,13 +14,16 @@ use chrono::Utc;
 use directories::ProjectDirs;
 use haread_formats::{BookSearchMatch, SectionPayload, md5_bytes_hex, render_note_content_safe};
 use haread_models::{
-    AuthSessionStatus, Book, BookStyleOverride, Bookmark, ConnectionTestResult, CustomFont,
-    HdzInspectReport, ImportReport, LoginPayload, LogoutPayload, MetadataCandidate,
-    MetadataSearchQuery, Note, NoteContentFormat, NoteFilter, OcrCapabilities, OcrPageResult,
-    PdfInkPage, ReadingProgress, ReadingStatsSummary, RegisterPayload, ResetPasswordPayload,
-    SendOtpPayload, SendToKindlePayload, SendToKindleResult, Shelf, SnapshotInfo, SyncConfig,
-    SyncConfigView, SyncProviderKind, SyncReport, TextRule, UserDevice, UserSettings,
-    VerifyOtpPayload,
+    AnkiExportReport, AppLockMode, AppLockStatus, AuthSessionStatus, Book, BookStyleOverride,
+    Bookmark, ConnectionTestResult, CustomFont, DictionaryLookupResult, HdzInspectReport,
+    ImportReport, IntegrationsConfig, IntegrationsConfigView, KoreaderConfig, KoreaderConfigView,
+    KoreaderSyncReport, LocalDictionary, LoginPayload, LogoutPayload, MetadataCandidate,
+    MetadataSearchQuery, Note, NoteContentFormat, NoteFilter, ObsidianExportReport,
+    OcrCapabilities, OcrPageResult, OpdsCatalogView, OpdsFeed, PdfInkPage, ReadingProgress,
+    ReadingStatsSummary, RegisterPayload, ResetPasswordPayload, SendOtpPayload,
+    SendToKindlePayload, SendToKindleResult, Shelf, SnapshotInfo, SyncConfig, SyncConfigView,
+    SyncProviderKind, SyncReport, TextRule, UpdateCheckResult, UserDevice, UserSettings,
+    VerifyOtpPayload, VocabQuery, VocabWord, VocabWordWithBook,
 };
 use haread_services::{
     AiProviderPreset, ApiGatewayConfig, HareadApiClient, MetadataLookupRequest,
@@ -31,6 +36,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::{
+    dict_session::{DictSessionPool, import_local_dictionary, lookup_across_dictionaries},
     session::{
         BookSessionPool, FixedPageMeta, OpenedBookSession, default_protocol_origin,
         get_fixed_page_meta as load_fixed_page_meta, import_book_into_vault,
@@ -43,6 +49,7 @@ use crate::{
 pub struct AppState {
     pub storage: Arc<StorageEngine>,
     pub pool: Arc<BookSessionPool>,
+    pub dict_pool: Arc<DictSessionPool>,
     pub vault_dir: PathBuf,
     pub sync_manager: Arc<SyncManager>,
 }
@@ -406,15 +413,29 @@ fn list_notes(state: State<'_, AppState>, filter: Option<NoteFilter>) -> Result<
 
 #[tauri::command]
 fn upsert_note(state: State<'_, AppState>, note: Note) -> Result<Note, String> {
-    state.storage.upsert_note(&note).map_err(|e| e.to_string())
+    let saved = state
+        .storage
+        .upsert_note(&note)
+        .map_err(|e| e.to_string())?;
+    ecosystem::maybe_auto_sync_obsidian_book(&state.storage, &saved.book_id);
+    Ok(saved)
 }
 
 #[tauri::command]
 fn delete_note(state: State<'_, AppState>, note_id: String) -> Result<(), String> {
+    let book_id_opt = state
+        .storage
+        .list_notes(&NoteFilter::default())
+        .ok()
+        .and_then(|all| all.into_iter().find(|n| n.id == note_id).map(|n| n.book_id));
     state
         .storage
         .delete_note(&note_id)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    if let Some(bid) = book_id_opt {
+        ecosystem::maybe_auto_sync_obsidian_book(&state.storage, &bid);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -1575,6 +1596,393 @@ fn clear_book_ocr_cache(state: State<'_, AppState>, book_id: String) -> Result<u
         .map_err(|e| e.to_string())
 }
 
+// =============================================================================
+// Phase 5 IPC Commands: Local Dictionaries, Vocabulary, OPDS Catalogs,
+// KOReader Sync, Obsidian / Anki Export, App Lock & GitHub Releases Updates
+// =============================================================================
+
+#[tauri::command]
+fn list_local_dictionaries(state: State<'_, AppState>) -> Result<Vec<LocalDictionary>, String> {
+    state
+        .storage
+        .list_local_dictionaries()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn pick_and_import_dictionary(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<LocalDictionary>, String> {
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("Pilih Berkas Kamus (.mdx atau .ifo)")
+            .add_filter("Kamus Lokal", &["mdx", "ifo"])
+            .blocking_pick_file()
+    })
+    .await
+    .map_err(|e| format!("Gagal membuka dialog berkas: {e}"))?;
+
+    let Some(fp) = picked else {
+        return Ok(None);
+    };
+    let path = fp
+        .into_path()
+        .map_err(|e| format!("Lokasi berkas tidak valid: {e}"))?;
+    let storage = Arc::clone(&state.storage);
+    let dict =
+        tauri::async_runtime::spawn_blocking(move || import_local_dictionary(&storage, &path))
+            .await
+            .map_err(|e| format!("Gagal mengimpor kamus: {e}"))?
+            .map_err(|e| e.to_string())?;
+    Ok(Some(dict))
+}
+
+#[tauri::command]
+fn toggle_local_dictionary(
+    state: State<'_, AppState>,
+    dict_id: String,
+    enabled: bool,
+) -> Result<(), String> {
+    state
+        .storage
+        .set_local_dictionary_enabled(&dict_id, enabled)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_local_dictionary(state: State<'_, AppState>, dict_id: String) -> Result<(), String> {
+    state.dict_pool.evict(&dict_id);
+    state
+        .storage
+        .delete_local_dictionary(&dict_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn lookup_dictionary_word(
+    state: State<'_, AppState>,
+    query: String,
+) -> Result<DictionaryLookupResult, String> {
+    let storage = Arc::clone(&state.storage);
+    let dict_pool = Arc::clone(&state.dict_pool);
+    tauri::async_runtime::spawn_blocking(move || {
+        lookup_across_dictionaries(&storage, &dict_pool, &query, default_protocol_origin())
+    })
+    .await
+    .map_err(|e| format!("Gagal mencari arti kata: {e}"))?
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_vocab_words(
+    state: State<'_, AppState>,
+    query: Option<VocabQuery>,
+) -> Result<Vec<VocabWordWithBook>, String> {
+    state
+        .storage
+        .list_vocab_words(&query.unwrap_or_default())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn upsert_vocab_word(
+    state: State<'_, AppState>,
+    id: Option<String>,
+    book_id: String,
+    word: String,
+    sentence: Option<String>,
+    definition: Option<String>,
+    chapter_title: Option<String>,
+) -> Result<VocabWord, String> {
+    state
+        .storage
+        .upsert_vocab_word(
+            id.as_deref(),
+            &book_id,
+            &word,
+            sentence.as_deref(),
+            definition.as_deref(),
+            chapter_title.as_deref(),
+        )
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_vocab_word(state: State<'_, AppState>, vocab_id: String) -> Result<(), String> {
+    state
+        .storage
+        .delete_vocab_word(&vocab_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_opds_catalogs(state: State<'_, AppState>) -> Result<Vec<OpdsCatalogView>, String> {
+    ecosystem::list_opds_catalog_views(&state.storage).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_opds_catalog(
+    state: State<'_, AppState>,
+    id: Option<String>,
+    name: String,
+    url: String,
+    username: String,
+    password: Option<String>,
+    allow_local_network: bool,
+) -> Result<OpdsCatalogView, String> {
+    ecosystem::save_opds_catalog_entry(
+        &state.storage,
+        id,
+        name,
+        url,
+        username,
+        password,
+        allow_local_network,
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_opds_catalog(state: State<'_, AppState>, catalog_id: String) -> Result<(), String> {
+    ecosystem::delete_opds_catalog_entry(&state.storage, &catalog_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn browse_opds_feed(
+    state: State<'_, AppState>,
+    catalog_id: String,
+    feed_url: Option<String>,
+) -> Result<OpdsFeed, String> {
+    ecosystem::browse_opds_catalog_feed(&state.storage, &catalog_id, feed_url)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn search_opds_catalog(
+    state: State<'_, AppState>,
+    catalog_id: String,
+    search_url: String,
+    query: String,
+) -> Result<OpdsFeed, String> {
+    ecosystem::search_opds_catalog_feed(&state.storage, &catalog_id, &search_url, &query)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn download_opds_book(
+    state: State<'_, AppState>,
+    catalog_id: String,
+    acquisition_url: String,
+    title_hint: String,
+    format_ext: Option<String>,
+) -> Result<Book, String> {
+    ecosystem::download_and_import_opds_book(
+        &state.storage,
+        &catalog_id,
+        &acquisition_url,
+        &title_hint,
+        format_ext.as_deref(),
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_koreader_config(state: State<'_, AppState>) -> Result<KoreaderConfigView, String> {
+    ecosystem::get_koreader_config_view(&state.storage).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_koreader_config(
+    state: State<'_, AppState>,
+    config: KoreaderConfig,
+    password: Option<String>,
+) -> Result<KoreaderConfigView, String> {
+    ecosystem::save_koreader_config_entry(&state.storage, config, password)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn register_koreader_account(
+    state: State<'_, AppState>,
+    server_url: String,
+    username: String,
+    password: String,
+) -> Result<KoreaderConfigView, String> {
+    ecosystem::register_koreader_account_entry(&state.storage, &server_url, &username, &password)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn test_koreader_connection(state: State<'_, AppState>) -> Result<(), String> {
+    ecosystem::test_koreader_connection_entry(&state.storage)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn sync_koreader_progress(
+    state: State<'_, AppState>,
+    book_id: Option<String>,
+) -> Result<KoreaderSyncReport, String> {
+    ecosystem::sync_koreader_books(&state.storage, &state.pool, book_id.as_deref())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_integrations_config(state: State<'_, AppState>) -> Result<IntegrationsConfigView, String> {
+    ecosystem::get_integrations_config_view(&state.storage).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_integrations_config(
+    state: State<'_, AppState>,
+    config: IntegrationsConfig,
+    anki_api_key: Option<String>,
+) -> Result<IntegrationsConfigView, String> {
+    ecosystem::save_integrations_config_entry(&state.storage, config, anki_api_key)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn pick_obsidian_folder(app: AppHandle) -> Result<Option<String>, String> {
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("Pilih Folder Catatan Markdown / Obsidian")
+            .blocking_pick_folder()
+    })
+    .await
+    .map_err(|e| format!("Gagal membuka dialog folder: {e}"))?;
+    match picked {
+        Some(fp) => {
+            let path = fp
+                .into_path()
+                .map_err(|e| format!("Lokasi folder tidak valid: {e}"))?;
+            Ok(Some(path.to_string_lossy().into_owned()))
+        }
+        None => Ok(None),
+    }
+}
+
+#[tauri::command]
+fn sync_obsidian_now(
+    state: State<'_, AppState>,
+    book_id: Option<String>,
+) -> Result<ObsidianExportReport, String> {
+    ecosystem::sync_obsidian_folder_now(&state.storage, book_id.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn test_anki_connection(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    ecosystem::test_anki_connection_entry(&state.storage)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn export_notes_to_anki(
+    state: State<'_, AppState>,
+    book_id: Option<String>,
+    note_id: Option<String>,
+) -> Result<AnkiExportReport, String> {
+    ecosystem::export_notes_to_anki_entry(&state.storage, book_id.as_deref(), note_id.as_deref())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn export_vocab_to_anki(
+    state: State<'_, AppState>,
+    book_id: Option<String>,
+) -> Result<AnkiExportReport, String> {
+    ecosystem::export_vocab_to_anki_entry(&state.storage, book_id.as_deref())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_app_lock_status(state: State<'_, AppState>) -> Result<AppLockStatus, String> {
+    ecosystem::get_app_lock_status_entry(&state.storage).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn configure_app_lock(
+    state: State<'_, AppState>,
+    mode: AppLockMode,
+    new_secret: Option<String>,
+    current_secret: Option<String>,
+    lock_on_startup: bool,
+    idle_timeout_minutes: u32,
+) -> Result<AppLockStatus, String> {
+    ecosystem::configure_app_lock_entry(
+        &state.storage,
+        mode,
+        new_secret,
+        current_secret,
+        lock_on_startup,
+        idle_timeout_minutes,
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn verify_app_lock_secret(secret: String) -> bool {
+    ecosystem::verify_app_lock_entry(&secret)
+}
+
+#[tauri::command]
+fn disable_app_lock(
+    state: State<'_, AppState>,
+    current_secret: String,
+) -> Result<AppLockStatus, String> {
+    ecosystem::disable_app_lock_entry(&state.storage, &current_secret).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn check_app_updates(
+    state: State<'_, AppState>,
+    include_prerelease: Option<bool>,
+) -> Result<UpdateCheckResult, String> {
+    ecosystem::check_updates_entry(&state.storage, include_prerelease)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn list_system_speech_voices() -> Result<Vec<haread_models::SystemVoiceInfo>, String> {
+    tokio::task::spawn_blocking(haread_services::speech::list_system_voices)
+        .await
+        .map_err(|e| format!("Gagal membaca daftar suara perangkat: {e}"))
+}
+
+#[tauri::command]
+async fn synthesize_system_speech(
+    text: String,
+    voice_id: Option<String>,
+    rate: f64,
+) -> Result<tauri::ipc::Response, String> {
+    let bytes = tokio::task::spawn_blocking(move || {
+        haread_services::speech::synthesize_speech_wav(&text, voice_id.as_deref(), rate)
+    })
+    .await
+    .map_err(|e| format!("Gagal memproses suara perangkat: {e}"))?
+    .map_err(|e| e.to_string())?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
+fn open_os_speech_settings() -> Result<(), String> {
+    haread_services::speech::open_os_speech_settings().map_err(|e| e.to_string())
+}
+
 fn resolve_default_vault_dir() -> PathBuf {
     if let Some(proj_dirs) = ProjectDirs::from("app", "haread", "haread") {
         proj_dirs.data_local_dir().join("vault")
@@ -1606,10 +2014,12 @@ pub fn run() {
     }
 
     let pool = Arc::new(BookSessionPool::new());
+    let dict_pool = Arc::new(DictSessionPool::new());
     let sync_manager = Arc::new(SyncManager::new(Arc::clone(&storage)));
 
     let protocol_storage = Arc::clone(&storage);
     let protocol_pool = Arc::clone(&pool);
+    let protocol_dict_pool = Arc::clone(&dict_pool);
     let setup_sync = Arc::clone(&sync_manager);
     let periodic_sync = Arc::clone(&sync_manager);
 
@@ -1618,6 +2028,7 @@ pub fn run() {
     let app_state = AppState {
         storage,
         pool,
+        dict_pool,
         vault_dir,
         sync_manager,
     };
@@ -1627,7 +2038,12 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(app_state)
         .register_uri_scheme_protocol("haread", move |_ctx, request| {
-            protocol::handle_haread_protocol(&protocol_storage, &protocol_pool, &request)
+            protocol::handle_haread_protocol(
+                &protocol_storage,
+                &protocol_pool,
+                &protocol_dict_pool,
+                &request,
+            )
         })
         .setup(move |app| {
             let _main = app.get_webview_window("main");
@@ -1743,6 +2159,41 @@ pub fn run() {
             ocr_pdf_page_bytes,
             ocr_book_page,
             clear_book_ocr_cache,
+            // Phase 5 IPC Commands (34 commands -> 126 total)
+            list_local_dictionaries,
+            pick_and_import_dictionary,
+            toggle_local_dictionary,
+            delete_local_dictionary,
+            lookup_dictionary_word,
+            list_vocab_words,
+            upsert_vocab_word,
+            delete_vocab_word,
+            list_opds_catalogs,
+            save_opds_catalog,
+            delete_opds_catalog,
+            browse_opds_feed,
+            search_opds_catalog,
+            download_opds_book,
+            get_koreader_config,
+            save_koreader_config,
+            register_koreader_account,
+            test_koreader_connection,
+            sync_koreader_progress,
+            get_integrations_config,
+            save_integrations_config,
+            pick_obsidian_folder,
+            sync_obsidian_now,
+            test_anki_connection,
+            export_notes_to_anki,
+            export_vocab_to_anki,
+            get_app_lock_status,
+            configure_app_lock,
+            verify_app_lock_secret,
+            disable_app_lock,
+            check_app_updates,
+            list_system_speech_voices,
+            synthesize_system_speech,
+            open_os_speech_settings,
         ])
         .run(tauri::generate_context!())
         .expect("error while running haread desktop application");

@@ -166,20 +166,7 @@ impl StorageEngine {
             if !dir_path.is_dir() {
                 continue;
             }
-            for entry in fs::read_dir(&dir_path)? {
-                let entry = entry?;
-                let path = entry.path();
-                if !path.is_file() {
-                    continue;
-                }
-                let Some(fname) = path.file_name().and_then(|s| s.to_str()) else {
-                    continue;
-                };
-                let bytes = fs::read(&path)?;
-                zip.start_file(format!("{dir_name}/{fname}"), options)
-                    .map_err(|e| HareadError::StorageError(e.to_string()))?;
-                zip.write_all(&bytes)?;
-            }
+            write_dir_recursive_to_zip(&dir_path, dir_name, &mut zip, options)?;
         }
 
         zip.finish()
@@ -229,19 +216,27 @@ impl StorageEngine {
                 entry.read_to_end(&mut db_bytes)?;
                 continue;
             }
-            let Some((dir_name, file_name)) = name.split_once('/') else {
+            let Some((dir_name, rel_path)) = name.split_once('/') else {
                 continue;
             };
-            if !VAULT_BACKUP_DIRS.contains(&dir_name)
-                || file_name.contains('/')
-                || file_name.contains('\\')
+            if !VAULT_BACKUP_DIRS.contains(&dir_name) {
+                continue;
+            }
+            let segments: Vec<&str> = rel_path.split('/').collect();
+            if segments.is_empty()
+                || (dir_name != "dicts" && segments.len() > 1)
+                || segments.len() > 3
+                || segments.iter().any(|s| validate_safe_filename(s).is_err())
             {
                 continue;
             }
-            if validate_safe_filename(file_name).is_err() {
-                continue;
+            let mut target = self.vault().root().join(dir_name);
+            for seg in &segments {
+                target = target.join(seg);
             }
-            let target = self.vault().root().join(dir_name).join(file_name);
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent)?;
+            }
             let mut buf = Vec::new();
             entry.read_to_end(&mut buf)?;
             fs::write(&target, &buf)?;
@@ -298,6 +293,34 @@ impl StorageEngine {
         }
         Ok(())
     }
+}
+
+fn write_dir_recursive_to_zip(
+    dir_path: &Path,
+    prefix: &str,
+    zip: &mut ZipWriter<File>,
+    options: SimpleFileOptions,
+) -> HareadResult<()> {
+    for entry in fs::read_dir(dir_path)? {
+        let entry = entry?;
+        let path = entry.path();
+        let Some(fname) = path.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if validate_safe_filename(fname).is_err() {
+            continue;
+        }
+        let zip_name = format!("{prefix}/{fname}");
+        if path.is_dir() && prefix.starts_with("dicts") {
+            write_dir_recursive_to_zip(&path, &zip_name, zip, options)?;
+        } else if path.is_file() {
+            let bytes = fs::read(&path)?;
+            zip.start_file(zip_name, options)
+                .map_err(|e| HareadError::StorageError(e.to_string()))?;
+            zip.write_all(&bytes)?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

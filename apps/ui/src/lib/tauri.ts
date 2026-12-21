@@ -390,7 +390,190 @@ export interface UserSettings {
   note_tags: string[];
   web_search_url: string;
   kindle_email: string;
+  shortcuts?: Record<string, string[]>;
+  auto_check_updates?: boolean;
+  update_channel?: string;
+  skipped_update_version?: string;
+  update_repo?: string;
   updated_at: string;
+}
+
+// =============================================================================
+// Phase 5 Domain Types: Local Dictionaries, Vocab, OPDS, KOReader,
+// Obsidian/Anki Export, App Lock & Updates
+// =============================================================================
+
+export interface LocalDictionary {
+  id: string;
+  name: string;
+  format: string;
+  dir_name: string;
+  entry_file: string;
+  companion_files: string[];
+  entry_count: number;
+  enabled: boolean;
+  priority: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DictionaryEntry {
+  dictionary_id: string;
+  dictionary_name: string;
+  headword: string;
+  html: string;
+  plain_text: string;
+  scoped_css: string[];
+}
+
+export interface DictionaryLookupResult {
+  query: string;
+  entries: DictionaryEntry[];
+  suggestions: string[];
+}
+
+export interface VocabWord {
+  id: string;
+  book_id: string;
+  user_id?: string | null;
+  word: string;
+  sentence?: string | null;
+  definition?: string | null;
+  chapter_title?: string | null;
+  created_at: string;
+  updated_at: string;
+  deleted_at?: string | null;
+}
+
+export interface VocabWordWithBook extends VocabWord {
+  book_title: string;
+  book_author: string;
+}
+
+export interface VocabQuery {
+  book_id?: string | null;
+  search?: string | null;
+  limit?: number | null;
+}
+
+export interface OpdsCatalog {
+  id: string;
+  name: string;
+  url: string;
+  username: string;
+  allow_local_network: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface OpdsCatalogView extends OpdsCatalog {
+  has_password: boolean;
+}
+
+export interface OpdsLink {
+  href: string;
+  rel: string;
+  mime_type: string;
+  title?: string | null;
+  format_ext?: string | null;
+}
+
+export interface OpdsEntry {
+  id: string;
+  title: string;
+  authors: string[];
+  summary?: string | null;
+  publisher?: string | null;
+  language?: string | null;
+  published?: string | null;
+  updated?: string | null;
+  cover_url?: string | null;
+  thumbnail_url?: string | null;
+  is_navigation: boolean;
+  navigation_href?: string | null;
+  acquisitions: OpdsLink[];
+}
+
+export interface OpdsFeed {
+  title: string;
+  url: string;
+  search_url?: string | null;
+  next_url?: string | null;
+  prev_url?: string | null;
+  entries: OpdsEntry[];
+}
+
+export interface KoreaderConfig {
+  enabled: boolean;
+  server_url: string;
+  username: string;
+  auto_sync: boolean;
+  last_synced_at?: string | null;
+}
+
+export interface KoreaderConfigView extends KoreaderConfig {
+  has_password: boolean;
+}
+
+export interface KoreaderSyncReport {
+  checked_books: number;
+  pushed: number;
+  pulled: number;
+  unchanged: number;
+  errors: string[];
+  synced_at?: string | null;
+}
+
+export interface IntegrationsConfig {
+  obsidian_enabled: boolean;
+  obsidian_folder: string;
+  obsidian_auto_sync: boolean;
+  obsidian_include_frontmatter: boolean;
+  anki_enabled: boolean;
+  anki_url: string;
+  anki_deck_name: string;
+  anki_vocab_deck_name: string;
+}
+
+export interface IntegrationsConfigView extends IntegrationsConfig {
+  has_anki_api_key: boolean;
+}
+
+export interface ObsidianExportReport {
+  files_written: number;
+  notes_exported: number;
+  folder: string;
+}
+
+export interface AnkiExportReport {
+  added: number;
+  skipped_duplicates: number;
+  failed: number;
+  deck_name: string;
+}
+
+export type AppLockMode = "pin" | "password";
+
+export interface AppLockConfig {
+  enabled: boolean;
+  mode: AppLockMode;
+  lock_on_startup: boolean;
+  idle_timeout_minutes: number;
+}
+
+export interface AppLockStatus extends AppLockConfig {
+  has_secret: boolean;
+}
+
+export interface UpdateCheckResult {
+  current_version: string;
+  latest_version: string;
+  has_update: boolean;
+  release_name: string;
+  release_notes: string;
+  release_url: string;
+  published_at?: string | null;
+  is_prerelease: boolean;
 }
 
 export interface StatBucketPoint {
@@ -699,6 +882,11 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   note_tags: ["Penting", "Kutipan", "Ide", "Riset"],
   web_search_url: "https://www.google.com/search?q={query}",
   kindle_email: "",
+  shortcuts: {},
+  auto_check_updates: true,
+  update_channel: "stable",
+  skipped_update_version: "",
+  update_repo: "harycp/hareader",
   updated_at: new Date().toISOString(),
 };
 
@@ -1495,4 +1683,339 @@ export async function ocrBookPage(
 export async function clearBookOcrCache(bookId: string): Promise<number> {
   if (!isTauriRuntime()) return 0;
   return invoke<number>("clear_book_ocr_cache", { bookId });
+}
+
+// =============================================================================
+// Phase 5 IPC Wrappers: Local Dictionaries, Vocabulary, OPDS Catalogs,
+// KOReader Sync, Obsidian / Anki Export, App Lock & Updates
+// =============================================================================
+
+export async function listLocalDictionaries(): Promise<LocalDictionary[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<LocalDictionary[]>("list_local_dictionaries");
+}
+
+export async function pickAndImportDictionary(): Promise<LocalDictionary | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<LocalDictionary | null>("pick_and_import_dictionary");
+}
+
+export async function toggleLocalDictionary(
+  dictId: string,
+  enabled: boolean,
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>("toggle_local_dictionary", { dictId, enabled });
+}
+
+export async function deleteLocalDictionary(dictId: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>("delete_local_dictionary", { dictId });
+}
+
+export async function lookupDictionaryWord(
+  query: string,
+): Promise<DictionaryLookupResult> {
+  if (!isTauriRuntime()) {
+    return { query, entries: [], suggestions: [] };
+  }
+  return invoke<DictionaryLookupResult>("lookup_dictionary_word", { query });
+}
+
+export async function listVocabWords(
+  query?: VocabQuery,
+): Promise<VocabWordWithBook[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<VocabWordWithBook[]>("list_vocab_words", {
+    query: query ?? null,
+  });
+}
+
+export async function upsertVocabWord(params: {
+  id?: string | null;
+  bookId: string;
+  word: string;
+  sentence?: string | null;
+  definition?: string | null;
+  chapterTitle?: string | null;
+}): Promise<VocabWord> {
+  return invoke<VocabWord>("upsert_vocab_word", {
+    id: params.id ?? null,
+    bookId: params.bookId,
+    word: params.word,
+    sentence: params.sentence ?? null,
+    definition: params.definition ?? null,
+    chapterTitle: params.chapterTitle ?? null,
+  });
+}
+
+export async function deleteVocabWord(vocabId: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>("delete_vocab_word", { vocabId });
+}
+
+export async function listOpdsCatalogs(): Promise<OpdsCatalogView[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<OpdsCatalogView[]>("list_opds_catalogs");
+}
+
+export async function saveOpdsCatalog(params: {
+  id?: string | null;
+  name: string;
+  url: string;
+  username: string;
+  password?: string | null;
+  allowLocalNetwork: boolean;
+}): Promise<OpdsCatalogView> {
+  return invoke<OpdsCatalogView>("save_opds_catalog", {
+    id: params.id ?? null,
+    name: params.name,
+    url: params.url,
+    username: params.username,
+    password: params.password ?? null,
+    allowLocalNetwork: params.allowLocalNetwork,
+  });
+}
+
+export async function deleteOpdsCatalog(catalogId: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>("delete_opds_catalog", { catalogId });
+}
+
+export async function browseOpdsFeed(
+  catalogId: string,
+  feedUrl?: string | null,
+): Promise<OpdsFeed> {
+  return invoke<OpdsFeed>("browse_opds_feed", {
+    catalogId,
+    feedUrl: feedUrl ?? null,
+  });
+}
+
+export async function searchOpdsCatalog(
+  catalogId: string,
+  searchUrl: string,
+  query: string,
+): Promise<OpdsFeed> {
+  return invoke<OpdsFeed>("search_opds_catalog", {
+    catalogId,
+    searchUrl,
+    query,
+  });
+}
+
+export async function downloadOpdsBook(
+  catalogId: string,
+  acquisitionUrl: string,
+  titleHint: string,
+  formatExt?: string | null,
+): Promise<Book> {
+  return invoke<Book>("download_opds_book", {
+    catalogId,
+    acquisitionUrl,
+    titleHint,
+    formatExt: formatExt ?? null,
+  });
+}
+
+export async function getKoreaderConfig(): Promise<KoreaderConfigView> {
+  if (!isTauriRuntime()) {
+    return {
+      enabled: false,
+      server_url: "https://sync.koreader.rocks",
+      username: "",
+      auto_sync: false,
+      last_synced_at: null,
+      has_password: false,
+    };
+  }
+  return invoke<KoreaderConfigView>("get_koreader_config");
+}
+
+export async function saveKoreaderConfig(
+  config: KoreaderConfig,
+  password?: string | null,
+): Promise<KoreaderConfigView> {
+  return invoke<KoreaderConfigView>("save_koreader_config", {
+    config,
+    password: password ?? null,
+  });
+}
+
+export async function registerKoreaderAccount(
+  serverUrl: string,
+  username: string,
+  password: string,
+): Promise<KoreaderConfigView> {
+  return invoke<KoreaderConfigView>("register_koreader_account", {
+    serverUrl,
+    username,
+    password,
+  });
+}
+
+export async function testKoreaderConnection(): Promise<void> {
+  await invoke<void>("test_koreader_connection");
+}
+
+export async function syncKoreaderProgress(
+  bookId?: string | null,
+): Promise<KoreaderSyncReport> {
+  return invoke<KoreaderSyncReport>("sync_koreader_progress", {
+    bookId: bookId ?? null,
+  });
+}
+
+export async function getIntegrationsConfig(): Promise<IntegrationsConfigView> {
+  if (!isTauriRuntime()) {
+    return {
+      obsidian_enabled: false,
+      obsidian_folder: "",
+      obsidian_auto_sync: false,
+      obsidian_include_frontmatter: true,
+      anki_enabled: false,
+      anki_url: "http://127.0.0.1:8765",
+      anki_deck_name: "haread Catatan",
+      anki_vocab_deck_name: "haread Kosakata",
+      has_anki_api_key: false,
+    };
+  }
+  return invoke<IntegrationsConfigView>("get_integrations_config");
+}
+
+export async function saveIntegrationsConfig(
+  config: IntegrationsConfig,
+  ankiApiKey?: string | null,
+): Promise<IntegrationsConfigView> {
+  return invoke<IntegrationsConfigView>("save_integrations_config", {
+    config,
+    ankiApiKey: ankiApiKey ?? null,
+  });
+}
+
+export async function pickObsidianFolder(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<string | null>("pick_obsidian_folder");
+}
+
+export async function syncObsidianNow(
+  bookId?: string | null,
+): Promise<ObsidianExportReport> {
+  return invoke<ObsidianExportReport>("sync_obsidian_now", {
+    bookId: bookId ?? null,
+  });
+}
+
+export async function testAnkiConnection(): Promise<string[]> {
+  return invoke<string[]>("test_anki_connection");
+}
+
+export async function exportNotesToAnki(
+  bookId?: string | null,
+  noteId?: string | null,
+): Promise<AnkiExportReport> {
+  return invoke<AnkiExportReport>("export_notes_to_anki", {
+    bookId: bookId ?? null,
+    noteId: noteId ?? null,
+  });
+}
+
+export async function exportVocabToAnki(
+  bookId?: string | null,
+): Promise<AnkiExportReport> {
+  return invoke<AnkiExportReport>("export_vocab_to_anki", {
+    bookId: bookId ?? null,
+  });
+}
+
+export async function getAppLockStatus(): Promise<AppLockStatus> {
+  if (!isTauriRuntime()) {
+    return {
+      enabled: false,
+      mode: "pin",
+      lock_on_startup: true,
+      idle_timeout_minutes: 0,
+      has_secret: false,
+    };
+  }
+  return invoke<AppLockStatus>("get_app_lock_status");
+}
+
+export async function configureAppLock(params: {
+  mode: AppLockMode;
+  newSecret?: string | null;
+  currentSecret?: string | null;
+  lockOnStartup: boolean;
+  idleTimeoutMinutes: number;
+}): Promise<AppLockStatus> {
+  return invoke<AppLockStatus>("configure_app_lock", {
+    mode: params.mode,
+    newSecret: params.newSecret ?? null,
+    currentSecret: params.currentSecret ?? null,
+    lockOnStartup: params.lockOnStartup,
+    idleTimeoutMinutes: params.idleTimeoutMinutes,
+  });
+}
+
+export async function verifyAppLockSecret(secret: string): Promise<boolean> {
+  if (!isTauriRuntime()) return true;
+  return invoke<boolean>("verify_app_lock_secret", { secret });
+}
+
+export async function disableAppLock(
+  currentSecret: string,
+): Promise<AppLockStatus> {
+  return invoke<AppLockStatus>("disable_app_lock", { currentSecret });
+}
+
+export async function checkAppUpdates(
+  includePrerelease?: boolean | null,
+): Promise<UpdateCheckResult> {
+  return invoke<UpdateCheckResult>("check_app_updates", {
+    includePrerelease: includePrerelease ?? null,
+  });
+}
+
+export async function openExternalUrl(url: string): Promise<void> {
+  const trimmed = url.trim();
+  if (!trimmed.startsWith("https://") && !trimmed.startsWith("http://")) {
+    throw new Error("Tautan tidak valid.");
+  }
+  if (!isTauriRuntime()) {
+    window.open(trimmed, "_blank", "noopener,noreferrer");
+    return;
+  }
+  await invoke<void>("plugin:opener|open_url", { url: trimmed, with: null });
+}
+
+export interface SystemVoiceInfo {
+  id: string;
+  name: string;
+  lang: string;
+  gender: string;
+  is_default: boolean;
+}
+
+export async function listSystemSpeechVoices(): Promise<SystemVoiceInfo[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<SystemVoiceInfo[]>("list_system_speech_voices");
+}
+
+export async function synthesizeSystemSpeech(
+  text: string,
+  voiceId: string | null,
+  rate: number,
+): Promise<Uint8Array> {
+  const raw = await invoke<ArrayBuffer | Uint8Array | number[]>(
+    "synthesize_system_speech",
+    { text, voiceId, rate },
+  );
+  if (raw instanceof Uint8Array) return raw;
+  if (raw instanceof ArrayBuffer) return new Uint8Array(raw);
+  return new Uint8Array(raw);
+}
+
+export async function openOsSpeechSettings(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke<void>("open_os_speech_settings");
 }

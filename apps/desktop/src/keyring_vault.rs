@@ -14,6 +14,9 @@ const KEY_AUTH_USER: &str = "auth_user_json";
 const KEY_WEBDAV_PASSWORD: &str = "webdav_password";
 const KEY_S3_SECRET_KEY: &str = "s3_secret_key";
 const KEY_SMTP_APP_PASSWORD: &str = "smtp_app_password";
+const KEY_APP_LOCK_HASH: &str = "app_lock_secret_hash";
+const KEY_KOSYNC_AUTH_KEY: &str = "kosync_auth_key";
+const KEY_ANKI_API_KEY: &str = "anki_connect_api_key";
 
 #[derive(Debug, Clone)]
 pub struct StoredAuthSession {
@@ -126,4 +129,64 @@ pub fn has_s3_secret_key() -> bool {
 #[must_use]
 pub fn has_smtp_app_password() -> bool {
     get_optional(KEY_SMTP_APP_PASSWORD).is_some()
+}
+
+pub fn save_app_lock_hash(hash: Option<&str>) -> HareadResult<()> {
+    set_optional(KEY_APP_LOCK_HASH, hash)
+}
+
+#[must_use]
+pub fn load_app_lock_hash() -> Option<String> {
+    get_optional(KEY_APP_LOCK_HASH)
+}
+
+#[must_use]
+pub fn has_app_lock_hash() -> bool {
+    get_optional(KEY_APP_LOCK_HASH).is_some()
+}
+
+pub fn save_kosync_auth_key(auth_key: Option<&str>) -> HareadResult<()> {
+    set_optional(KEY_KOSYNC_AUTH_KEY, auth_key)
+}
+
+#[must_use]
+pub fn load_kosync_auth_key() -> Option<String> {
+    get_optional(KEY_KOSYNC_AUTH_KEY)
+}
+
+#[must_use]
+pub fn has_kosync_auth_key() -> bool {
+    get_optional(KEY_KOSYNC_AUTH_KEY).is_some()
+}
+
+pub fn save_anki_api_key(api_key: Option<&str>) -> HareadResult<()> {
+    set_optional(KEY_ANKI_API_KEY, api_key)
+}
+
+#[must_use]
+pub fn load_anki_api_key() -> Option<String> {
+    get_optional(KEY_ANKI_API_KEY)
+}
+
+#[must_use]
+pub fn has_anki_api_key() -> bool {
+    get_optional(KEY_ANKI_API_KEY).is_some()
+}
+
+fn opds_account_key(catalog_id: &str) -> String {
+    format!("opds_password:{catalog_id}")
+}
+
+pub fn save_opds_password(catalog_id: &str, password: Option<&str>) -> HareadResult<()> {
+    set_optional(&opds_account_key(catalog_id), password)
+}
+
+#[must_use]
+pub fn load_opds_password(catalog_id: &str) -> Option<String> {
+    get_optional(&opds_account_key(catalog_id))
+}
+
+#[must_use]
+pub fn has_opds_password(catalog_id: &str) -> bool {
+    get_optional(&opds_account_key(catalog_id)).is_some()
 }

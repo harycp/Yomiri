@@ -1,0 +1,412 @@
+/**
+ * Unified 100% free & offline Read Aloud speech controller.
+ *
+ * Dual-engine strategy:
+ * 1. Native OS Speech (Windows WinRT OneCore via Rust IPC -> raw WAV `<audio>`):
+ *    Enumerates EVERY modern Windows voice installed through Windows Settings
+ *    (including Bahasa Indonesia `Andika`, `David`, `Mark`, `Zira`, and Windows Natural Voices),
+ *    avoiding WebView2's legacy SAPI5-only limitation.
+ * 2. Browser / WebView `speechSynthesis` fallback (macOS/Linux/browser preview):
+ *    Hardened with monotonic `sessionToken`, `40ms` post-cancel flush, anti-GC reference,
+ *    and stall watchdog.
+ */
+
+import {
+  listSystemSpeechVoices,
+  synthesizeSystemSpeech,
+} from "./tauri";
+
+export interface FriendlyVoiceOption {
+  uri: string;
+  name: string;
+  lang: string;
+  langLabel: string;
+  localService: boolean;
+  source: "native" | "browser";
+}
+
+export type SleepTimerMode = "off" | "15" | "30" | "45" | "60" | "chapter";
+
+const NATIVE_PREFIX = "native:";
+
+export function formatFriendlyLang(lang: string): string {
+  const norm = (lang || "").trim().toLowerCase().replace("_", "-");
+  if (norm.startsWith("id")) return "Bahasa Indonesia";
+  if (norm.startsWith("ms")) return "Bahasa Melayu";
+  if (norm === "en-us") return "Inggris (AS)";
+  if (norm === "en-gb") return "Inggris (UK)";
+  if (norm === "en-au") return "Inggris (AU)";
+  if (norm.startsWith("en")) return "Bahasa Inggris";
+  if (norm.startsWith("zh-tw") || norm.startsWith("zh-hk"))
+    return "Mandarin (Tradisional)";
+  if (norm.startsWith("zh")) return "Mandarin";
+  if (norm.startsWith("ja")) return "Bahasa Jepang";
+  if (norm.startsWith("ko")) return "Bahasa Korea";
+  if (norm.startsWith("ar")) return "Bahasa Arab";
+  if (norm.startsWith("fr")) return "Bahasa Prancis";
+  if (norm.startsWith("de")) return "Bahasa Jerman";
+  if (norm.startsWith("es")) return "Bahasa Spanyol";
+  if (norm.startsWith("nl")) return "Bahasa Belanda";
+  return lang || "Lainnya";
+}
+
+function langSortRank(lang: string): number {
+  const lower = (lang || "").toLowerCase();
+  if (lower.startsWith("id")) return 0;
+  if (lower.startsWith("ms")) return 1;
+  if (lower.startsWith("en")) return 2;
+  return 3;
+}
+
+function sortVoices(list: FriendlyVoiceOption[]): FriendlyVoiceOption[] {
+  return [...list].sort((a, b) => {
+    const lr = langSortRank(a.lang) - langSortRank(b.lang);
+    if (lr !== 0) return lr;
+    if (a.source !== b.source) return a.source === "native" ? -1 : 1;
+    if (a.localService !== b.localService) return a.localService ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
+}
+
+async function discoverBrowserVoices(): Promise<FriendlyVoiceOption[]> {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+    return [];
+  }
+  const synth = window.speechSynthesis;
+
+  const mapVoices = (list: SpeechSynthesisVoice[]): FriendlyVoiceOption[] =>
+    list.map((v) => {
+      const cleanName = v.name
+        .replace(/^Microsoft\s+/i, "")
+        .replace(/\s+Desktop$/i, "")
+        .replace(/\s+Mobile$/i, "")
+        .replace(/\s+\(Natural\)/i, "")
+        .trim();
+      const lang = v.lang || "id-ID";
+      return {
+        uri: v.voiceURI,
+        name: cleanName || v.name,
+        lang,
+        langLabel: formatFriendlyLang(lang),
+        localService: v.localService,
+        source: "browser",
+      };
+    });
+
+  const immediate = synth.getVoices();
+  if (immediate.length > 0) {
+    return mapVoices(immediate);
+  }
+
+  return new Promise<FriendlyVoiceOption[]>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      synth.removeEventListener("voiceschanged", onChanged);
+      window.clearTimeout(timer);
+      resolve(mapVoices(synth.getVoices()));
+    };
+    const onChanged = () => {
+      if (synth.getVoices().length > 0) finish();
+    };
+    synth.addEventListener("voiceschanged", onChanged);
+    const timer = window.setTimeout(finish, 1200);
+  });
+}
+
+export async function discoverLocalVoices(): Promise<FriendlyVoiceOption[]> {
+  const [nativeRes, browserVoices] = await Promise.all([
+    listSystemSpeechVoices().catch(() => []),
+    discoverBrowserVoices().catch(() => []),
+  ]);
+
+  const nativeVoices: FriendlyVoiceOption[] = nativeRes.map((v) => ({
+    uri: `${NATIVE_PREFIX}${v.id}`,
+    name: v.name,
+    lang: v.lang,
+    langLabel: formatFriendlyLang(v.lang),
+    localService: true,
+    source: "native",
+  }));
+
+  // Deduplicate browser voices already represented by native Windows OneCore voices
+  const seenKey = new Set(
+    nativeVoices.map(
+      (v) => `${v.name.toLowerCase().split(" - ")[0].trim()}|${v.lang.slice(0, 2).toLowerCase()}`,
+    ),
+  );
+  const extraBrowser = browserVoices.filter((v) => {
+    const key = `${v.name.toLowerCase().split(" - ")[0].trim()}|${v.lang.slice(0, 2).toLowerCase()}`;
+    return !seenKey.has(key);
+  });
+
+  return sortVoices([...nativeVoices, ...extraBrowser]);
+}
+
+export function hasIndonesianVoice(voices: FriendlyVoiceOption[]): boolean {
+  return voices.some((v) => v.lang.toLowerCase().startsWith("id"));
+}
+
+export class OfflineSpeechController {
+  private sessionToken = 0;
+  private activeUtterance: SpeechSynthesisUtterance | null = null;
+  private activeAudio: HTMLAudioElement | null = null;
+  private activeObjectUrl: string | null = null;
+  private flushTimer: number | null = null;
+  private watchdogTimer: number | null = null;
+
+  public get isSpeaking(): boolean {
+    return this.activeUtterance !== null || this.activeAudio !== null;
+  }
+
+  public speakText(params: {
+    text: string;
+    rate: number;
+    voiceUri: string | null;
+    langHint: string;
+    availableVoices?: FriendlyVoiceOption[];
+    onFinished: () => void;
+    onError: (reason: string) => void;
+  }): number {
+    this.stop();
+    const token = ++this.sessionToken;
+    const clean = params.text.trim();
+    if (!clean) {
+      this.flushTimer = window.setTimeout(() => {
+        if (this.sessionToken === token) params.onFinished();
+      }, 10);
+      return token;
+    }
+
+    // Resolve whether to use native Windows OS speech or browser speechSynthesis
+    const resolvedNativeId = this.resolveNativeVoiceId(
+      params.voiceUri,
+      params.langHint,
+      params.availableVoices ?? [],
+    );
+
+    if (resolvedNativeId !== null) {
+      void this.speakViaNativeOs({
+        token,
+        text: clean,
+        rate: params.rate,
+        voiceId: resolvedNativeId || null,
+        onFinished: params.onFinished,
+        onError: params.onError,
+      });
+      return token;
+    }
+
+    this.speakViaBrowser({
+      token,
+      text: clean,
+      rate: params.rate,
+      voiceUri: params.voiceUri,
+      langHint: params.langHint,
+      onFinished: params.onFinished,
+      onError: params.onError,
+    });
+    return token;
+  }
+
+  private resolveNativeVoiceId(
+    voiceUri: string | null,
+    langHint: string,
+    availableVoices: FriendlyVoiceOption[],
+  ): string | null {
+    if (voiceUri?.startsWith(NATIVE_PREFIX)) {
+      return voiceUri.slice(NATIVE_PREFIX.length);
+    }
+    if (voiceUri) {
+      // Explicit browser voice selected
+      return null;
+    }
+    // Auto mode: prefer native OS voices if available on this desktop
+    const nativeList = availableVoices.filter((v) => v.source === "native");
+    if (nativeList.length === 0) return null;
+
+    const hintPrefix = (langHint || "id").slice(0, 2).toLowerCase();
+    const matched =
+      nativeList.find((v) => v.lang.toLowerCase().startsWith(hintPrefix)) ??
+      nativeList.find((v) => v.lang.toLowerCase().startsWith("id")) ??
+      nativeList[0];
+    return matched.uri.slice(NATIVE_PREFIX.length);
+  }
+
+  private async speakViaNativeOs(params: {
+    token: number;
+    text: string;
+    rate: number;
+    voiceId: string | null;
+    onFinished: () => void;
+    onError: (reason: string) => void;
+  }): Promise<void> {
+    try {
+      const wavBytes = await synthesizeSystemSpeech(
+        params.text,
+        params.voiceId,
+        Math.max(0.5, Math.min(2.5, params.rate)),
+      );
+      if (this.sessionToken !== params.token) return;
+
+      const safeBytes = new Uint8Array(wavBytes.byteLength);
+      safeBytes.set(wavBytes);
+      const blob = new Blob([safeBytes.buffer], { type: "audio/wav" });
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+
+      const settle = (ok: boolean, errMsg?: string) => {
+        if (this.sessionToken !== params.token) return;
+        this.clearTimers();
+        this.cleanupAudio();
+        if (ok) params.onFinished();
+        else params.onError(errMsg ?? "Pembacaan suara terhenti.");
+      };
+
+      audio.onended = () => settle(true);
+      audio.onerror = () =>
+        settle(false, "Suara tidak dapat diputar pada kalimat ini.");
+
+      this.activeObjectUrl = url;
+      this.activeAudio = audio;
+
+      await audio.play();
+    } catch (err) {
+      if (this.sessionToken !== params.token) return;
+      this.cleanupAudio();
+      params.onError(
+        typeof err === "string"
+          ? err
+          : err instanceof Error
+            ? err.message
+            : "Gagal memulai pembacaan suara.",
+      );
+    }
+  }
+
+  private speakViaBrowser(params: {
+    token: number;
+    text: string;
+    rate: number;
+    voiceUri: string | null;
+    langHint: string;
+    onFinished: () => void;
+    onError: (reason: string) => void;
+  }): void {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+      params.onError("Perangkat ini belum mendukung fitur baca suara.");
+      return;
+    }
+
+    const synth = window.speechSynthesis;
+    // 40ms post-cancel flush prevents Chromium/WebView2 dropping the next speak() call
+    this.flushTimer = window.setTimeout(() => {
+      if (this.sessionToken !== params.token) return;
+      const utt = new SpeechSynthesisUtterance(params.text);
+      utt.rate = Math.max(0.5, Math.min(2.5, params.rate));
+      utt.lang = params.langHint || "id-ID";
+
+      const voices = synth.getVoices();
+      const matched = params.voiceUri
+        ? voices.find((v) => v.voiceURI === params.voiceUri)
+        : voices.find(
+            (v) =>
+              v.localService &&
+              v.lang
+                .toLowerCase()
+                .startsWith(utt.lang.slice(0, 2).toLowerCase()),
+          ) ??
+          voices.find((v) => v.localService) ??
+          voices[0];
+      if (matched) {
+        utt.voice = matched;
+        utt.lang = matched.lang;
+      }
+
+      const settle = (ok: boolean, errMsg?: string) => {
+        if (this.sessionToken !== params.token) return;
+        this.clearTimers();
+        this.activeUtterance = null;
+        if (ok) params.onFinished();
+        else params.onError(errMsg ?? "Pembacaan suara terhenti.");
+      };
+
+      utt.onend = () => settle(true);
+      utt.onerror = (ev) => {
+        if (ev.error === "canceled" || ev.error === "interrupted") return;
+        settle(false, "Suara tidak dapat diputar pada kalimat ini.");
+      };
+
+      this.activeUtterance = utt;
+
+      const estMs = Math.max(
+        16_000,
+        Math.round((params.text.length / Math.max(6 * utt.rate, 3)) * 1000) +
+          6000,
+      );
+      this.watchdogTimer = window.setTimeout(() => {
+        if (this.sessionToken !== params.token) return;
+        try {
+          synth.cancel();
+        } catch {
+          /* ignore */
+        }
+        settle(true);
+      }, estMs);
+
+      try {
+        synth.speak(utt);
+      } catch {
+        settle(false, "Gagal memulai pembacaan suara.");
+      }
+    }, 40);
+  }
+
+  public stop(): void {
+    this.sessionToken += 1;
+    this.clearTimers();
+    this.cleanupAudio();
+    this.activeUtterance = null;
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  private cleanupAudio(): void {
+    if (this.activeAudio) {
+      try {
+        this.activeAudio.onended = null;
+        this.activeAudio.onerror = null;
+        this.activeAudio.pause();
+        this.activeAudio.src = "";
+      } catch {
+        /* ignore */
+      }
+      this.activeAudio = null;
+    }
+    if (this.activeObjectUrl) {
+      try {
+        URL.revokeObjectURL(this.activeObjectUrl);
+      } catch {
+        /* ignore */
+      }
+      this.activeObjectUrl = null;
+    }
+  }
+
+  private clearTimers(): void {
+    if (this.flushTimer !== null) {
+      window.clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+    }
+    if (this.watchdogTimer !== null) {
+      window.clearTimeout(this.watchdogTimer);
+      this.watchdogTimer = null;
+    }
+  }
+}

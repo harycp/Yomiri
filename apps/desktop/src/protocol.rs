@@ -9,13 +9,17 @@ use haread_formats::guess_mime_type;
 use haread_storage::StorageEngine;
 use tauri::http::{self, HeaderValue, Method, Request, Response, StatusCode};
 
-use crate::session::{
-    BookSessionPool, default_protocol_origin, load_rewritten_section, resolve_book_vault_path,
+use crate::{
+    dict_session::DictSessionPool,
+    session::{
+        BookSessionPool, default_protocol_origin, load_rewritten_section, resolve_book_vault_path,
+    },
 };
 
 /// Handles all requests routed to the `haread://` custom protocol:
 /// - `/cover/<book_id>`
 /// - `/font/<file_name>`
+/// - `/dict/<dict_id>/asset/<asset_key>`
 /// - `/book/<book_id>/section/<index>`
 /// - `/book/<book_id>/asset/<relative_path>`
 /// - `/book/<book_id>/page/<index>`
@@ -23,6 +27,7 @@ use crate::session::{
 pub fn handle_haread_protocol(
     storage: &StorageEngine,
     pool: &BookSessionPool,
+    dict_pool: &DictSessionPool,
     request: &Request<Vec<u8>>,
 ) -> Response<Vec<u8>> {
     if request.method() == Method::OPTIONS {
@@ -40,6 +45,10 @@ pub fn handle_haread_protocol(
     let mut resp = match segments.as_slice() {
         ["cover", book_id] => serve_cover(storage, book_id),
         ["font", file_name] => serve_font(storage, file_name),
+        ["dict", dict_id, "asset", rest @ ..] if !rest.is_empty() => {
+            let asset_key = rest.join("/");
+            serve_dict_asset(storage, dict_pool, dict_id, &asset_key)
+        }
         ["book", book_id, "section", idx_str] => serve_section(storage, pool, book_id, idx_str),
         ["book", book_id, "page", idx_str] => serve_fixed_page(storage, pool, book_id, idx_str),
         ["book", book_id, "raw"] => serve_raw_book(storage, book_id, request),
@@ -89,6 +98,22 @@ fn serve_font(storage: &StorageEngine, file_name: &str) -> Response<Vec<u8>> {
             StatusCode::INTERNAL_SERVER_ERROR,
             &format!("Gagal membaca font: {err}"),
         ),
+    }
+}
+
+fn serve_dict_asset(
+    storage: &StorageEngine,
+    dict_pool: &DictSessionPool,
+    dict_id: &str,
+    asset_key: &str,
+) -> Response<Vec<u8>> {
+    let handle = match dict_pool.get_or_open(storage, dict_id) {
+        Ok(h) => h,
+        Err(err) => return error_response(StatusCode::NOT_FOUND, &err.to_string()),
+    };
+    match handle.load_asset(asset_key) {
+        Ok(asset) => ok_response(asset.data, &asset.mime_type, true),
+        Err(err) => error_response(StatusCode::NOT_FOUND, &err.to_string()),
     }
 }
 

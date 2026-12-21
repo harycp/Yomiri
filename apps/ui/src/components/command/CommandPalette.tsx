@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   BarChart3,
+  BookMarked,
   BookOpen,
   Cloud,
   Coffee,
   FilePlus2,
+  Globe,
   Highlighter,
+  Lock,
   Moon,
   Package,
   RefreshCw,
@@ -13,6 +16,11 @@ import {
   Settings,
   Sun,
 } from "lucide-react";
+import {
+  eventMatchesAction,
+  formatBindingLabel,
+  getEffectiveBindings,
+} from "../../lib/shortcuts";
 import { pickAndImportHdz } from "../../lib/tauri";
 import { useHareadStore } from "../../store/useHareadStore";
 
@@ -27,11 +35,18 @@ interface CommandItem {
 
 interface CommandPaletteProps {
   onRequestImportHdz?: () => void;
+  onLockNow?: () => void;
+  lockEnabled?: boolean;
 }
 
-export function CommandPalette({ onRequestImportHdz }: CommandPaletteProps) {
+export function CommandPalette({
+  onRequestImportHdz,
+  onLockNow,
+  lockEnabled = false,
+}: CommandPaletteProps) {
   const commandPaletteOpen = useHareadStore((s) => s.commandPaletteOpen);
   const books = useHareadStore((s) => s.books);
+  const shortcuts = useHareadStore((s) => s.settings.shortcuts);
   const setCommandPaletteOpen = useHareadStore((s) => s.setCommandPaletteOpen);
   const setActiveNav = useHareadStore((s) => s.setActiveNav);
   const setTheme = useHareadStore((s) => s.setTheme);
@@ -51,10 +66,40 @@ export function CommandPalette({ onRequestImportHdz }: CommandPaletteProps) {
         id: "import-books",
         label: "Impor buku baru",
         category: "Pustaka",
-        shortcut: "Ctrl+O",
+        shortcut: formatBindingLabel(
+          getEffectiveBindings("import_book", shortcuts)[0] ?? "Mod+O",
+        ),
         icon: <FilePlus2 className="h-4 w-4" />,
         run: () => void importViaDialog(),
       },
+      {
+        id: "open-vocab",
+        label: "Buka Kosakata",
+        category: "Pustaka",
+        icon: <BookMarked className="h-4 w-4" />,
+        run: () => setActiveNav("vocab"),
+      },
+      {
+        id: "open-catalog",
+        label: "Buka Katalog Buku",
+        category: "Pustaka",
+        icon: <Globe className="h-4 w-4" />,
+        run: () => setActiveNav("catalog"),
+      },
+      ...(lockEnabled && onLockNow
+        ? [
+            {
+              id: "lock-app",
+              label: "Kunci Aplikasi Sekarang",
+              category: "Keamanan",
+              shortcut: formatBindingLabel(
+                getEffectiveBindings("lock_app", shortcuts)[0] ?? "Mod+Shift+L",
+              ),
+              icon: <Lock className="h-4 w-4" />,
+              run: () => onLockNow(),
+            },
+          ]
+        : []),
       {
         id: "import-hdz",
         label: "Impor paket buku .hdz",
@@ -187,24 +232,33 @@ export function CommandPalette({ onRequestImportHdz }: CommandPaletteProps) {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      if (eventMatchesAction(e, "command_palette", shortcuts)) {
         e.preventDefault();
         setCommandPaletteOpen(!commandPaletteOpen);
         return;
       }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
+      if (eventMatchesAction(e, "toggle_sidebar", shortcuts)) {
         e.preventDefault();
         toggleSidebar();
         return;
       }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "o") {
+      if (eventMatchesAction(e, "import_book", shortcuts)) {
         e.preventDefault();
         void importViaDialog();
         return;
       }
-      if ((e.ctrlKey || e.metaKey) && e.key === ",") {
+      if (eventMatchesAction(e, "open_settings", shortcuts)) {
         e.preventDefault();
         setActiveNav("settings");
+        return;
+      }
+      if (
+        lockEnabled &&
+        onLockNow &&
+        eventMatchesAction(e, "lock_app", shortcuts)
+      ) {
+        e.preventDefault();
+        onLockNow();
         return;
       }
       if (!commandPaletteOpen) return;
@@ -232,9 +286,12 @@ export function CommandPalette({ onRequestImportHdz }: CommandPaletteProps) {
     commandPaletteOpen,
     filtered,
     importViaDialog,
+    lockEnabled,
+    onLockNow,
     selectedIdx,
     setActiveNav,
     setCommandPaletteOpen,
+    shortcuts,
     toggleSidebar,
   ]);
 

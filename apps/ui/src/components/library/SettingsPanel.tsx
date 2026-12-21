@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import {
   type AppInfo,
+  type AppLockStatus,
   type AppTheme,
   type CustomFont,
   type HdzInspectReport,
@@ -32,6 +33,7 @@ import {
   pickAndRestoreFullBackup,
   restoreSnapshot,
 } from "../../lib/tauri";
+import { Phase5SettingsSections } from "./Phase5SettingsSections";
 
 interface SettingsPanelProps {
   theme: AppTheme;
@@ -43,6 +45,8 @@ interface SettingsPanelProps {
   onRefreshFonts: () => Promise<void>;
   onRefreshLibrary: () => Promise<void>;
   onStatus: (msg: string) => void;
+  onAppLockChanged?: (status: AppLockStatus) => void;
+  onLockNow?: () => void;
 }
 
 const WEB_SEARCH_PRESETS = [
@@ -106,6 +110,8 @@ export function SettingsPanel({
   onRefreshFonts,
   onRefreshLibrary,
   onStatus,
+  onAppLockChanged,
+  onLockNow,
 }: SettingsPanelProps) {
   const [snapshots, setSnapshots] = useState<SnapshotInfo[]>([]);
   const [busy, setBusy] = useState(false);
@@ -828,6 +834,14 @@ export function SettingsPanel({
           </div>
         </div>
       </details>
+
+      <Phase5SettingsSections
+        settings={settings}
+        onUpdateSettings={onUpdateSettings}
+        onStatus={onStatus}
+        onAppLockChanged={onAppLockChanged}
+        onLockNow={onLockNow}
+      />
     </div>
   );
 }

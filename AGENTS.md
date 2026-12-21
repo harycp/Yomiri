@@ -9,7 +9,7 @@ This document defines the authoritative architecture, Clean Architecture boundar
 1. **Never Auto-Commit or Push**: Never run `git commit`, `git push`, or destructive git commands unless explicitly instructed by the user. Present changes and verification results so the user controls git history.
 2. **Strict Brand Hygiene**: This repository is exclusively **haread**. Do not introduce third-party reader/editor brand names in identifiers, CSS variables, theme enums, comments, filenames, or UI copy. All theme tokens use the `--hr-*` prefix and `.font-mono-hr` utility class.
 3. **Zero Secrets in Client Binaries**: Never embed database credentials (`DATABASE_URL`), JWT signing keys, `GMAIL_SMTP_APP_PASSWORD`, `UPSTASH_REDIS_REST_TOKEN`, `CLOUDINARY_API_SECRET`, or `R2_SECRET_ACCESS_KEY` inside `apps/desktop` or `apps/ui`. All privileged cloud operations execute exclusively in `crates/haread-server` (Gateway Mode) and wrap secrets in `secrecy::SecretString`.
-4. **OS Keyring Credential Isolation (`apps/desktop/src/keyring_vault.rs`)**: Client-side user credentials (Gateway `access_token`/`refresh_token`, WebDAV password, BYO S3/R2 `secret_access_key`, Personal SMTP password) **MUST** live solely in the OS Keyring under service `"haread.vault"`. Never persist raw secrets to SQLite, `settings` JSON, or `tracing` logs. Passing `None` preserves an existing Keyring entry; passing `Some("")` explicitly deletes it.
+4. **OS Keyring Credential Isolation (`apps/desktop/src/keyring_vault.rs`)**: Client-side user credentials (Gateway `access_token`/`refresh_token`, WebDAV password, BYO S3/R2 `secret_access_key`, Personal SMTP password, `app_lock_secret_hash`, `kosync_auth_key`, `anki_connect_api_key`, `opds_password:<catalog_id>`) **MUST** live solely in the OS Keyring under service `"haread.vault"`. Never persist raw secrets to SQLite, `settings` JSON, or `tracing` logs. Passing `None` preserves an existing Keyring entry; passing `Some("")` explicitly deletes it.
 5. **Strict Clean Architecture Boundaries (`crates/haread-server`)**: Layer rules are enforced automatically by `crates/haread-server/tests/architecture_boundaries.rs`. Never bypass them (see Section 4).
 6. **No Direct DB/FS Access from WebView**: `apps/ui` must never touch SQLite or the local filesystem directly. All persistence, indexing, exports, snapshots, sync, and file streaming go through typed Tauri IPC commands (`apps/desktop/src/lib.rs`) and the `haread://` custom protocol.
 7. **Vault Path Containment**: Any filesystem operation on user books, covers, fonts, or snapshots must pass through `haread_storage::LocalVault::validate_child_path` to prevent path traversal outside the vault root.
@@ -72,14 +72,14 @@ haread/
 │       ├── 002_phase2_annotations_and_styles.sql # Phase 2 PostgreSQL parity (bookmarks, styles, sessions, text_rules)
 │       └── 003_phase3_sync_parity.sql            # Phase 3 PostgreSQL parity (sync cursors, book/cover keys, devices)
 ├── crates/
-│   ├── haread-models/                            # Pure domain structs (Book, Note, OCR, Auth, Sync, Metadata, Config)
-│   ├── haread-formats/                           # BookDocument trait, detector, CFI 1.1, Markdown/CSS/SVG sanitizer, 100% pure-Rust Tier 1–3 parsers (25+ formats)
-│   ├── haread-storage/                           # SQLite WAL + FTS5 (v4: books/notes/ocr), LocalVault, repos, exporter, .hdz, snapshots, sync_repo
+│   ├── haread-models/                            # Pure domain structs (Book, Note, OCR, Dictionary, OPDS, KOReader, AppLock, Auth, Sync, Config)
+│   ├── haread-formats/                           # BookDocument trait, detector, CFI 1.1, sanitizers, 100% pure-Rust Tier 1–3 parsers (25+ formats) + MDict/StarDict
+│   ├── haread-storage/                           # SQLite WAL + FTS5 (v5: books/notes/vocab/ocr), LocalVault, repos, obsidian/6-format exporters, .hdz, snapshots, sync_repo
 │   ├── haread-sync/                              # Offline-first DeltaSyncEngine, conflict resolution, drivers (GatewayR2/WebDAV/S3R2/LocalFolder)
-│   ├── haread-services/                          # HareadApiClient (ApiEnvelope), MetadataLookup, Personal SMTP, Native Offline OCR (WinRT/Tesseract), BYO AI
+│   ├── haread-services/                          # HareadApiClient, MetadataLookup, Personal SMTP, Native Offline OCR, OPDS, KOReader, Anki, Argon2id AppLock, Updater
 │   └── haread-server/                            # Clean Architecture Axum Gateway API (bin: api)
 ├── apps/
-│   ├── desktop/                                  # Tauri v2 host (92 IPC commands, BookSessionPool, KeyringVault, SyncManager, haread:// protocol)
+│   ├── desktop/                                  # Tauri v2 host (126 IPC commands, BookSessionPool, DictSessionPool, KeyringVault, SyncManager, haread:// protocol)
 │   └── ui/                                       # Thin React 19 + TypeScript + Tailwind CSS v4 + Zustand workspace UI
 └── docs/
     ├── INFRASTRUCTURE_SETUP.md                   # Free-tier deployment & credentials setup guide
@@ -90,9 +90,9 @@ haread/
 
 - `haread-models`: Leaf crate. Depends only on `serde`, `serde_json`, `thiserror`, `chrono`, `uuid`. Never add I/O, HTTP, or SQLite dependencies here.
 - `haread-formats`: Depends on `haread-models` + **100% pure-Rust, zero-C** format/archive parsers (`zip`, `tar`, `sevenz-rust`, `rar-reader`, `flate2` with `rust_backend`, `lzxd`, `cfb`, `ttf-parser`, `png`, `zune-jpeg`, `lopdf`, `quick-xml`, `ammonia`, `pulldown-cmark`, `chardetng`, `encoding_rs`). Never add C/C++ build-script dependencies (`cc`, `unrar`, `djvulibre`) so builds stay deterministic on Windows GNU (`x86_64-pc-windows-gnu`), MSVC, macOS, Linux, and Android Phase 6.
-- `haread-storage`: Depends on `haread-models` + `rusqlite` (`bundled`, `backup`) + `zip`. Owns all SQLite schema migrations (`SCHEMA_VERSION = 4`), FTS5 sync updates (`books_fts`, `notes_fts`, `ocr_pages_fts`), `ocr_repo`, `LocalVault` filesystem safety, 6-format annotation export/import, `.hdz` packaging, WAL-safe `VACUUM INTO` snapshots, and `sync_repo` delta change-log/watermark/tombstone tracking.
+- `haread-storage`: Depends on `haread-models` + `rusqlite` (`bundled`, `backup`) + `zip`. Owns all SQLite schema migrations (`SCHEMA_VERSION = 5`), FTS5 sync updates (`books_fts`, `notes_fts`, `vocab_words_fts`, `ocr_pages_fts`), `vocab_repo`, `dicts_repo`, `obsidian` idempotent exporter, `ocr_repo`, `LocalVault` filesystem safety, 6-format annotation export/import, `.hdz` packaging, WAL-safe `VACUUM INTO` snapshots (including nested `dicts/` directories), and `sync_repo` delta change-log/watermark/tombstone tracking.
 - `haread-sync`: Depends on `haread-models`, `haread-storage`, `haread-services`, `reqwest`, `hmac`/`sha2` (SigV4), `quick-xml` (WebDAV `PROPFIND`), and `tokio`. Implements `RemoteStoreDriver` (`GatewayR2Driver`, `WebDavDriver`, `S3R2Driver`, `LocalFolderDriver`) and two-phase `DeltaSyncEngine` (Push -> Pull -> Binary E-Book Sync -> Advance Cursor -> Reindex FTS5). Never embeds vendor-specific auth SDKs.
-- `haread-services`: Client-side HTTP adapters pointing at `haread-server` (unwrapping `ApiEnvelope<T>` + automatic single-flight token refresh), online book metadata lookup (Open Library + Google Books + validated cover downloader), Personal SMTP Kindle sender (`lettre`), **Native Offline OCR** (`crates/haread-services/src/ocr.rs`: Windows in-process WinRT `OcrEngine` via `windows = "0.62"` + cross-platform `tesseract` CLI `stdin -> TSV`), and user-configured BYO AI endpoints.
+- `haread-services`: Client-side HTTP adapters pointing at `haread-server` (unwrapping `ApiEnvelope<T>` + automatic single-flight token refresh), online book metadata lookup (Open Library + Google Books + validated cover downloader), Personal SMTP Kindle sender (`lettre`), **Native Offline OCR** (`crates/haread-services/src/ocr.rs`: Windows in-process WinRT `OcrEngine` via `windows = "0.62"` + cross-platform `tesseract` CLI `stdin -> TSV`), **OPDS 1.2/2.0** client (`opds.rs`), **KOReader `kosync` v1** client (`koreader.rs`), **AnkiConnect** JSON-RPC v6 client (`anki.rs`), **Argon2id App Lock** (`app_lock.rs`), and read-only **GitHub Releases** semver checker (`updater.rs`).
 - `haread-server`: Standalone Clean Architecture server binary (`api`) and library crate. Never imported by `apps/desktop`.
 
 ---
@@ -199,13 +199,14 @@ Every supported format implements `BookDocument: Send + Sync`:
   - `/book/<book_id>/raw` — Byte-range (`200` / `206`) raw PDF stream
   - `/cover/<book_id>` — Local cached cover thumbnail
   - `/font/<file_name>` — Validated user-installed local font stream (`.ttf`, `.otf`, `.woff`, `.woff2`)
+  - `/dict/<dict_id>/asset/<asset_key>` — Streaming local dictionary media/stylesheet asset from `.mdd` or StarDict `res/` via `DictSessionPool`
 
 ### 5.3 Highlighting, Reading Aids & Anti-Drift Invariant
 
 When modifying reader highlights, search hits, notes, text replacement rules, semantic text coloring, or Bionic Reading in `apps/ui`:
 
-- **Never insert synthetic characters into document `TextNode`s and never call `splitText()` or wrap user highlights in `<span>`.**
-- All user highlights (`background`, `underline`, `strikethrough`, `wavy`) and search hits render via the **CSS Custom Highlight API** (`CSS.highlights` + `::highlight(hr-hl-*)` / `::highlight(hr-search-hit)`), anchored to `#haread-prose-root` with Triple-Selector `TextAnchor` (`cfi_range`, UTF-16 `text_position`, and W3C `TextQuoteSelector` auto-healing).
+- **Never insert synthetic characters into document `TextNode`s and never call `splitText()` or wrap user highlights or Read Aloud sentences in `<span>`.**
+- All user highlights (`background`, `underline`, `strikethrough`, `wavy`), search hits, and active **Read Aloud** sentences render via the **CSS Custom Highlight API** (`CSS.highlights` + `::highlight(hr-hl-*)` / `::highlight(hr-search-hit)` / `::highlight(hr-read-aloud)`), anchored to `#haread-prose-root` with Triple-Selector `TextAnchor` (`cfi_range`, UTF-16 `text_position`, and W3C `TextQuoteSelector` auto-healing).
 - **Mandatory Pipeline Execution Order (`apps/ui/src/lib/readingAids.ts`)**:
   1. Revert previous visual wrappers (`revertReadingAidsPipeline` + `root.normalize()`)
   2. Stage 1: Chinese `S2T`/`T2S` (text-node-only with `WeakMap` original-text restore)
@@ -229,6 +230,11 @@ When modifying reader highlights, search hits, notes, text replacement rules, se
 - **Pure-Rust Binary Decoder Guardrails (`crates/haread-formats`)**:
   - Always check encryption flags early (`MOBI` `palmdoc.encryption != 0`, `DOC` `fEncrypted`, `PPT` encrypted `Current User`) and return `HareadError::EncryptedBook`.
   - Keep `DJVU` grayscale luminance polarity `128 + y`, `BGjp`/`FGjp` top-down without vertical flip, `Jb2Bitmap::ensure_border` row stride `(y + 1) * stride`, `DOC` `PapxInFkp` body length `2 * cb - 1`, and `UMD` UTF-16LE chapter byte slicing **before** CRLF normalization.
+  - Keep `MDict` header Adler32 (`u32LE`) vs key/record block Adler32 (`u32BE`), `encrypt & 2` RIPEMD-128 decryption, `@@@LINK=` max depth 6, `StarDict` `stardict_strcmp` ASCII-only folding, and `sanitize_dictionary_html` stripping scripts/inline handlers while rewriting `entry://`/`bword://` to `data-dict-entry` and media assets to `/dict/<id>/asset/...`.
+- **Phase 5 Ecosystem Security & Reliability Invariants**:
+  - **OPDS SSRF & Cross-Origin Auth Guard (`crates/haread-services/src/opds.rs`)**: Always reject cloud metadata / link-local IPs (`169.254.0.0/16`, `fe80::/10`), reject private/loopback IPs unless the catalog explicitly enables `allow_local_network`, and **never** forward `Authorization` headers across redirect/download origin changes.
+  - **App Lock (`crates/haread-services/src/app_lock.rs`)**: Hash PINs/passwords with **Argon2id** + 16-byte CSPRNG salt (`getrandom`), verify constant-time, and store the PHC hash exclusively in OS Keyring (`app_lock_secret_hash`).
+  - **Offline Read Aloud (`apps/ui/src/lib/speechController.ts`)**: Maintain a monotonic `sessionToken`, `40ms` post-`cancel()` flush delay, anti-GC `activeUtterance` reference, and stall watchdog so WebView2 speech synthesis never double-plays or hangs silently.
 
 ---
 
@@ -236,7 +242,7 @@ When modifying reader highlights, search hits, notes, text replacement rules, se
 
 Every new IPC command requires synchronized updates in **all three places**:
 
-1. **Rust handler** in `apps/desktop/src/lib.rs` (annotated with `#[tauri::command]`) AND registered inside `tauri::generate_handler![...]` (currently **92 commands** covering library, shelves, reading sessions, fixed page metadata/speaker notes, binary raw book fallback, search, notes/highlights, bookmarks, PDF ink, per-book style overrides, text rules, custom fonts, reading stats heartbeats, 6-format export/import, Quote Card binary save, `.hdz` packages, WAL-safe snapshots, full vault backup/restore, Gateway auth/OTP/devices, dual-mode cloud sync, online metadata lookup/edit, Send-to-Kindle, and Native Local Offline OCR).
+1. **Rust handler** in `apps/desktop/src/lib.rs` (annotated with `#[tauri::command]`) AND registered inside `tauri::generate_handler![...]` (currently **126 commands** covering library, shelves, reading sessions, fixed page metadata/speaker notes, binary raw book fallback, search, notes/highlights, bookmarks, PDF ink, per-book style overrides, text rules, custom fonts, reading stats heartbeats, 6-format export/import, Quote Card binary save, `.hdz` packages, WAL-safe snapshots, full vault backup/restore, Gateway auth/OTP/devices, dual-mode cloud sync, online metadata lookup/edit, Send-to-Kindle, Native Local Offline OCR, Native OS Speech Synthesis, local dictionaries & vocabulary, OPDS catalogs, KOReader sync, Obsidian/Anki integrations, Argon2id App Lock, and GitHub Releases update checking).
    - Validate all user-supplied IDs, queries, and paths before invoking storage/format/sync engines.
    - Return `Result<T, String>` (or `Result<tauri::ipc::Response, String>` for binary streams), mapping `HareadError` to clean user-facing error messages; never panic on untrusted book files or network failures.
 2. **Capabilities** in `apps/desktop/capabilities/default.json` if the command requires additional Tauri plugin permissions.
