@@ -6,8 +6,10 @@ license.workspace = true
 
 [lib]
 name = "haread_desktop_lib"
-# Required for both desktop and Android Tauri v2 mobile shared library packaging.
-crate-type = ["staticlib", "cdylib", "rlib"]
+# Keep ["rlib"] for Windows GNU desktop builds (avoids PE 65,535 export-ordinal limit on cdylib
+# and massive staticlib/cdylib link spikes). Switch to ["staticlib", "cdylib", "rlib"] only when
+# compiling Android/iOS mobile shared libraries (or pass `cargo rustc --crate-type cdylib`).
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

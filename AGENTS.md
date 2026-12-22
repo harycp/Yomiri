@@ -56,7 +56,7 @@ cargo build --package haread-desktop --manifest-path apps/desktop/Cargo.toml --t
 - **`clippy.toml`**: `cognitive-complexity-threshold = 25`, `too-many-arguments-threshold = 7`.
 - **`deny.toml`**: Supply-chain license, advisory, and duplicate crate policy (`cargo deny check`).
 - **`.cargo/config.toml`**: Sets `target-dir = "C:/Users/Public/haread-target"` so MinGW `windres` never fails on spaces in user profile paths and multi-GB build artifacts stay outside cloud-synced folders.
-- **`apps/desktop/Cargo.toml`**: Uses `crate-type = ["staticlib", "cdylib", "rlib"]` to support both desktop and Android Tauri v2 mobile targets (`libharead_desktop_lib.so`).
+- **`apps/desktop/Cargo.toml`**: Keep `crate-type = ["rlib"]` for Windows GNU desktop builds (building `cdylib` on Windows GNU hits the PE 65,535 export-ordinal limit `export ordinal too large` and spikes link RAM/disk). Only use `cdylib` when compiling Android/iOS mobile targets (e.g. `cargo rustc --crate-type cdylib --target aarch64-linux-android`).
 - **Android Build & Credential Vault**:
   - `resolve_default_vault_dir()` uses `app.path().app_local_data_dir()` inside `.setup(...)` so Android persists SQLite & books in permanent sandboxed storage (never `temp_dir`).
   - `default_protocol_origin()` returns `"http://haread.localhost"` on **both Windows and Android**.

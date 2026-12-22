@@ -93,6 +93,14 @@ const fn default_daily_goal_minutes() -> u32 {
     30
 }
 
+const fn default_sound_volume() -> f32 {
+    0.55
+}
+
+fn default_page_turn_mode() -> String {
+    "curl".to_string()
+}
+
 fn default_ruler_mode() -> String {
     "stepped".to_string()
 }
@@ -172,6 +180,15 @@ pub struct ReaderTypography {
     /// `"popover"` | `"highlight"` | `"note"` | `"copy"` | `"search"`.
     #[serde(default = "default_select_action")]
     pub select_action: String,
+    /// `"curl"` | `"slide"` | `"none"`.
+    #[serde(default = "default_page_turn_mode")]
+    pub page_turn_mode: String,
+    #[serde(default = "default_true")]
+    pub paper_texture: bool,
+    #[serde(default = "default_true")]
+    pub page_turn_sound: bool,
+    #[serde(default = "default_sound_volume")]
+    pub page_turn_sound_volume: f32,
 }
 
 impl Default for ReaderTypography {
@@ -207,6 +224,10 @@ impl Default for ReaderTypography {
             zh_convert: "none".to_string(),
             text_color: TextColorConfig::default(),
             select_action: "popover".to_string(),
+            page_turn_mode: "curl".to_string(),
+            paper_texture: true,
+            page_turn_sound: true,
+            page_turn_sound_volume: 0.55,
         }
     }
 }

@@ -14,8 +14,10 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  Volume2,
   Zap,
 } from "lucide-react";
+import { paperSound } from "../../lib/paperAudio";
 import { PAPER_PRESET_THEMES } from "../../lib/readingAids";
 import type {
   AppTheme,
@@ -515,6 +517,104 @@ export function TypographyInspector({
                     <span>{mode.label}</span>
                   </button>
                 ))}
+              </div>
+            </div>
+
+            {/* Page Turn Animation & Tactile Paper Sound */}
+            <div className="space-y-3 border-t pt-3" style={{ borderColor: "var(--hr-border-subtle)" }}>
+              <div>
+                <div
+                  className="mb-2 text-xs font-medium"
+                  style={{ color: "var(--hr-text-muted)" }}
+                >
+                  Animasi balik halaman
+                </div>
+                <div className="hr-segment grid w-full grid-cols-3">
+                  {(
+                    [
+                      { id: "curl", label: "Gulung" },
+                      { id: "slide", label: "Geser" },
+                      { id: "none", label: "Mati" },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onPatchTypography({ page_turn_mode: opt.id })}
+                      className="hr-segment-btn"
+                      data-active={(typography.page_turn_mode ?? "curl") === opt.id}
+                    >
+                      <span>{opt.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <label className="flex cursor-pointer items-center gap-2 text-xs">
+                <input
+                  type="checkbox"
+                  checked={typography.paper_texture ?? true}
+                  onChange={(e) =>
+                    onPatchTypography({ paper_texture: e.target.checked })
+                  }
+                />
+                <span>Nuansa kertas &amp; punggung buku</span>
+              </label>
+
+              <div className="space-y-2">
+                <label className="flex cursor-pointer items-center gap-2 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={typography.page_turn_sound ?? true}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      onPatchTypography({ page_turn_sound: next });
+                      if (next) {
+                        paperSound.playTurn({
+                          direction: "forward",
+                          volume: typography.page_turn_sound_volume ?? 0.55,
+                        });
+                      }
+                    }}
+                  />
+                  <Volume2
+                    className="h-3.5 w-3.5"
+                    style={{ color: "var(--hr-text-muted)" }}
+                  />
+                  <span>Suara membalik halaman</span>
+                </label>
+
+                {(typography.page_turn_sound ?? true) && (
+                  <div className="pl-6">
+                    <div className="mb-1 flex justify-between text-[11px]">
+                      <span style={{ color: "var(--hr-text-muted)" }}>
+                        Volume suara kertas
+                      </span>
+                      <span className="tabular-nums">
+                        {Math.round((typography.page_turn_sound_volume ?? 0.55) * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.1}
+                      max={1}
+                      step={0.05}
+                      value={typography.page_turn_sound_volume ?? 0.55}
+                      onChange={(e) =>
+                        onPatchTypography({
+                          page_turn_sound_volume: Number(e.target.value),
+                        })
+                      }
+                      onPointerUp={(e) =>
+                        paperSound.playTurn({
+                          direction: "forward",
+                          volume: Number((e.target as HTMLInputElement).value),
+                        })
+                      }
+                      className="w-full"
+                    />
+                  </div>
+                )}
               </div>
             </div>
 

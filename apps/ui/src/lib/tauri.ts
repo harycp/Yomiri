@@ -341,6 +341,10 @@ export interface ReaderTypography {
   zh_convert: "none" | "s2t" | "t2s" | "s2tw" | "s2twp" | "s2hk";
   text_color: TextColorConfig;
   select_action: "popover" | "highlight" | "note" | "copy" | "search";
+  page_turn_mode?: "curl" | "slide" | "none";
+  paper_texture?: boolean;
+  page_turn_sound?: boolean;
+  page_turn_sound_volume?: number;
 }
 
 export interface BookStyleOverride {

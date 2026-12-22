@@ -37,6 +37,7 @@ import {
   findInitialSegmentIndex,
   setReadAloudHighlight,
 } from "../../lib/readAloudEngine";
+import { paperSound } from "../../lib/paperAudio";
 import { eventMatchesAction } from "../../lib/shortcuts";
 import { useIsMobile } from "../../lib/useIsMobile";
 import {
@@ -123,6 +124,7 @@ import { DictionaryPopover } from "./DictionaryPopover";
 import { FixedDocumentViewer } from "./FixedDocumentViewer";
 import { FootnotePopover } from "./FootnotePopover";
 import { NoteEditorDrawer } from "./NoteEditorDrawer";
+import { PaperTurnOverlay, type PaperTurnSnapshot } from "./PaperTurnOverlay";
 import { PdfCanvasViewer, type PdfSelectionPayload } from "./PdfCanvasViewer";
 import { ReadAloudBar } from "./ReadAloudBar";
 import { ReadingRulerOverlay } from "./ReadingRulerOverlay";
@@ -216,6 +218,24 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   );
   const [mobileChromeVisible, setMobileChromeVisible] = useState(true);
   const touchStartRef = useRef<{ x: number; y: number; t: number } | null>(null);
+  const [paperTurn, setPaperTurn] = useState<PaperTurnSnapshot | null>(null);
+  const paperTurnIdRef = useRef(0);
+  const dragProgressRef = useRef(0);
+  const pointerDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startTs: number;
+    lastX: number;
+    lastTs: number;
+    direction: "next" | "prev";
+    fromPage: number;
+    targetPage: number;
+    fromScrollLeft: number;
+    toScrollLeft: number;
+    active: boolean;
+  } | null>(null);
+  const suppressClickAfterDragRef = useRef(false);
   const [leftTab, setLeftTab] = useState<LeftPanelTab>("toc");
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [tocFilter, setTocFilter] = useState("");
@@ -413,6 +433,157 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     typography.preset_theme,
   ]);
 
+  const pageTurnMode = typography.page_turn_mode ?? "curl";
+  const paperTextureEnabled = typography.paper_texture ?? true;
+  const pageTurnSoundEnabled = typography.page_turn_sound ?? true;
+  const pageTurnSoundVolume = typography.page_turn_sound_volume ?? 0.55;
+
+  const isDarkPaper = useMemo(() => {
+    const raw = effectivePaperColors.bg;
+    const hexMatch = /^#([0-9a-f]{6})$/i.exec(raw.trim());
+    if (hexMatch) {
+      const n = parseInt(hexMatch[1], 16);
+      const r = (n >> 16) & 255;
+      const g = (n >> 8) & 255;
+      const b = n & 255;
+      return 0.299 * r + 0.587 * g + 0.114 * b < 130;
+    }
+    return theme === "obsidian_dark";
+  }, [effectivePaperColors.bg, theme]);
+
+  const paperBgRef = useRef<string>(effectivePaperColors.bg);
+  const pageMetricsRef = useRef({
+    colWidth: 640,
+    colGap: 48,
+    viewportWidth: 640,
+    viewportHeight: 640,
+  });
+  const proseStyleRef = useRef<React.CSSProperties>({});
+  useEffect(() => {
+    if (effectivePaperColors.bg.startsWith("#")) {
+      paperBgRef.current = effectivePaperColors.bg;
+      return;
+    }
+    if (stageRef.current) {
+      const computed = window.getComputedStyle(stageRef.current).backgroundColor;
+      if (computed && computed !== "rgba(0, 0, 0, 0)") {
+        paperBgRef.current = computed;
+        return;
+      }
+    }
+    paperBgRef.current =
+      theme === "obsidian_dark"
+        ? "#18181a"
+        : theme === "warm_sepia"
+          ? "#f3ede2"
+          : "#f6f6f4";
+  }, [effectivePaperColors.bg, theme]);
+
+  const launchPaperCurl = useCallback(
+    (opts: {
+      direction: "next" | "prev";
+      fromPage: number;
+      targetPage: number;
+      fromScrollLeft: number;
+      toScrollLeft: number;
+      initialProgress?: number;
+      dragging?: boolean;
+      cancelBack?: boolean;
+      playAudio?: boolean;
+      audioIntensity?: number;
+    }) => {
+      const scroller = scrollerRef.current;
+      const prose = proseRef.current;
+      if (!scroller || !prose || !isPaginated) return false;
+
+      const effectiveForward = isRtl
+        ? opts.direction === "prev"
+        : opts.direction === "next";
+      const id = ++paperTurnIdRef.current;
+      const resolvedBg =
+        effectivePaperColors.bg.startsWith("#")
+          ? effectivePaperColors.bg
+          : theme === "obsidian_dark"
+            ? "#18181a"
+            : theme === "warm_sepia"
+              ? "#f3ede2"
+              : "#f6f6f4";
+
+      if (opts.playAudio && pageTurnSoundEnabled) {
+        paperSound.playTurn({
+          direction: opts.cancelBack
+            ? "settle"
+            : opts.direction === "next"
+              ? "forward"
+              : "backward",
+          volume: pageTurnSoundVolume,
+          intensity: opts.audioIntensity ?? 1,
+        });
+      }
+
+      // Immediately advance live scroller underneath ONLY when the overlay covers departing pixels
+      const advanceImmediately =
+        opts.cancelBack !== true && (isDouble || effectiveForward);
+      if (advanceImmediately) {
+        scroller.scrollLeft = opts.toScrollLeft;
+        scroller.scrollTop = 0;
+        setCurrentPage(opts.targetPage);
+      } else if (opts.cancelBack) {
+        scroller.scrollLeft = opts.fromScrollLeft;
+        scroller.scrollTop = 0;
+      }
+
+      const pm = pageMetricsRef.current;
+      setPaperTurn({
+        id,
+        direction: opts.direction,
+        isDouble,
+        isRtl,
+        viewportWidth: pm.viewportWidth,
+        viewportHeight: pm.viewportHeight,
+        colWidth: pm.colWidth,
+        colGap: pm.colGap,
+        fromScrollLeft: opts.fromScrollLeft,
+        toScrollLeft: opts.toScrollLeft,
+        paperBg: resolvedBg,
+        paperFg: effectivePaperColors.fg,
+        isDark: isDarkPaper,
+        clonedProseHtml: prose.innerHTML,
+        proseStyle: proseStyleRef.current,
+        proseClassName: `hr-book-scope hr-reader-prose ${typography.paragraph_focus ? "hr-focus-mode" : ""}`,
+        initialProgress: opts.initialProgress ?? 0,
+        dragging: opts.dragging ?? false,
+        cancelBack: opts.cancelBack ?? false,
+        onComplete: (completed) => {
+          if (paperTurnIdRef.current !== id) return;
+          if (completed) {
+            scroller.scrollLeft = opts.toScrollLeft;
+            scroller.scrollTop = 0;
+            setCurrentPage(opts.targetPage);
+          } else {
+            scroller.scrollLeft = opts.fromScrollLeft;
+            scroller.scrollTop = 0;
+            setCurrentPage(opts.fromPage);
+          }
+          setPaperTurn(null);
+        },
+      });
+      return true;
+    },
+    [
+      effectivePaperColors.bg,
+      effectivePaperColors.fg,
+      isDarkPaper,
+      isDouble,
+      isPaginated,
+      isRtl,
+      pageTurnSoundEnabled,
+      pageTurnSoundVolume,
+      theme,
+      typography.paragraph_focus,
+    ],
+  );
+
   // Patch typography (writes to Per-Book Override when enabled, else Global Settings)
   const handlePatchTypography = useCallback(
     (patch: Partial<ReaderTypography>) => {
@@ -563,6 +734,12 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     typography.margin_vertical_px,
     typography.page_gap_px,
   ]);
+  pageMetricsRef.current = {
+    colWidth: pageMetrics.colWidth,
+    colGap: pageMetrics.colGap,
+    viewportWidth: pageMetrics.viewportWidth,
+    viewportHeight: pageMetrics.viewportHeight,
+  };
 
   // Seed initial XPath restore once per opened book tab
   useEffect(() => {
@@ -628,12 +805,48 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
         0,
         Math.min(pageIdx, Math.max(totalPages - 1, 0)),
       );
+      const fromPage = currentPage;
+      const fromScrollLeft = scroller.scrollLeft;
       const targetLeft = isRtl
         ? -(clamped * pageMetrics.stride)
         : clamped * pageMetrics.stride;
 
       cancelAnimRef.current?.();
-      if (animated) {
+      if (
+        animated &&
+        clamped !== fromPage &&
+        Math.abs(clamped - fromPage) === 1 &&
+        pageTurnMode === "curl" &&
+        !isMobile
+      ) {
+        const direction: "next" | "prev" = clamped > fromPage ? "next" : "prev";
+        if (
+          launchPaperCurl({
+            direction,
+            fromPage,
+            targetPage: clamped,
+            fromScrollLeft,
+            toScrollLeft: targetLeft,
+            playAudio: true,
+          })
+        ) {
+          return;
+        }
+      }
+
+      if (paperTurn) {
+        paperTurnIdRef.current += 1;
+        setPaperTurn(null);
+      }
+
+      if (animated && pageTurnMode !== "none") {
+        if (clamped !== fromPage && pageTurnSoundEnabled) {
+          paperSound.playTurn({
+            direction: clamped > fromPage ? "forward" : "backward",
+            volume: pageTurnSoundVolume,
+            intensity: 0.75,
+          });
+        }
         cancelAnimRef.current = animateContainerScroll(
           scroller,
           targetLeft,
@@ -643,10 +856,29 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
       } else {
         scroller.scrollLeft = targetLeft;
         scroller.scrollTop = 0;
+        if (clamped !== fromPage && pageTurnSoundEnabled && animated) {
+          paperSound.playTurn({
+            direction: clamped > fromPage ? "forward" : "backward",
+            volume: pageTurnSoundVolume,
+            intensity: 0.55,
+          });
+        }
       }
       setCurrentPage(clamped);
     },
-    [isPaginated, isRtl, pageMetrics.stride, totalPages],
+    [
+      currentPage,
+      isMobile,
+      isPaginated,
+      isRtl,
+      launchPaperCurl,
+      pageMetrics.stride,
+      pageTurnMode,
+      pageTurnSoundEnabled,
+      pageTurnSoundVolume,
+      paperTurn,
+      totalPages,
+    ],
   );
 
   // Jump viewport directly to a DOM element or Range (works in scroll, single, and double)
@@ -801,6 +1033,13 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
         return;
       }
       if (currentSection < totalUnits - 1) {
+        if (pageTurnSoundEnabled) {
+          paperSound.playTurn({
+            direction: "forward",
+            volume: pageTurnSoundVolume,
+            intensity: 0.9,
+          });
+        }
         goToSection(currentSection + 1, { pageGoal: "start" });
       }
       return;
@@ -813,6 +1052,8 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     currentSection,
     goToSection,
     isPaginated,
+    pageTurnSoundEnabled,
+    pageTurnSoundVolume,
     scrollToPageIndex,
     totalPages,
     totalUnits,
@@ -826,6 +1067,13 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
         return;
       }
       if (currentSection > 0) {
+        if (pageTurnSoundEnabled) {
+          paperSound.playTurn({
+            direction: "backward",
+            volume: pageTurnSoundVolume,
+            intensity: 0.9,
+          });
+        }
         goToSection(currentSection - 1, { pageGoal: "end" });
       }
       return;
@@ -838,6 +1086,8 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     currentSection,
     goToSection,
     isPaginated,
+    pageTurnSoundEnabled,
+    pageTurnSoundVolume,
     scrollToPageIndex,
     totalUnits,
   ]);
@@ -2102,6 +2352,10 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   // Handle clicking inside EPUB/HTML prose: Footnote Popover > Internal Link > Highlight Hit-Test > Edge Turn
   const handleProseClick = useCallback(
     (e: React.MouseEvent<HTMLElement>) => {
+      if (suppressClickAfterDragRef.current) {
+        suppressClickAfterDragRef.current = false;
+        return;
+      }
       setSelectionState(null);
 
       const targetEl = e.target as HTMLElement | null;
@@ -2236,6 +2490,166 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
       touchStartRef.current = { x: t.clientX, y: t.clientY, t: Date.now() };
     },
     [],
+  );
+
+  const handleStagePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLElement>) => {
+      if (isMobile || !isPaginated || pageTurnMode !== "curl" || e.button !== 0) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("a, button, input, textarea, select")) return;
+      const scroller = scrollerRef.current;
+      if (!scroller) return;
+      const rect = scroller.getBoundingClientRect();
+      const relX = (e.clientX - rect.left) / Math.max(rect.width, 1);
+
+      // Interactive drag-to-curl zone along right and left edges (like Apple Books / Play Books)
+      let direction: "next" | "prev" | null = null;
+      if (relX >= 0.72) direction = isRtl ? "prev" : "next";
+      else if (relX <= 0.28) direction = isRtl ? "next" : "prev";
+      if (!direction) return;
+
+      const targetPage = direction === "next" ? currentPage + 1 : currentPage - 1;
+      if (targetPage < 0 || targetPage >= totalPages) return;
+
+      const fromScrollLeft = scroller.scrollLeft;
+      const toScrollLeft = isRtl
+        ? -(targetPage * pageMetrics.stride)
+        : targetPage * pageMetrics.stride;
+
+      pointerDragRef.current = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        startTs: performance.now(),
+        lastX: e.clientX,
+        lastTs: performance.now(),
+        direction,
+        fromPage: currentPage,
+        targetPage,
+        fromScrollLeft,
+        toScrollLeft,
+        active: false,
+      };
+    },
+    [
+      currentPage,
+      isMobile,
+      isPaginated,
+      isRtl,
+      pageMetrics.stride,
+      pageTurnMode,
+      totalPages,
+    ],
+  );
+
+  const handleStagePointerMove = useCallback(
+    (e: React.PointerEvent<HTMLElement>) => {
+      const drag = pointerDragRef.current;
+      if (!drag || e.pointerId !== drag.pointerId) return;
+
+      const dx = e.clientX - drag.startX;
+      const dy = e.clientY - drag.startY;
+      drag.lastX = e.clientX;
+      drag.lastTs = performance.now();
+
+      if (!drag.active) {
+        if (Math.abs(dy) > 14 && Math.abs(dy) > Math.abs(dx)) {
+          pointerDragRef.current = null;
+          return;
+        }
+        if (Math.abs(dx) < 10) return;
+        const sel = window.getSelection();
+        if (sel && !sel.isCollapsed) {
+          pointerDragRef.current = null;
+          return;
+        }
+        // Only activate when dragging inward from the grabbed edge
+        const expectedInward =
+          (drag.direction === "next" && !isRtl) ||
+          (drag.direction === "prev" && isRtl)
+            ? dx < 0
+            : dx > 0;
+        if (!expectedInward) return;
+
+        drag.active = true;
+        try {
+          (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+        } catch {
+          /* ignore */
+        }
+        const initFrac = Math.max(
+          0.02,
+          Math.min(0.98, Math.abs(dx) / Math.max(pageMetrics.viewportWidth, 1)),
+        );
+        dragProgressRef.current = initFrac;
+        launchPaperCurl({
+          direction: drag.direction,
+          fromPage: drag.fromPage,
+          targetPage: drag.targetPage,
+          fromScrollLeft: drag.fromScrollLeft,
+          toScrollLeft: drag.toScrollLeft,
+          initialProgress: initFrac,
+          dragging: true,
+          playAudio: true,
+          audioIntensity: 0.65,
+        });
+        return;
+      }
+
+      const frac = Math.max(
+        0,
+        Math.min(
+          1,
+          (((drag.direction === "next" && !isRtl) ||
+            (drag.direction === "prev" && isRtl))
+            ? -dx
+            : dx) / Math.max(pageMetrics.viewportWidth, 1),
+        ),
+      );
+      dragProgressRef.current = frac;
+    },
+    [isRtl, launchPaperCurl, pageMetrics.viewportWidth],
+  );
+
+  const handleStagePointerUp = useCallback(
+    (e: React.PointerEvent<HTMLElement>) => {
+      const drag = pointerDragRef.current;
+      if (!drag || e.pointerId !== drag.pointerId) return;
+      pointerDragRef.current = null;
+      if (!drag.active) return;
+
+      suppressClickAfterDragRef.current = true;
+      window.setTimeout(() => {
+        suppressClickAfterDragRef.current = false;
+      }, 250);
+
+      const elapsed = Math.max(1, performance.now() - drag.startTs);
+      const dx = e.clientX - drag.startX;
+      const inwardDx =
+        (drag.direction === "next" && !isRtl) ||
+        (drag.direction === "prev" && isRtl)
+          ? -dx
+          : dx;
+      const velocity = inwardDx / elapsed; // px/ms
+      const progress = Math.max(0, Math.min(1, dragProgressRef.current));
+      const shouldCommit = progress >= 0.22 || velocity > 0.45;
+
+      launchPaperCurl({
+        direction: drag.direction,
+        fromPage: drag.fromPage,
+        targetPage: drag.targetPage,
+        fromScrollLeft: drag.fromScrollLeft,
+        toScrollLeft: drag.toScrollLeft,
+        initialProgress: progress,
+        dragging: false,
+        cancelBack: !shouldCommit,
+        playAudio: true,
+        audioIntensity: shouldCommit ? 0.9 : 0.45,
+      });
+    },
+    [isRtl, launchPaperCurl],
   );
 
   const handleStageTouchEnd = useCallback(
@@ -2608,6 +3022,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
       : "0",
     ...writingModeStyle,
   };
+  proseStyleRef.current = proseInlineStyle;
 
   const canGoPrev = isPaginated
     ? currentPage > 0 || currentSection > 0
@@ -3277,7 +3692,12 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
             onWheel={isPaginated ? handlePaginatedWheel : undefined}
             className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
             style={{
-              backgroundColor: effectivePaperColors.bg,
+              backgroundColor:
+                isPaginated && paperTextureEnabled && !isMobile
+                  ? isDarkPaper
+                    ? `color-mix(in srgb, ${effectivePaperColors.bg} 86%, #000000)`
+                    : `color-mix(in srgb, ${effectivePaperColors.bg} 93%, #2b2116)`
+                  : effectivePaperColors.bg,
               filter:
                 typography.brightness && typography.brightness !== 1
                   ? `brightness(${typography.brightness})`
@@ -3557,47 +3977,91 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                 }}
                 onClick={handleProseClick}
                 onMouseUp={handleProseMouseUp}
+                onPointerDown={handleStagePointerDown}
+                onPointerMove={handleStagePointerMove}
+                onPointerUp={handleStagePointerUp}
+                onPointerCancel={handleStagePointerUp}
                 onTouchStart={handleStageTouchStart}
                 onTouchEnd={handleStageTouchEnd}
               >
                 <div
-                  ref={scrollerRef}
-                  className="hr-paginated-viewport overflow-hidden"
+                  className={
+                    paperTextureEnabled && !isMobile
+                      ? "hr-paper-book-frame relative overflow-hidden"
+                      : "relative overflow-hidden"
+                  }
                   style={{
                     width: `${pageMetrics.viewportWidth}px`,
                     height: `${pageMetrics.viewportHeight}px`,
-                    direction: isRtl ? "rtl" : "ltr",
+                    backgroundColor: effectivePaperColors.bg,
                   }}
                 >
                   <div
+                    ref={scrollerRef}
+                    className="hr-paginated-viewport overflow-hidden"
                     style={{
                       width: `${pageMetrics.viewportWidth}px`,
                       height: `${pageMetrics.viewportHeight}px`,
-                      columnWidth: `${pageMetrics.colWidth}px`,
-                      columnGap: `${pageMetrics.colGap}px`,
-                      columnFill: "auto",
+                      direction: isRtl ? "rtl" : "ltr",
                     }}
                   >
-                    <article
-                      id="haread-prose-root"
-                      ref={proseRef}
-                      className={`hr-book-scope hr-reader-prose ${typography.paragraph_focus ? "hr-focus-mode" : ""}`}
-                      style={proseInlineStyle}
-                      dangerouslySetInnerHTML={{
-                        __html: sectionPayload?.html ?? "",
+                    <div
+                      style={{
+                        width: `${pageMetrics.viewportWidth}px`,
+                        height: `${pageMetrics.viewportHeight}px`,
+                        columnWidth: `${pageMetrics.colWidth}px`,
+                        columnGap: `${pageMetrics.colGap}px`,
+                        columnFill: "auto",
                       }}
-                    />
-                    {isDouble && needsTailSpacer && (
-                      <div
-                        aria-hidden="true"
-                        style={{
-                          breakBefore: "column",
-                          height: "1px",
-                          width: "1px",
+                    >
+                      <article
+                        id="haread-prose-root"
+                        ref={proseRef}
+                        className={`hr-book-scope hr-reader-prose ${typography.paragraph_focus ? "hr-focus-mode" : ""}`}
+                        style={proseInlineStyle}
+                        dangerouslySetInnerHTML={{
+                          __html: sectionPayload?.html ?? "",
                         }}
                       />
-                    )}
+                      {isDouble && needsTailSpacer && (
+                        <div
+                          aria-hidden="true"
+                          style={{
+                            breakBefore: "column",
+                            height: "1px",
+                            width: "1px",
+                          }}
+                        />
+                      )}
+                    </div>
                   </div>
+
+                  {/* Subtle matte paper fiber grain & book spine crease (zero DOM mutation) */}
+                  {paperTextureEnabled && !isMobile && (
+                    <>
+                      <div
+                        aria-hidden="true"
+                        className="hr-paper-grain pointer-events-none absolute inset-0 z-[2]"
+                      />
+                      <div
+                        aria-hidden="true"
+                        className={
+                          isDouble
+                            ? "hr-paper-spine-double pointer-events-none absolute inset-y-0 left-1/2 z-[3] w-24 -translate-x-1/2"
+                            : "hr-paper-spine-single pointer-events-none absolute inset-y-0 left-0 z-[3] w-10"
+                        }
+                      />
+                    </>
+                  )}
+
+                  {/* Tactile 3D Spine Flip / Cylindrical Paper Curl Overlay */}
+                  {paperTurn && (
+                    <PaperTurnOverlay
+                      key={paperTurn.id}
+                      snapshot={paperTurn}
+                      dragProgressRef={dragProgressRef}
+                    />
+                  )}
                 </div>
               </div>
             ) : (
