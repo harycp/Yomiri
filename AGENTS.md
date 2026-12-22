@@ -42,6 +42,12 @@ pnpm --dir apps/ui dev                                                          
 ..\ui\node_modules\.bin\tauri dev                                               # Launch desktop app with HMR
 ..\ui\node_modules\.bin\tauri build --no-bundle --debug                         # Build debug Windows desktop binary
 ..\ui\node_modules\.bin\tauri build                                             # Build release desktop installers
+
+# --- Android Mobile (Tauri v2, arm64-v8a on Windows) ---
+# Direct clang.exe linker avoids NDK .cmd wrapper quoting issues with --version-script on Windows.
+cargo build --package haread-desktop --manifest-path apps/desktop/Cargo.toml --target aarch64-linux-android --features "tauri/custom-protocol" --lib
+# Copy stripped libharead_desktop_lib.so into apps/desktop/gen/android/app/src/main/jniLibs/arm64-v8a/, then run:
+.\gradlew.bat assembleArm64Debug -x rustBuildArm64Debug -PtargetList=aarch64 -PabiList=arm64-v8a -ParchList=arm64 --no-daemon
 ```
 
 ### Workspace Quality Configs
@@ -50,7 +56,12 @@ pnpm --dir apps/ui dev                                                          
 - **`clippy.toml`**: `cognitive-complexity-threshold = 25`, `too-many-arguments-threshold = 7`.
 - **`deny.toml`**: Supply-chain license, advisory, and duplicate crate policy (`cargo deny check`).
 - **`.cargo/config.toml`**: Sets `target-dir = "C:/Users/Public/haread-target"` so MinGW `windres` never fails on spaces in user profile paths and multi-GB build artifacts stay outside cloud-synced folders.
-- **`apps/desktop/Cargo.toml`**: Uses `crate-type = ["rlib"]` during desktop development to avoid slow Windows GNU `staticlib`/`cdylib` link times. Re-enable `["staticlib", "cdylib", "rlib"]` when building mobile targets (Phase 6 Android).
+- **`apps/desktop/Cargo.toml`**: Uses `crate-type = ["staticlib", "cdylib", "rlib"]` to support both desktop and Android Tauri v2 mobile targets (`libharead_desktop_lib.so`).
+- **Android Build & Credential Vault**:
+  - `resolve_default_vault_dir()` uses `app.path().app_local_data_dir()` inside `.setup(...)` so Android persists SQLite & books in permanent sandboxed storage (never `temp_dir`).
+  - `default_protocol_origin()` returns `"http://haread.localhost"` on **both Windows and Android**.
+  - On Android, `apps/desktop/src/keyring_vault.rs` uses an app-private sandboxed file (`<app_local_data_dir>/.private_secrets.json`, `0o600`, strictly outside `vault/` so it is never synced or backed up), while desktop continues using OS Keyring `"haread.vault"`.
+  - File picking/exporting uses async `oneshot` dialogs without strict MIME filters on Android (so exotic extensions like `.azw3`, `.cbz`, `.hdz`, `.mdx` remain selectable) and streams SAF `content://` URIs via `tauri-plugin-fs` FD access with `sniff_book_extension()` ZIP/magic-byte detection.
 
 ---
 

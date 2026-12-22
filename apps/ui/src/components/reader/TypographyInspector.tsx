@@ -46,6 +46,8 @@ interface TypographyInspectorProps {
   onDeleteTextRule: (ruleId: string) => Promise<void>;
   onToggleAutoScroll: () => void;
   onOpenRsvp: () => void;
+  mobileSheet?: boolean;
+  onClose?: () => void;
 }
 
 type InspectorTab = "theme" | "layout" | "aids" | "rules";
@@ -103,6 +105,8 @@ export function TypographyInspector({
   onDeleteTextRule,
   onToggleAutoScroll,
   onOpenRsvp,
+  mobileSheet = false,
+  onClose,
 }: TypographyInspectorProps) {
   const [tab, setTab] = useState<InspectorTab>("theme");
   const [ruleName, setRuleName] = useState("");
@@ -206,12 +210,37 @@ export function TypographyInspector({
 
   return (
     <aside
-      className="flex w-80 shrink-0 flex-col border-l text-xs"
+      className={
+        mobileSheet
+          ? "hr-sheet-up hr-safe-bottom flex max-h-[78vh] w-full flex-col overflow-hidden rounded-t-2xl border-t text-xs"
+          : "flex w-80 shrink-0 flex-col border-l text-xs"
+      }
       style={{
-        backgroundColor: "var(--hr-surface)",
-        borderColor: "var(--hr-border-subtle)",
+        backgroundColor: mobileSheet ? "var(--hr-elevated)" : "var(--hr-surface)",
+        borderColor: mobileSheet ? "var(--hr-border)" : "var(--hr-border-subtle)",
+        boxShadow: mobileSheet ? "var(--hr-shadow)" : undefined,
       }}
     >
+      {mobileSheet && (
+        <div className="flex shrink-0 flex-col items-center pt-2">
+          <div
+            className="h-1 w-10 rounded-full"
+            style={{ backgroundColor: "var(--hr-border)" }}
+          />
+          <div className="flex w-full items-center justify-between px-4 pt-1.5 pb-0.5">
+            <span className="text-[13px] font-semibold">Tampilan &amp; Baca</span>
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="hr-btn-ghost h-8 px-2.5 text-[12px]"
+              >
+                Selesai
+              </button>
+            )}
+          </div>
+        </div>
+      )}
       {/* Per-Book Style Override Header */}
       <div
         className="flex h-11 items-center justify-between border-b px-4"

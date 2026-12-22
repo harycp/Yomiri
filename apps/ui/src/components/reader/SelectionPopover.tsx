@@ -102,18 +102,18 @@ export function SelectionPopover({
   };
 
   const pos = useMemo(() => {
-    const estW = 372;
-    const estH = 104;
+    const estW = Math.min(372, Math.max(280, window.innerWidth - 16));
+    const estH = 112;
     const centerX = anchor.rect.left + anchor.rect.width / 2;
     const left = Math.max(
-      12,
-      Math.min(window.innerWidth - estW - 12, centerX - estW / 2),
+      8,
+      Math.min(window.innerWidth - estW - 8, centerX - estW / 2),
     );
-    const preferTop = anchor.rect.top - estH - 10;
+    const preferTop = anchor.rect.top - estH - 12;
     const top =
-      preferTop >= 48
+      preferTop >= 56
         ? preferTop
-        : Math.min(window.innerHeight - estH - 12, anchor.rect.bottom + 10);
+        : Math.min(window.innerHeight - estH - 24, anchor.rect.bottom + 12);
     return { left, top };
   }, [anchor.rect]);
 

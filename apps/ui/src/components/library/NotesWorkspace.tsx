@@ -260,7 +260,7 @@ export function NotesWorkspace({
     <div className="flex h-full min-h-0 flex-1 overflow-hidden">
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* Clean Top Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 px-7 pt-5 pb-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 px-4 pt-3 pb-2.5 sm:gap-3 sm:px-7 sm:pt-5 sm:pb-3">
           <div className="hr-segment flex-wrap">
             {(
               [
@@ -403,9 +403,9 @@ export function NotesWorkspace({
         )}
 
         {/* Pill Search & Filters */}
-        <div className="flex flex-wrap items-center gap-2 px-7 pb-3 text-xs">
+        <div className="flex flex-wrap items-center gap-2 px-4 pb-3 text-xs sm:px-7">
           <label
-            className="flex h-9 min-w-56 flex-1 items-center gap-2 rounded-full px-3.5"
+            className="flex h-9 min-w-[160px] flex-1 items-center gap-2 rounded-full px-3.5"
             style={{ backgroundColor: "var(--hr-surface)" }}
           >
             <Search
@@ -470,7 +470,7 @@ export function NotesWorkspace({
 
         {/* Color Swatch + Multi-Tag Filter Pills */}
         {tab !== "bookmarks" && (
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 px-7 pb-3 text-xs">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 pb-3 text-xs sm:gap-x-5 sm:px-7">
             <div className="flex items-center gap-2">
               <Palette
                 className="h-3.5 w-3.5"
@@ -545,7 +545,7 @@ export function NotesWorkspace({
         )}
 
         {/* Content List / Grid */}
-        <div className="flex-1 overflow-y-auto px-7 pt-1 pb-8">
+        <div className="flex-1 overflow-y-auto px-4 pt-1 pb-6 sm:px-7 sm:pb-8">
           {loading ? (
             <div
               className="py-14 text-center text-xs"

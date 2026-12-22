@@ -38,6 +38,7 @@ import {
   setReadAloudHighlight,
 } from "../../lib/readAloudEngine";
 import { eventMatchesAction } from "../../lib/shortcuts";
+import { useIsMobile } from "../../lib/useIsMobile";
 import {
   type FriendlyVoiceOption,
   OfflineSpeechController,
@@ -209,7 +210,12 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   const setStatusMessage = useHareadStore((s) => s.setStatusMessage);
   const setKindleModalBook = useHareadStore((s) => s.setKindleModalBook);
 
-  const [tocOpen, setTocOpen] = useState(true);
+  const isMobile = useIsMobile();
+  const [tocOpen, setTocOpen] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 768 : true,
+  );
+  const [mobileChromeVisible, setMobileChromeVisible] = useState(true);
+  const touchStartRef = useRef<{ x: number; y: number; t: number } | null>(null);
   const [leftTab, setLeftTab] = useState<LeftPanelTab>("toc");
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [tocFilter, setTocFilter] = useState("");
@@ -379,7 +385,8 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   const isVerticalMode = typography.direction === "verticalrl";
   const isPaginated =
     isReflowable && typography.view_mode !== "scroll" && !isVerticalMode;
-  const isDouble = isPaginated && typography.view_mode === "double";
+  const isDouble =
+    isPaginated && typography.view_mode === "double" && stageSize.width >= 700;
   const isRtl = typography.direction === "rtl";
 
   const totalUnits = Math.max(
@@ -499,15 +506,20 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
 
   // Compute pixel-exact multi-column pagination geometry
   const pageMetrics = useMemo(() => {
-    const padX = Math.min(
-      Math.max(16, typography.margin_horizontal_px),
-      Math.floor(stageSize.width * 0.22),
-    );
-    const padY = Math.min(
-      Math.max(12, typography.margin_vertical_px),
-      Math.floor(stageSize.height * 0.14),
-    );
-    const availW = Math.max(260, stageSize.width - padX * 2);
+    const compact = isMobile || stageSize.width < 640;
+    const padX = compact
+      ? Math.min(Math.max(16, typography.margin_horizontal_px), 26)
+      : Math.min(
+          Math.max(16, typography.margin_horizontal_px),
+          Math.floor(stageSize.width * 0.22),
+        );
+    const padY = compact
+      ? Math.min(Math.max(14, typography.margin_vertical_px), 24)
+      : Math.min(
+          Math.max(12, typography.margin_vertical_px),
+          Math.floor(stageSize.height * 0.14),
+        );
+    const availW = Math.max(240, stageSize.width - padX * 2);
     const availH = Math.max(200, stageSize.height - padY * 2);
 
     if (isDouble) {
@@ -544,6 +556,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     };
   }, [
     isDouble,
+    isMobile,
     stageSize.width,
     stageSize.height,
     typography.margin_horizontal_px,
@@ -2160,22 +2173,31 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
       }
       setOverlapPicker(null);
 
-      // Subtle left/right edge click page turning in paginated mode
-      if (!isPaginated || !stageRef.current) return;
+      // Subtle left/right edge click / mobile 3-zone tap turning + center chrome toggle
+      if (!isPaginated || !stageRef.current) {
+        if (isMobile) setMobileChromeVisible((v) => !v);
+        return;
+      }
       const rect = stageRef.current.getBoundingClientRect();
       const relX = (e.clientX - rect.left) / Math.max(rect.width, 1);
-      if (relX < 0.14) {
+      const edge = isMobile ? 0.26 : 0.14;
+      if (relX < edge) {
         if (isRtl) nextStep();
         else prevStep();
-      } else if (relX > 0.86) {
+        if (isMobile) setMobileChromeVisible(false);
+      } else if (relX > 1 - edge) {
         if (isRtl) prevStep();
         else nextStep();
+        if (isMobile) setMobileChromeVisible(false);
+      } else if (isMobile) {
+        setMobileChromeVisible((v) => !v);
       }
     },
     [
       bookId,
       currentSection,
       goToSection,
+      isMobile,
       isPaginated,
       isRtl,
       nextStep,
@@ -2183,6 +2205,63 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
       sectionPayload?.href,
       session.sections,
     ],
+  );
+
+  // Mobile touch selection support (Android WebView fires `selectionchange` on long-press drag)
+  useEffect(() => {
+    if (!isMobile || !isReflowable) return;
+    let timer: number | null = null;
+    const onSelChange = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        const sel = window.getSelection();
+        if (!sel || sel.isCollapsed || sel.rangeCount === 0) return;
+        handleProseMouseUp();
+      }, 280);
+    };
+    document.addEventListener("selectionchange", onSelChange);
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      document.removeEventListener("selectionchange", onSelChange);
+    };
+  }, [handleProseMouseUp, isMobile, isReflowable]);
+
+  const handleStageTouchStart = useCallback(
+    (e: React.TouchEvent<HTMLElement>) => {
+      if (e.touches.length !== 1) {
+        touchStartRef.current = null;
+        return;
+      }
+      const t = e.touches[0];
+      touchStartRef.current = { x: t.clientX, y: t.clientY, t: Date.now() };
+    },
+    [],
+  );
+
+  const handleStageTouchEnd = useCallback(
+    (e: React.TouchEvent<HTMLElement>) => {
+      const start = touchStartRef.current;
+      touchStartRef.current = null;
+      if (!start || !isPaginated || e.changedTouches.length !== 1) return;
+      const sel = window.getSelection();
+      if (sel && !sel.isCollapsed) return;
+
+      const t = e.changedTouches[0];
+      const dx = t.clientX - start.x;
+      const dy = t.clientY - start.y;
+      const dt = Date.now() - start.t;
+      if (dt < 550 && Math.abs(dx) > 44 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+        if (dx < 0) {
+          if (isRtl) prevStep();
+          else nextStep();
+        } else {
+          if (isRtl) nextStep();
+          else prevStep();
+        }
+        setMobileChromeVisible(false);
+      }
+    },
+    [isPaginated, isRtl, nextStep, prevStep],
   );
 
   // Debounced mouse wheel page turning in paginated mode
@@ -2589,161 +2668,210 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
 
   const etaLabel = formatEtaMinutes(etaMinutes);
 
+  const chromeShown =
+    !isMobile ||
+    mobileChromeVisible ||
+    tocOpen ||
+    inspectorOpen ||
+    Boolean(editingNote) ||
+    readAloudOpen;
+
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      {/* Reader Action Bar */}
-      <div
-        className="flex h-12 shrink-0 items-center justify-between gap-3 border-b px-4"
-        style={{
-          backgroundColor: "var(--hr-bg)",
-          borderColor: "var(--hr-border-subtle)",
-        }}
-      >
-        <div className="flex min-w-0 items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setActiveTab("library")}
-            className="hr-btn-ghost"
-            style={{ color: "var(--hr-text)" }}
-          >
-            <ArrowLeft className="h-4 w-4" />
-            <span>Pustaka</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setTocOpen((v) => !v)}
-            title="Panel isi buku, pencarian, bookmark & catatan"
-            className="hr-icon-btn"
-            data-active={tocOpen}
-            style={{ width: 32, height: 32 }}
-          >
-            <ListTree className="h-4 w-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setKindleModalBook(session.book)}
-            title="Kirim buku ini ke Kindle"
-            className="hr-icon-btn"
-            style={{ width: 32, height: 32 }}
-          >
-            <Send className="h-4 w-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setTocOpen(true);
-              setLeftTab("search");
-              requestAnimationFrame(() => searchInputRef.current?.focus());
-            }}
-            title="Cari teks dalam buku (Ctrl+F)"
-            className="hr-icon-btn"
-            data-active={tocOpen && leftTab === "search"}
-            style={{ width: 32, height: 32 }}
-          >
-            <Search className="h-4 w-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void handleToggleBookmark()}
-            title="Tandai bookmark halaman ini (Ctrl+D)"
-            className="hr-icon-btn"
-            data-active={Boolean(currentLocationBookmark)}
-            style={{
-              width: 32,
-              height: 32,
-              color: currentLocationBookmark ? "var(--hr-amber)" : undefined,
-            }}
-          >
-            <BookmarkIcon className="h-4 w-4" />
-          </button>
-
-          {(isReflowable || isPdf) && (
+      {/* Reader Action Bar (immersive auto-hide on phones) */}
+      {chromeShown && (
+        <div
+          className={`flex shrink-0 items-center justify-between gap-2 border-b ${
+            isMobile
+              ? "hr-safe-top hr-safe-x min-h-12 px-2 pb-1"
+              : "h-12 gap-3 px-4"
+          }`}
+          style={{
+            backgroundColor: "var(--hr-bg)",
+            borderColor: "var(--hr-border-subtle)",
+          }}
+        >
+          <div className="flex min-w-0 items-center gap-1">
             <button
               type="button"
-              onClick={handleToggleReadAloud}
-              title="Baca suara (dengarkan buku)"
-              className="hr-icon-btn"
-              data-active={readAloudOpen}
-              style={{ width: 32, height: 32 }}
+              onClick={() => setActiveTab("library")}
+              className={isMobile ? "hr-icon-btn shrink-0" : "hr-btn-ghost"}
+              style={
+                isMobile
+                  ? { width: 38, height: 38, color: "var(--hr-text)" }
+                  : { color: "var(--hr-text)" }
+              }
+              title="Kembali ke Pustaka"
             >
-              <Headphones className="h-4 w-4" />
+              <ArrowLeft className={isMobile ? "h-5 w-5" : "h-4 w-4"} />
+              {!isMobile && <span>Pustaka</span>}
             </button>
-          )}
 
-          <div className="ml-2 min-w-0">
-            <div className="truncate text-[13px] font-semibold">
-              {session.metadata.title}
-            </div>
-            <div
-              className="truncate text-[11px]"
-              style={{ color: "var(--hr-text-muted)" }}
-            >
-              {session.metadata.author || session.book.format.toUpperCase()} •{" "}
-              {session.sections[currentSection]?.title ??
-                `Bagian ${currentSection + 1}`}
-            </div>
-          </div>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-2">
-          <div className="flex items-center gap-0.5">
-            <button
-              type="button"
-              disabled={!canGoPrev}
-              onClick={prevStep}
-              className="hr-icon-btn disabled:opacity-35"
-              style={{ width: 32, height: 32 }}
-              title="Halaman / bab sebelumnya (←)"
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-            <span
-              className="px-2 text-[12px] tabular-nums"
-              style={{ color: "var(--hr-text-muted)" }}
-            >
-              {isPaginated
-                ? `Hal ${currentPage + 1}/${totalPages} · Bab ${currentSection + 1}/${totalUnits}`
-                : `${currentSection + 1} / ${totalUnits}`}
-            </span>
-            <button
-              type="button"
-              disabled={!canGoNext}
-              onClick={nextStep}
-              className="hr-icon-btn disabled:opacity-35"
-              style={{ width: 32, height: 32 }}
-              title="Halaman / bab berikutnya (→)"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
-          </div>
-
-          {isReflowable && (
             <button
               type="button"
               onClick={() => {
-                setInspectorOpen((v) => !v);
-                setEditingNote(null);
+                setTocOpen((v) => !v);
+                if (isMobile) {
+                  setInspectorOpen(false);
+                  setEditingNote(null);
+                }
               }}
-              title="Tipografi, tema, bantu baca & aturan teks"
-              className="hr-pill-btn"
-              data-active={inspectorOpen}
+              title="Panel isi buku, pencarian, bookmark & catatan"
+              className="hr-icon-btn shrink-0"
+              data-active={tocOpen}
+              style={{ width: isMobile ? 36 : 32, height: isMobile ? 36 : 32 }}
             >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-              <span>Aa</span>
+              <ListTree className="h-4 w-4" />
             </button>
-          )}
+
+            {!isMobile && (
+              <button
+                type="button"
+                onClick={() => setKindleModalBook(session.book)}
+                title="Kirim buku ini ke Kindle"
+                className="hr-icon-btn"
+                style={{ width: 32, height: 32 }}
+              >
+                <Send className="h-4 w-4" />
+              </button>
+            )}
+
+            {!isMobile && (
+              <button
+                type="button"
+                onClick={() => {
+                  setTocOpen(true);
+                  setLeftTab("search");
+                  requestAnimationFrame(() => searchInputRef.current?.focus());
+                }}
+                title="Cari teks dalam buku (Ctrl+F)"
+                className="hr-icon-btn"
+                data-active={tocOpen && leftTab === "search"}
+                style={{ width: 32, height: 32 }}
+              >
+                <Search className="h-4 w-4" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => void handleToggleBookmark()}
+              title="Tandai bookmark halaman ini"
+              className="hr-icon-btn shrink-0"
+              data-active={Boolean(currentLocationBookmark)}
+              style={{
+                width: isMobile ? 36 : 32,
+                height: isMobile ? 36 : 32,
+                color: currentLocationBookmark ? "var(--hr-amber)" : undefined,
+              }}
+            >
+              <BookmarkIcon className="h-4 w-4" />
+            </button>
+
+            {(isReflowable || isPdf) && (
+              <button
+                type="button"
+                onClick={handleToggleReadAloud}
+                title="Baca suara (dengarkan buku)"
+                className="hr-icon-btn shrink-0"
+                data-active={readAloudOpen}
+                style={{
+                  width: isMobile ? 36 : 32,
+                  height: isMobile ? 36 : 32,
+                }}
+              >
+                <Headphones className="h-4 w-4" />
+              </button>
+            )}
+
+            <div className={isMobile ? "ml-1 min-w-0" : "ml-2 min-w-0"}>
+              <div className="truncate text-[13px] font-semibold">
+                {session.metadata.title}
+              </div>
+              {!isMobile && (
+                <div
+                  className="truncate text-[11px]"
+                  style={{ color: "var(--hr-text-muted)" }}
+                >
+                  {session.metadata.author || session.book.format.toUpperCase()}{" "}
+                  •{" "}
+                  {session.sections[currentSection]?.title ??
+                    `Bagian ${currentSection + 1}`}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+            {!isMobile && (
+              <div className="flex items-center gap-0.5">
+                <button
+                  type="button"
+                  disabled={!canGoPrev}
+                  onClick={prevStep}
+                  className="hr-icon-btn disabled:opacity-35"
+                  style={{ width: 32, height: 32 }}
+                  title="Halaman / bab sebelumnya (←)"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <span
+                  className="px-2 text-[12px] tabular-nums"
+                  style={{ color: "var(--hr-text-muted)" }}
+                >
+                  {isPaginated
+                    ? `Hal ${currentPage + 1}/${totalPages} · Bab ${currentSection + 1}/${totalUnits}`
+                    : `${currentSection + 1} / ${totalUnits}`}
+                </span>
+                <button
+                  type="button"
+                  disabled={!canGoNext}
+                  onClick={nextStep}
+                  className="hr-icon-btn disabled:opacity-35"
+                  style={{ width: 32, height: 32 }}
+                  title="Halaman / bab berikutnya (→)"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+            )}
+
+            {isReflowable && (
+              <button
+                type="button"
+                onClick={() => {
+                  setInspectorOpen((v) => !v);
+                  setEditingNote(null);
+                  if (isMobile) setTocOpen(false);
+                }}
+                title="Tipografi, tema, bantu baca & aturan teks"
+                className="hr-pill-btn h-8 px-2.5 sm:px-3"
+                data-active={inspectorOpen}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                <span>Aa</span>
+              </button>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Main Split Reader Stage */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        {tocOpen && isMobile && (
+          <div
+            className="hr-fade-in fixed inset-0 z-40"
+            style={{ backgroundColor: "rgba(0, 0, 0, 0.45)" }}
+            onClick={() => setTocOpen(false)}
+          />
+        )}
         {tocOpen && (
           <aside
-            className="flex w-68 shrink-0 flex-col border-r"
+            className={
+              isMobile
+                ? "hr-drawer-left hr-safe-top hr-safe-bottom fixed inset-y-0 left-0 z-50 flex w-[min(86vw,310px)] flex-col border-r shadow-2xl"
+                : "flex w-68 shrink-0 flex-col border-r"
+            }
             style={{
               backgroundColor: "var(--hr-surface)",
               borderColor: "var(--hr-border-subtle)",
@@ -3429,6 +3557,8 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                 }}
                 onClick={handleProseClick}
                 onMouseUp={handleProseMouseUp}
+                onTouchStart={handleStageTouchStart}
+                onTouchEnd={handleStageTouchEnd}
               >
                 <div
                   ref={scrollerRef}
@@ -3532,28 +3662,90 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
 
         {/* Right Sidebars: Typography Inspector OR Note Editor Drawer */}
         {editingNote ? (
-          <NoteEditorDrawer
-            note={editingNote}
-            availableTags={globalNoteTags}
-            onSave={handleSaveEditedNote}
-            onDelete={handleDeleteEditedNote}
-            onAddGlobalTag={addGlobalNoteTag}
-            onOpenQuoteCard={(n) =>
-              setQuoteCard({
-                quote: n.quote_text,
-                noteContent: n.note_content,
-                bookTitle: session.metadata.title,
-                bookAuthor: session.metadata.author,
-                chapterTitle: n.chapter_title,
-                percentage: n.percentage,
-                coverUrl: bookCoverUrl,
-              })
-            }
-            onClose={() => setEditingNote(null)}
-          />
+          isMobile ? (
+            <div
+              className="hr-fade-in fixed inset-0 z-50 flex flex-col justify-end"
+              style={{ backgroundColor: "rgba(0, 0, 0, 0.45)" }}
+              onClick={() => setEditingNote(null)}
+            >
+              <div onClick={(e) => e.stopPropagation()}>
+                <NoteEditorDrawer
+                  note={editingNote}
+                  availableTags={globalNoteTags}
+                  onSave={handleSaveEditedNote}
+                  onDelete={handleDeleteEditedNote}
+                  onAddGlobalTag={addGlobalNoteTag}
+                  onOpenQuoteCard={(n) =>
+                    setQuoteCard({
+                      quote: n.quote_text,
+                      noteContent: n.note_content,
+                      bookTitle: session.metadata.title,
+                      bookAuthor: session.metadata.author,
+                      chapterTitle: n.chapter_title,
+                      percentage: n.percentage,
+                      coverUrl: bookCoverUrl,
+                    })
+                  }
+                  onClose={() => setEditingNote(null)}
+                  mobileSheet
+                />
+              </div>
+            </div>
+          ) : (
+            <NoteEditorDrawer
+              note={editingNote}
+              availableTags={globalNoteTags}
+              onSave={handleSaveEditedNote}
+              onDelete={handleDeleteEditedNote}
+              onAddGlobalTag={addGlobalNoteTag}
+              onOpenQuoteCard={(n) =>
+                setQuoteCard({
+                  quote: n.quote_text,
+                  noteContent: n.note_content,
+                  bookTitle: session.metadata.title,
+                  bookAuthor: session.metadata.author,
+                  chapterTitle: n.chapter_title,
+                  percentage: n.percentage,
+                  coverUrl: bookCoverUrl,
+                })
+              }
+              onClose={() => setEditingNote(null)}
+            />
+          )
         ) : (
           isReflowable &&
-          inspectorOpen && (
+          inspectorOpen &&
+          (isMobile ? (
+            <div
+              className="hr-fade-in fixed inset-0 z-50 flex flex-col justify-end"
+              style={{ backgroundColor: "rgba(0, 0, 0, 0.45)" }}
+              onClick={() => setInspectorOpen(false)}
+            >
+              <div onClick={(e) => e.stopPropagation()}>
+                <TypographyInspector
+                  bookId={bookId}
+                  theme={theme}
+                  typography={typography}
+                  bookOverride={bookStyleOverride}
+                  customFonts={customFonts}
+                  textRules={textRules}
+                  autoScrollActive={autoScrollActive}
+                  onChangeTheme={setTheme}
+                  onPatchTypography={handlePatchTypography}
+                  onTogglePerBookOverride={handleTogglePerBookOverride}
+                  onUpdateBookCustomCss={handleUpdateBookCustomCss}
+                  onResetBookOverride={handleResetBookOverride}
+                  onImportCustomFont={handleImportFont}
+                  onUpsertTextRule={handleUpsertTextRule}
+                  onDeleteTextRule={handleDeleteTextRule}
+                  onToggleAutoScroll={() => setAutoScrollActive((v) => !v)}
+                  onOpenRsvp={handleOpenRsvp}
+                  mobileSheet
+                  onClose={() => setInspectorOpen(false)}
+                />
+              </div>
+            </div>
+          ) : (
             <TypographyInspector
               bookId={bookId}
               theme={theme}
@@ -3573,19 +3765,22 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
               onToggleAutoScroll={() => setAutoScrollActive((v) => !v)}
               onOpenRsvp={handleOpenRsvp}
             />
-          )
+          ))
         )}
       </div>
 
       {/* Slim Chapter / Page Progress Scrubber + Live Session Timer & EWMA ETA */}
-      <div
-        className="flex h-10 shrink-0 items-center gap-3 border-t px-5 text-[12px]"
-        style={{
-          backgroundColor: "var(--hr-bg)",
-          borderColor: "var(--hr-border-subtle)",
-          color: "var(--hr-text-muted)",
-        }}
-      >
+      {chromeShown && (
+        <div
+          className={`flex shrink-0 items-center gap-3 border-t text-[12px] ${
+            isMobile ? "hr-safe-bottom hr-safe-x min-h-11 px-4 pt-1" : "h-10 px-5"
+          }`}
+          style={{
+            backgroundColor: "var(--hr-bg)",
+            borderColor: "var(--hr-border-subtle)",
+            color: "var(--hr-text-muted)",
+          }}
+        >
         <span className="shrink-0 font-medium tabular-nums">
           {computedProgressPct.toFixed(1)}%
         </span>
@@ -3625,10 +3820,13 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
         </span>
         <span className="shrink-0 tabular-nums">
           {isPaginated
-            ? `Hal ${currentPage + 1}/${totalPages} · ${currentSection + 1}/${totalUnits}`
+            ? isMobile
+              ? `${currentPage + 1}/${totalPages}`
+              : `Hal ${currentPage + 1}/${totalPages} · ${currentSection + 1}/${totalUnits}`
             : `${currentSection + 1}/${totalUnits}`}
         </span>
       </div>
+      )}
 
       {/* Floating Selection Popover */}
       {selectionState && (

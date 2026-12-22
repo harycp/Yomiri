@@ -20,6 +20,7 @@ import {
   Library,
   List,
   Lock,
+  Menu,
   Moon,
   Package,
   PanelLeft,
@@ -45,6 +46,7 @@ import { VocabWorkspace } from "./components/library/VocabWorkspace";
 import { ReaderWorkspace } from "./components/reader/ReaderWorkspace";
 import { AppLockOverlay } from "./components/security/AppLockOverlay";
 import { generateMissingPdfCover } from "./lib/pdfCoverGenerator";
+import { useIsMobile } from "./lib/useIsMobile";
 import {
   type AppLockStatus,
   type HdzInspectReport,
@@ -268,6 +270,9 @@ export function App() {
   const [shelvesOpen, setShelvesOpen] = useState(true);
   const [sortOpen, setSortOpen] = useState(false);
   const [importMenuOpen, setImportMenuOpen] = useState(false);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const isMobile = useIsMobile();
   const sortRef = useRef<HTMLDivElement | null>(null);
   const importRef = useRef<HTMLDivElement | null>(null);
   const closeSort = useCallback(() => setSortOpen(false), []);
@@ -522,6 +527,83 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [statusMessage, setStatusMessage]);
 
+  // Keep Android system status/navigation chrome color aligned with active Quiet Ivory theme
+  useEffect(() => {
+    const color =
+      theme === "obsidian_dark"
+        ? "#18181a"
+        : theme === "paper_light"
+          ? "#f6f6f4"
+          : "#f3ede2";
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", color);
+  }, [theme]);
+
+  // Close mobile search bar when switching away from book grid routes
+  useEffect(() => {
+    if (!isMobile) {
+      setMobileDrawerOpen(false);
+      setMobileSearchOpen(false);
+    }
+  }, [isMobile]);
+
+  // Android hardware/gesture Back button integration (closes overlays & returns to library)
+  const hasBackLayer =
+    Boolean(metadataModalBook) ||
+    Boolean(kindleModalBook) ||
+    Boolean(activeHdzConflict) ||
+    mobileDrawerOpen ||
+    mobileSearchOpen ||
+    activeTabId !== "library";
+
+  const pushedBackSentinelRef = useRef(false);
+  useEffect(() => {
+    if (!isMobile) return;
+    if (hasBackLayer && !pushedBackSentinelRef.current) {
+      window.history.pushState({ hareadBack: true }, "");
+      pushedBackSentinelRef.current = true;
+    } else if (!hasBackLayer) {
+      pushedBackSentinelRef.current = false;
+    }
+  }, [hasBackLayer, isMobile]);
+
+  useEffect(() => {
+    if (!isMobile) return;
+    const onPop = () => {
+      if (metadataModalBook) {
+        setMetadataModalBook(null);
+      } else if (kindleModalBook) {
+        setKindleModalBook(null);
+      } else if (activeHdzConflict && !resolvingHdz) {
+        setPendingHdzConflicts((prev) => prev.slice(1));
+      } else if (mobileDrawerOpen) {
+        setMobileDrawerOpen(false);
+      } else if (mobileSearchOpen) {
+        setMobileSearchOpen(false);
+      } else if (activeTabId !== "library") {
+        setActiveTab("library");
+      } else {
+        pushedBackSentinelRef.current = false;
+        return;
+      }
+      pushedBackSentinelRef.current = false;
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [
+    activeHdzConflict,
+    activeTabId,
+    isMobile,
+    kindleModalBook,
+    metadataModalBook,
+    mobileDrawerOpen,
+    mobileSearchOpen,
+    resolvingHdz,
+    setActiveTab,
+    setKindleModalBook,
+    setMetadataModalBook,
+  ]);
+
   const activeBookTab = useMemo(
     () => openTabs.find((t) => t.bookId === activeTabId) ?? null,
     [openTabs, activeTabId],
@@ -692,9 +774,81 @@ export function App() {
           ? "Tandai buku dengan ikon hati lewat menu ••• pada sampulnya."
           : activeNav === "recent"
             ? "Buku yang Anda buka akan tampil di sini."
-            : activeShelfId
-              ? "Tambahkan buku ke rak ini lewat menu ••• pada sampulnya."
-              : "Seret berkas ke jendela ini, atau impor buku pertama Anda.";
+              : activeShelfId
+                ? "Tambahkan buku ke rak ini lewat menu ••• pada sampulnya."
+                : isMobile
+                  ? "Ketuk tombol Impor di kanan atas untuk menambahkan buku pertama Anda."
+                  : "Seret berkas ke jendela ini, atau impor buku pertama Anda.";
+
+  const activeMobileTitle = activeShelfId
+    ? shelves.find((s) => s.id === activeShelfId)?.name || "Rak"
+    : activeNav === "notes"
+      ? "Catatan"
+      : activeNav === "vocab"
+        ? "Kosakata"
+        : activeNav === "catalog"
+          ? "Katalog Buku"
+          : activeNav === "stats"
+            ? "Statistik Baca"
+            : activeNav === "sync"
+              ? "Cloud & Sinkron"
+              : activeNav === "settings"
+                ? "Pengaturan"
+                : activeNav === "trash"
+                  ? "Sampah"
+                  : activeNav === "favorites"
+                    ? "Favorit"
+                    : activeNav === "recent"
+                      ? "Terakhir Dibaca"
+                      : "haread";
+
+  const MOBILE_BOTTOM_NAV: {
+    id: NavSection | "menu";
+    label: string;
+    icon: React.ReactNode;
+    active: boolean;
+  }[] = [
+    {
+      id: "all",
+      label: "Buku",
+      icon: <Library className="h-[19px] w-[19px]" />,
+      active:
+        Boolean(activeShelfId) ||
+        activeNav === "all" ||
+        activeNav === "recent" ||
+        activeNav === "favorites",
+    },
+    {
+      id: "notes",
+      label: "Catatan",
+      icon: <Highlighter className="h-[19px] w-[19px]" />,
+      active: !activeShelfId && activeNav === "notes",
+    },
+    {
+      id: "vocab",
+      label: "Kosakata",
+      icon: <BookMarked className="h-[19px] w-[19px]" />,
+      active: !activeShelfId && activeNav === "vocab",
+    },
+    {
+      id: "catalog",
+      label: "Katalog",
+      icon: <Globe className="h-[19px] w-[19px]" />,
+      active: !activeShelfId && activeNav === "catalog",
+    },
+    {
+      id: "menu",
+      label: "Menu",
+      icon: <Menu className="h-[19px] w-[19px]" />,
+      active:
+        mobileDrawerOpen ||
+        (!activeShelfId &&
+          (activeNav === "stats" ||
+            activeNav === "sync" ||
+            activeNav === "settings" ||
+            activeNav === "trash")),
+    },
+  ];
 
   const renderBook = (book: (typeof displayedBooks)[number]) => (
     <BookCard
@@ -765,8 +919,175 @@ export function App() {
         </div>
       )}
 
-      {/* Header */}
-      <header className="flex h-14 shrink-0 items-center gap-3 px-3">
+      {/* Header (hidden on mobile when actively reading so Reader owns full immersive screen) */}
+      {!(isMobile && activeBookTab) && isMobile ? (
+        <header className="hr-safe-top hr-safe-x shrink-0">
+          {mobileSearchOpen && showGridChrome ? (
+            <div className="flex h-14 items-center gap-2 px-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileSearchOpen(false);
+                  if (searchQuery) void setSearchQuery("");
+                }}
+                title="Tutup pencarian"
+                className="hr-icon-btn shrink-0"
+                style={{ width: 40, height: 40 }}
+              >
+                <X className="h-5 w-5" />
+              </button>
+              <label
+                className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-full px-3.5"
+                style={{ backgroundColor: "var(--hr-surface)" }}
+              >
+                <Search
+                  className="h-4 w-4 shrink-0"
+                  style={{ color: "var(--hr-text-faint)" }}
+                />
+                <input
+                  autoFocus
+                  value={searchQuery}
+                  onChange={(e) => void setSearchQuery(e.target.value)}
+                  placeholder="Cari judul, penulis…"
+                  className="min-w-0 flex-1 bg-transparent text-[14px] outline-none placeholder:text-[var(--hr-text-faint)]"
+                  style={{ color: "var(--hr-text)" }}
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => void setSearchQuery("")}
+                    style={{ color: "var(--hr-text-faint)" }}
+                    title="Hapus"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                )}
+              </label>
+            </div>
+          ) : (
+            <div className="flex h-14 items-center justify-between gap-2 px-4">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab("library");
+                  setActiveNav("all");
+                }}
+                className={
+                  activeMobileTitle === "haread"
+                    ? "min-w-0 truncate text-[24px] leading-none italic"
+                    : "min-w-0 truncate text-[19px] font-semibold leading-none"
+                }
+                style={
+                  activeMobileTitle === "haread"
+                    ? {
+                        fontFamily:
+                          '"Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif',
+                        letterSpacing: "-0.02em",
+                        color: "var(--hr-text)",
+                      }
+                    : { color: "var(--hr-text)" }
+                }
+              >
+                {activeMobileTitle}
+              </button>
+
+              <div className="flex shrink-0 items-center gap-0.5">
+                {showGridChrome && (
+                  <button
+                    type="button"
+                    onClick={() => setMobileSearchOpen(true)}
+                    title="Cari buku"
+                    className="hr-icon-btn"
+                    style={{ width: 40, height: 40 }}
+                  >
+                    <Search className="h-[19px] w-[19px]" />
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  disabled={syncing}
+                  onClick={() => {
+                    if (!syncActive) {
+                      setActiveTab("library");
+                      setActiveNav("sync");
+                    } else {
+                      void runSyncNow();
+                    }
+                  }}
+                  title={
+                    syncActive
+                      ? syncCfg?.last_sync_status || "Sinkronkan sekarang"
+                      : "Cloud & Sinkronisasi"
+                  }
+                  className="hr-icon-btn relative"
+                  style={{ width: 40, height: 40 }}
+                >
+                  <RefreshCw
+                    className={`h-[18px] w-[18px] ${syncing ? "animate-spin" : ""}`}
+                  />
+                  {syncDotColor && (
+                    <span
+                      className="absolute right-2.5 bottom-2.5 h-2 w-2 rounded-full"
+                      style={{ backgroundColor: syncDotColor }}
+                    />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={cycleTheme}
+                  title={`Tema: ${themeLabel}`}
+                  className="hr-icon-btn"
+                  style={{ width: 40, height: 40 }}
+                >
+                  <ThemeIcon className="h-[19px] w-[19px]" />
+                </button>
+
+                <div ref={importRef} className="relative ml-1">
+                  <button
+                    type="button"
+                    disabled={importing}
+                    onClick={() => setImportMenuOpen((v) => !v)}
+                    className="hr-btn-primary-sm h-9 px-3 text-[12.5px] disabled:opacity-60"
+                    title="Impor buku atau paket .hdz"
+                  >
+                    <Plus className="h-4 w-4" />
+                    <span>{importing ? "…" : "Impor"}</span>
+                  </button>
+                  {importMenuOpen && (
+                    <div className="hr-menu absolute top-11 right-0 z-50">
+                      <button
+                        type="button"
+                        className="hr-menu-item py-2.5"
+                        onClick={() => {
+                          setImportMenuOpen(false);
+                          void importViaDialog();
+                        }}
+                      >
+                        <FilePlus2 className="h-4 w-4" />
+                        Impor buku
+                      </button>
+                      <button
+                        type="button"
+                        className="hr-menu-item py-2.5"
+                        onClick={() => {
+                          setImportMenuOpen(false);
+                          void handlePickAndImportHdz();
+                        }}
+                      >
+                        <Package className="h-4 w-4" />
+                        Impor paket .hdz
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+        </header>
+      ) : !(isMobile && activeBookTab) ? (
+        <header className="flex h-14 shrink-0 items-center gap-3 px-3">
         <button
           type="button"
           onClick={toggleSidebar}
@@ -1031,7 +1352,8 @@ export function App() {
             )}
           </div>
         </div>
-      </header>
+        </header>
+      ) : null}
 
       {/* Reader or Library */}
       {activeBookTab ? (
@@ -1041,7 +1363,7 @@ export function App() {
         />
       ) : (
         <div className="flex min-h-0 flex-1">
-          {sidebarOpen && (
+          {!isMobile && sidebarOpen && (
             <aside className="flex w-60 shrink-0 flex-col overflow-y-auto pt-2 pr-3 pb-3">
               <nav className="flex flex-col gap-0.5">
                 {MAIN_NAV.map((item) => {
@@ -1173,6 +1495,103 @@ export function App() {
           )}
 
           <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+            {/* Compact Mobile Bookshelf Sub-Bar */}
+            {isMobile && showGridChrome && (
+              <div className="flex shrink-0 items-center justify-between gap-2 px-4 pt-1 pb-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span
+                    className="shrink-0 text-[12px] tabular-nums"
+                    style={{ color: "var(--hr-text-muted)" }}
+                  >
+                    {displayedBooks.length} buku
+                  </span>
+                  {activeNav !== "trash" && (
+                    <select
+                      value={statusFilter}
+                      onChange={(e) =>
+                        setStatusFilter(e.target.value as LibraryStatusFilter)
+                      }
+                      title="Filter status baca"
+                      className="h-8 cursor-pointer rounded-full px-2.5 text-[12px] outline-none"
+                      style={{
+                        backgroundColor: "var(--hr-surface)",
+                        color: "var(--hr-text)",
+                      }}
+                    >
+                      {STATUS_OPTIONS.map((opt) => (
+                        <option
+                          key={opt.id}
+                          value={opt.id}
+                          style={{
+                            backgroundColor: "var(--hr-elevated)",
+                            color: "var(--hr-text)",
+                          }}
+                        >
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1">
+                  <div ref={sortRef} className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setSortOpen((v) => !v)}
+                      title="Urutkan"
+                      className="hr-icon-btn"
+                      data-active={sortOpen}
+                      style={{ width: 34, height: 34 }}
+                    >
+                      <ArrowUpDown className="h-4 w-4" />
+                    </button>
+                    {sortOpen && (
+                      <div className="hr-menu absolute top-10 right-0 z-50">
+                        {SORT_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            className="hr-menu-item py-2.5"
+                            onClick={() => {
+                              setSortBy(opt.id);
+                              setSortOpen(false);
+                            }}
+                          >
+                            <span className="flex h-4 w-4 items-center justify-center">
+                              {sortBy === opt.id && (
+                                <Check className="h-4 w-4" />
+                              )}
+                            </span>
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setViewMode(viewMode === "grid" ? "list" : "grid")
+                    }
+                    title={
+                      viewMode === "grid"
+                        ? "Ganti ke tampilan daftar"
+                        : "Ganti ke tampilan sampul"
+                    }
+                    className="hr-icon-btn"
+                    style={{ width: 34, height: 34 }}
+                  >
+                    {viewMode === "grid" ? (
+                      <List className="h-4 w-4" />
+                    ) : (
+                      <LayoutGrid className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
+
             {activeNav === "notes" && !activeShelfId ? (
               <NotesWorkspace
                 books={books}
@@ -1196,7 +1615,7 @@ export function App() {
                 onStatus={(msg) => setStatusMessage(msg)}
               />
             ) : activeNav === "stats" && !activeShelfId ? (
-              <div className="flex-1 overflow-y-auto p-6">
+              <div className="flex-1 overflow-y-auto p-4 sm:p-6">
                 <StatsDashboard
                   books={books}
                   dailyGoalMinutes={settings.daily_goal_minutes}
@@ -1206,7 +1625,7 @@ export function App() {
             ) : activeNav === "sync" && !activeShelfId ? (
               <CloudSyncWorkspace />
             ) : activeNav === "settings" && !activeShelfId ? (
-              <div className="flex-1 overflow-y-auto p-6">
+              <div className="flex-1 overflow-y-auto p-4 sm:p-6">
                 <SettingsPanel
                   theme={theme}
                   settings={settings}
@@ -1254,22 +1673,35 @@ export function App() {
                   )}
               </div>
             ) : (
-              <div className="flex-1 overflow-y-auto px-7 pt-3 pb-8">
+              <div
+                className={
+                  isMobile
+                    ? "flex-1 overflow-y-auto px-4 pt-2 pb-6"
+                    : "flex-1 overflow-y-auto px-7 pt-3 pb-8"
+                }
+              >
                 <div
                   className={
                     viewMode === "list" ? "flex flex-col gap-1" : "grid"
                   }
                   style={
                     viewMode === "grid"
-                      ? {
-                          gridTemplateColumns: `repeat(auto-fill, minmax(${coverSize}px, 1fr))`,
-                          gap: "30px 26px",
-                        }
-                      : viewMode === "card"
+                      ? isMobile
                         ? {
                             gridTemplateColumns:
-                              "repeat(auto-fill, minmax(340px, 1fr))",
-                            gap: "14px",
+                              "repeat(auto-fill, minmax(102px, 1fr))",
+                            gap: "20px 12px",
+                          }
+                        : {
+                            gridTemplateColumns: `repeat(auto-fill, minmax(${coverSize}px, 1fr))`,
+                            gap: "30px 26px",
+                          }
+                      : viewMode === "card"
+                        ? {
+                            gridTemplateColumns: isMobile
+                              ? "1fr"
+                              : "repeat(auto-fill, minmax(340px, 1fr))",
+                            gap: isMobile ? "10px" : "14px",
                           }
                         : undefined
                   }
@@ -1279,7 +1711,7 @@ export function App() {
               </div>
             )}
 
-            {showGridChrome && (
+            {!isMobile && showGridChrome && (
               <div className="flex h-12 shrink-0 items-center justify-end gap-5 px-6">
                 <input
                   type="range"
@@ -1353,10 +1785,293 @@ export function App() {
         </div>
       )}
 
+      {/* Quiet Ivory Mobile Bottom Navigation Bar */}
+      {isMobile && isLibraryView && (
+        <nav
+          className="hr-safe-bottom hr-safe-x grid shrink-0 grid-cols-5 border-t"
+          style={{
+            backgroundColor: "var(--hr-tab-bar)",
+            borderColor: "var(--hr-border-subtle)",
+          }}
+        >
+          {MOBILE_BOTTOM_NAV.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                if (item.id === "menu") {
+                  setMobileDrawerOpen(true);
+                } else {
+                  setMobileDrawerOpen(false);
+                  setMobileSearchOpen(false);
+                  setActiveNav(item.id);
+                }
+              }}
+              className="flex min-h-[58px] flex-col items-center justify-center gap-1 text-[10.5px] transition-colors"
+              style={{
+                color: item.active
+                  ? "var(--hr-text)"
+                  : "var(--hr-text-muted)",
+                fontWeight: item.active ? 600 : 500,
+              }}
+            >
+              <span
+                className="flex h-7 w-12 items-center justify-center rounded-full transition-colors"
+                style={{
+                  backgroundColor: item.active
+                    ? "var(--hr-selected)"
+                    : "transparent",
+                }}
+              >
+                {item.icon}
+              </span>
+              <span className="truncate">{item.label}</span>
+            </button>
+          ))}
+        </nav>
+      )}
+
+      {/* Quiet Ivory Mobile Slide-Over Drawer (Shelves, Favorites, Stats, Sync, Settings, Trash) */}
+      {isMobile && mobileDrawerOpen && (
+        <div
+          className="hr-fade-in fixed inset-0 z-50 flex"
+          style={{ backgroundColor: "rgba(0, 0, 0, 0.48)" }}
+          onClick={() => setMobileDrawerOpen(false)}
+        >
+          <aside
+            className="hr-drawer-left hr-safe-top hr-safe-bottom flex h-full w-[min(82vw,300px)] flex-col overflow-y-auto pr-3 pb-4"
+            style={{
+              backgroundColor: "var(--hr-surface)",
+              color: "var(--hr-text)",
+              boxShadow: "var(--hr-shadow)",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-4 pt-3 pb-2">
+              <span
+                className="text-[22px] italic"
+                style={{
+                  fontFamily:
+                    '"Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif',
+                  letterSpacing: "-0.02em",
+                }}
+              >
+                haread
+              </span>
+              <button
+                type="button"
+                onClick={() => setMobileDrawerOpen(false)}
+                className="hr-icon-btn"
+                style={{ width: 36, height: 36 }}
+                title="Tutup menu"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <nav className="flex flex-col gap-0.5 pt-1">
+              {MAIN_NAV.map((item) => {
+                const active = !activeShelfId && activeNav === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveNav(item.id);
+                      setMobileDrawerOpen(false);
+                    }}
+                    className="hr-nav-item"
+                    style={{ height: 44 }}
+                    data-active={active}
+                  >
+                    {item.icon}
+                    <span className="flex-1 truncate">{item.label}</span>
+                    {item.id === "trash" && deletedBooks.length > 0 && (
+                      <span
+                        className="text-xs tabular-nums"
+                        style={{ color: "var(--hr-text-faint)" }}
+                      >
+                        {deletedBooks.length}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+
+            <div className="mt-4 flex flex-col gap-0.5">
+              <button
+                type="button"
+                onClick={() => setShelvesOpen((v) => !v)}
+                className="hr-nav-item"
+                style={{ height: 42, fontWeight: 600, color: "var(--hr-text)" }}
+              >
+                <span className="flex-1">Rak Buku</span>
+                <ChevronDown
+                  className="h-4 w-4 transition-transform"
+                  style={{
+                    transform: shelvesOpen ? "none" : "rotate(-90deg)",
+                    color: "var(--hr-text-muted)",
+                  }}
+                />
+              </button>
+
+              {shelvesOpen && (
+                <>
+                  {shelves.map((shelf) => {
+                    const active = activeShelfId === shelf.id;
+                    return (
+                      <div
+                        key={shelf.id}
+                        className="hr-nav-item"
+                        data-active={active}
+                        style={{ height: 42, paddingRight: 8 }}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void selectShelf(shelf.id);
+                            setMobileDrawerOpen(false);
+                          }}
+                          className="min-w-0 flex-1 truncate text-left"
+                          style={{ color: "inherit", fontWeight: "inherit" }}
+                        >
+                          {shelf.name}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void removeShelf(shelf.id)}
+                          title="Hapus rak"
+                          className="flex h-8 w-8 items-center justify-center rounded-full hover:bg-[var(--hr-hover)]"
+                          style={{ color: "var(--hr-text-muted)" }}
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+
+                  {creatingShelf ? (
+                    <form
+                      onSubmit={(e) => void handleCreateShelf(e)}
+                      className="px-4 py-1.5"
+                    >
+                      <input
+                        autoFocus
+                        value={newShelfName}
+                        onChange={(e) => setNewShelfName(e.target.value)}
+                        onBlur={() => {
+                          if (!newShelfName.trim()) setCreatingShelf(false);
+                        }}
+                        placeholder="Nama rak"
+                        className="h-10 w-full rounded-full px-4 text-[13px] outline-none"
+                        style={{
+                          backgroundColor: "var(--hr-bg)",
+                          color: "var(--hr-text)",
+                        }}
+                      />
+                    </form>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setCreatingShelf(true)}
+                      className="hr-nav-item"
+                      style={{ height: 42 }}
+                    >
+                      <Plus className="h-[18px] w-[18px]" />
+                      Rak Baru
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+
+            {openTabs.length > 0 && (
+              <div className="mt-4 flex flex-col gap-0.5">
+                <div
+                  className="px-5 pb-1 text-[11px] font-semibold tracking-wide uppercase"
+                  style={{ color: "var(--hr-text-faint)" }}
+                >
+                  Sedang Dibuka
+                </div>
+                {openTabs.map((tab) => (
+                  <div
+                    key={tab.bookId}
+                    className="hr-nav-item"
+                    style={{ height: 40, paddingRight: 8 }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveTab(tab.bookId);
+                        setMobileDrawerOpen(false);
+                      }}
+                      className="min-w-0 flex-1 truncate text-left"
+                      style={{ color: "inherit" }}
+                    >
+                      {tab.session.metadata.title}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void closeBookTab(tab.bookId)}
+                      className="flex h-7 w-7 items-center justify-center rounded-full"
+                      style={{ color: "var(--hr-text-muted)" }}
+                      title="Tutup"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="mt-auto flex flex-col gap-0.5 pt-4">
+              {appLockStatus?.enabled && appLockStatus.has_secret && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileDrawerOpen(false);
+                    setAppLocked(true);
+                  }}
+                  className="hr-nav-item"
+                  style={{ height: 44 }}
+                >
+                  <Lock className="h-[18px] w-[18px]" />
+                  <span>Kunci Aplikasi</span>
+                </button>
+              )}
+              {FOOTER_NAV.map((item) => {
+                const active = !activeShelfId && activeNav === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveNav(item.id);
+                      setMobileDrawerOpen(false);
+                    }}
+                    className="hr-nav-item"
+                    style={{ height: 44 }}
+                    data-active={active}
+                  >
+                    {item.icon}
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+          </aside>
+        </div>
+      )}
+
       {/* Status toast */}
       {statusMessage && (
         <div
-          className="pointer-events-none fixed bottom-16 left-1/2 z-[70] max-w-[70%] -translate-x-1/2 truncate rounded-full border px-5 py-2.5 text-[13px]"
+          className={
+            isMobile
+              ? "pointer-events-none fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] left-1/2 z-[70] max-w-[calc(100vw-2rem)] -translate-x-1/2 truncate rounded-full border px-4 py-2 text-[12.5px]"
+              : "pointer-events-none fixed bottom-16 left-1/2 z-[70] max-w-[70%] -translate-x-1/2 truncate rounded-full border px-5 py-2.5 text-[13px]"
+          }
           style={{
             backgroundColor: "var(--hr-elevated)",
             borderColor: "var(--hr-border)",

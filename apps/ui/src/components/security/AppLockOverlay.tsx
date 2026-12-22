@@ -67,7 +67,7 @@ export function AppLockOverlay({ mode, onUnlocked }: AppLockOverlayProps) {
 
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center p-6"
+      className="hr-safe-top hr-safe-bottom hr-safe-x fixed inset-0 z-[100] flex items-center justify-center overflow-y-auto p-4 sm:p-6"
       style={{ backgroundColor: "var(--hr-bg)", color: "var(--hr-text)" }}
     >
       <div className="hr-card flex w-full max-w-sm flex-col items-center rounded-2xl p-7 text-center">

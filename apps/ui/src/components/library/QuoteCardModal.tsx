@@ -482,7 +482,7 @@ export function QuoteCardModal({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center p-6 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 backdrop-blur-xs sm:p-6"
       style={{ backgroundColor: "rgba(0, 0, 0, 0.56)" }}
     >
       <div

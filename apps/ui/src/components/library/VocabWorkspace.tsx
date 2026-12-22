@@ -103,7 +103,7 @@ export function VocabWorkspace({
   };
 
   return (
-    <div className="mx-auto flex h-full w-full max-w-5xl flex-col px-6 py-6">
+    <div className="mx-auto flex h-full w-full max-w-5xl flex-col px-4 py-4 sm:px-6 sm:py-6">
       {/* Header */}
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -137,7 +137,7 @@ export function VocabWorkspace({
       {/* Filter bar */}
       <div className="mb-5 flex flex-wrap items-center gap-3">
         <div
-          className="flex h-9 flex-1 items-center gap-2 rounded-full px-3.5"
+          className="flex h-9 min-w-[160px] flex-1 items-center gap-2 rounded-full px-3.5"
           style={{ backgroundColor: "var(--hr-surface)" }}
         >
           <Search
@@ -167,7 +167,7 @@ export function VocabWorkspace({
         <select
           value={bookFilter}
           onChange={(e) => setBookFilter(e.target.value)}
-          className="hr-select h-9 max-w-[240px] px-3 text-[13px]"
+          className="hr-select h-9 w-full max-w-full px-3 text-[13px] sm:w-auto sm:max-w-[240px]"
         >
           <option value="">Semua buku</option>
           {books.map((b) => (

@@ -205,7 +205,7 @@ export function OpdsCatalogWorkspace({
   };
 
   return (
-    <div className="mx-auto flex h-full w-full max-w-5xl flex-col px-6 py-6">
+    <div className="mx-auto flex h-full w-full max-w-5xl flex-col px-4 py-4 sm:px-6 sm:py-6">
       {/* Header */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -296,7 +296,7 @@ export function OpdsCatalogWorkspace({
           {currentFeed.search_url && (
             <form
               onSubmit={(e) => void handleSearch(e)}
-              className="flex h-9 w-64 items-center gap-2 rounded-full px-3"
+              className="flex h-9 w-full items-center gap-2 rounded-full px-3 sm:w-64"
               style={{ backgroundColor: "var(--hr-surface)" }}
             >
               <Search
@@ -537,7 +537,7 @@ export function OpdsCatalogWorkspace({
           <form
             onClick={(e) => e.stopPropagation()}
             onSubmit={(e) => void handleAddCatalog(e)}
-            className="hr-popover w-full max-w-md space-y-3.5 p-5"
+            className="hr-popover max-h-[90vh] w-full max-w-md space-y-3.5 overflow-y-auto p-5"
           >
             <div className="flex items-center justify-between">
               <h2 className="text-[15px] font-semibold">
@@ -587,7 +587,7 @@ export function OpdsCatalogWorkspace({
               />
             </label>
 
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               <label className="block space-y-1">
                 <span
                   className="text-[12px]"

@@ -90,6 +90,7 @@ pub fn open_os_speech_settings() -> HareadResult<()> {
     }
 }
 
+#[cfg(any(target_os = "windows", test))]
 fn clean_display_name(raw: &str) -> String {
     let stripped = raw
         .strip_prefix("Microsoft ")
@@ -99,6 +100,7 @@ fn clean_display_name(raw: &str) -> String {
     stripped.trim().to_string()
 }
 
+#[cfg(any(target_os = "windows", test))]
 fn voice_lang_priority(lang: &str) -> u8 {
     let lower = lang.to_ascii_lowercase();
     if lower.starts_with("id") {

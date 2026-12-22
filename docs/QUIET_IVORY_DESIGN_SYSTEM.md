@@ -256,6 +256,13 @@ Konsistensi bentuk di **Quiet Ivory** mengikuti tingkat kedekatan dan ukuran ele
 - **Bagian Pengaturan Ekosistem (`Phase5SettingsSections.tsx`)**: Kartu `.hr-card rounded-2xl` terpisah dan rapi untuk **Kamus Lokal** (impor `.mdx`/`.ifo`, aktif/nonaktif, hapus), **Integrasi Catatan** (folder Markdown/Obsidian + auto-sinkron & koneksi Anki lokal), **Sinkron Progres KOReader**, **Pintasan Keyboard** (perekam tombol interaktif + deteksi bentrok + kembalikan bawaan), **Kunci Aplikasi** (PIN/Kata Sandi + kunci otomatis saat diam), dan **Pembaruan Aplikasi** (periksa rilis resmi + lewati versi).
 - **Layar Kunci Aplikasi (`AppLockOverlay.tsx`)**: Layar penuh netral `var(--hr-bg)` dengan kartu tengah `.hr-card rounded-2xl`, input PIN/Kata Sandi monokrom, serta hitungan mundur cooldown yang tenang bila salah berkali-kali.
 
+### 6.6 Antarmuka Mobile Android (`useIsMobile.ts`, `App.tsx`, `ReaderWorkspace.tsx`)
+
+- **Safe-Area & Edge-to-Edge**: Memakai `viewport-fit=cover` serta utilitas `.hr-safe-top`, `.hr-safe-bottom`, dan `.hr-safe-x` agar status bar, *notch*, dan bilah gestur Android tidak pernah menumpuk di atas header, navigasi, atau scrubber baca.
+- **Header Ringkas & Pocket Bookshelf**: Header `h-14` menampilkan wordmark `haread` / judul halaman aktif, tombol pencarian yang meluas menjadi pil penuh, indikator sinkron, tema, dan tombol pil **`+ Impor`**. Grid sampul ponsel otomatis menampilkan **3 sampul buku per baris** (`minmax(102px, 1fr)`) dengan sub-bar filter ringkas tanpa slider berdesakan.
+- **Navigasi Bawah 5 Tab & Slide-Over Drawer**: Bilah bawah monokrom `var(--hr-tab-bar)` berisi **`Buku` | `Catatan` | `Kosakata` | `Katalog` | `Menu`** dengan kapsul aktif halus `var(--hr-selected)` (tanpa biru aksen). Tab `Menu` membuka drawer samping (`.hr-drawer-left`) berisi *Terakhir Dibaca*, *Favorit*, *Rak Buku*, *Statistik Baca*, *Cloud & Sinkronisasi*, *Pengaturan*, *Sampah*, dan *Kunci Aplikasi*.
+- **Ruang Baca Imersif & Bottom Sheet**: Saat membuka buku di ponsel, bilah bawah disembunyikan, margin halaman disesuaikan (`16–26px`), mode dua kolom otomatis menjadi satu kolom, dan header/scrubber disembunyikan otomatis (ketuk zona tengah untuk tampil/sembunyi, ketuk tepi kiri/kanan atau geser horizontal untuk pindah halaman). Panel *Isi/Cari/Bookmark/Catatan* tampil sebagai slide-over drawer, sedangkan `TypographyInspector` (`Aa`) dan `NoteEditorDrawer` tampil sebagai *bottom sheet* `rounded-t-2xl` (`.hr-sheet-up`).
+
 ---
 
 ## 7. Standar Copywriting & Kebersihan Bahasa

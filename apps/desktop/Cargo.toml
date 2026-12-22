@@ -6,9 +6,8 @@ license.workspace = true
 
 [lib]
 name = "haread_desktop_lib"
-# For desktop builds, rlib avoids slow staticlib/cdylib linking on Windows GNU.
-# Add "staticlib", "cdylib" when enabling Phase 6 Android/iOS mobile targets.
-crate-type = ["rlib"]
+# Required for both desktop and Android Tauri v2 mobile shared library packaging.
+crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -22,12 +21,16 @@ haread-models.workspace = true
 haread-services.workspace = true
 haread-storage.workspace = true
 haread-sync.workspace = true
-keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
 lettre = { version = "0.11", default-features = false, features = ["tokio1", "tokio1-rustls-tls", "builder", "smtp-transport", "hostname"] }
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
 tauri-plugin-opener = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 uuid.workspace = true
+zip.workspace = true
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }

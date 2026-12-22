@@ -71,18 +71,18 @@ export function DictionaryPopover({
   }, [onClose]);
 
   const pos = useMemo(() => {
-    const estW = 400;
-    const estH = 340;
+    const estW = Math.min(400, Math.max(280, window.innerWidth - 16));
+    const estH = Math.min(360, window.innerHeight - 100);
     const centerX = rect.left + rect.width / 2;
     const left = Math.max(
-      14,
-      Math.min(window.innerWidth - estW - 14, centerX - estW / 2),
+      8,
+      Math.min(window.innerWidth - estW - 8, centerX - estW / 2),
     );
     const below = rect.bottom + 12;
     const top =
-      below + estH <= window.innerHeight - 16
+      below + estH <= window.innerHeight - 24
         ? below
-        : Math.max(52, rect.top - estH - 12);
+        : Math.max(56, rect.top - estH - 12);
     return { left, top };
   }, [rect]);
 

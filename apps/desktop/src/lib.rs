@@ -7,7 +7,11 @@ mod protocol;
 mod session;
 mod sync_manager;
 
-use std::{fs, path::PathBuf, sync::Arc};
+use std::{
+    fs,
+    path::PathBuf,
+    sync::{Arc, OnceLock},
+};
 
 use base64::Engine as _;
 use chrono::Utc;
@@ -33,7 +37,9 @@ use haread_services::{
 use haread_storage::{HdzConflictPolicy, StorageEngine};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
-use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_dialog::{DialogExt, FilePath};
+use tauri_plugin_fs::{FsExt, OpenOptions as FsOpenOptions};
+use uuid::Uuid;
 
 use crate::{
     dict_session::{DictSessionPool, import_local_dictionary, lookup_across_dictionaries},
@@ -41,7 +47,7 @@ use crate::{
         BookSessionPool, FixedPageMeta, OpenedBookSession, default_protocol_origin,
         get_fixed_page_meta as load_fixed_page_meta, import_book_into_vault,
         load_rewritten_section, open_book_session, resolve_book_vault_path,
-        save_book_cover_from_data_url, search_open_book,
+        save_book_cover_from_data_url, search_open_book, sniff_book_extension,
     },
     sync_manager::SyncManager,
 };
@@ -142,25 +148,211 @@ fn import_book_paths(state: State<'_, AppState>, paths: Vec<String>) -> Result<V
     Ok(imported)
 }
 
+struct TempPickedFile {
+    path: PathBuf,
+    delete_on_drop: bool,
+}
+
+impl Drop for TempPickedFile {
+    fn drop(&mut self) {
+        if self.delete_on_drop {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// Copies an Android SAF `content://` URI into `vault/cache/` (or uses the real path directly on desktop).
+fn materialize_picked_file(
+    app: &AppHandle,
+    storage: &StorageEngine,
+    fp: FilePath,
+    default_ext: Option<&str>,
+) -> Result<TempPickedFile, String> {
+    if let Some(real) = fp.as_path() {
+        return Ok(TempPickedFile {
+            path: real.to_path_buf(),
+            delete_on_drop: false,
+        });
+    }
+
+    let mut reader = app
+        .fs()
+        .open(fp.clone(), FsOpenOptions::new().read(true).clone())
+        .map_err(|e| format!("Gagal membuka berkas yang dipilih: {e}"))?;
+
+    let cache_dir = storage.vault().cache_dir();
+    let id = Uuid::now_v7();
+    let raw_tmp = cache_dir.join(format!("saf-{id}.bin"));
+    let mut out = fs::File::create(&raw_tmp)
+        .map_err(|e| format!("Gagal menyiapkan salinan sementara berkas: {e}"))?;
+    std::io::copy(&mut reader, &mut out).map_err(|e| format!("Gagal membaca isi berkas: {e}"))?;
+    drop(out);
+
+    let url_ext = match &fp {
+        FilePath::Url(url) => url
+            .path()
+            .rsplit('/')
+            .next()
+            .and_then(|name| name.rsplit_once('.'))
+            .map(|(_, ext)| ext.to_ascii_lowercase())
+            .filter(|ext| !ext.is_empty() && ext.len() <= 8),
+        FilePath::Path(p) => p
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase),
+    };
+
+    let detected_ext = sniff_book_extension(&raw_tmp)
+        .map(str::to_string)
+        .or(url_ext)
+        .or_else(|| default_ext.map(str::to_string));
+
+    let final_path = if let Some(ext) = detected_ext {
+        let renamed = cache_dir.join(format!("saf-{id}.{ext}"));
+        if fs::rename(&raw_tmp, &renamed).is_ok() {
+            renamed
+        } else {
+            raw_tmp
+        }
+    } else {
+        raw_tmp
+    };
+
+    Ok(TempPickedFile {
+        path: final_path,
+        delete_on_drop: true,
+    })
+}
+
+async fn pick_files_async(
+    app: &AppHandle,
+    title: &str,
+    filter_name: &str,
+    extensions: &[&str],
+) -> Option<Vec<FilePath>> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    #[cfg_attr(target_os = "android", allow(unused_mut))]
+    let mut builder = app.dialog().file().set_title(title);
+    #[cfg(not(target_os = "android"))]
+    {
+        builder = builder.add_filter(filter_name, extensions);
+    }
+    #[cfg(target_os = "android")]
+    let _ = (filter_name, extensions);
+
+    builder.pick_files(move |res| {
+        let _ = tx.send(res);
+    });
+    rx.await.ok().flatten()
+}
+
+async fn pick_file_async(
+    app: &AppHandle,
+    title: &str,
+    filter_name: &str,
+    extensions: &[&str],
+) -> Option<FilePath> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    #[cfg_attr(target_os = "android", allow(unused_mut))]
+    let mut builder = app.dialog().file().set_title(title);
+    #[cfg(not(target_os = "android"))]
+    {
+        builder = builder.add_filter(filter_name, extensions);
+    }
+    #[cfg(target_os = "android")]
+    let _ = (filter_name, extensions);
+
+    builder.pick_file(move |res| {
+        let _ = tx.send(res);
+    });
+    rx.await.ok().flatten()
+}
+
+async fn save_file_async(
+    app: &AppHandle,
+    title: &str,
+    default_name: &str,
+    filter_name: &str,
+    extensions: &[&str],
+) -> Option<FilePath> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    #[cfg_attr(target_os = "android", allow(unused_mut))]
+    let mut builder = app
+        .dialog()
+        .file()
+        .set_title(title)
+        .set_file_name(default_name);
+    #[cfg(not(target_os = "android"))]
+    {
+        builder = builder.add_filter(filter_name, extensions);
+    }
+    #[cfg(target_os = "android")]
+    let _ = (filter_name, extensions);
+
+    builder.save_file(move |res| {
+        let _ = tx.send(res);
+    });
+    rx.await.ok().flatten()
+}
+
+fn export_to_picked_dest<T, F>(
+    app: &AppHandle,
+    storage: &StorageEngine,
+    dest: FilePath,
+    temp_ext: &str,
+    writer_fn: F,
+) -> Result<T, String>
+where
+    F: FnOnce(&std::path::Path) -> Result<T, String>,
+{
+    if let Some(real_path) = dest.as_path() {
+        return writer_fn(real_path);
+    }
+
+    let tmp_path = storage
+        .vault()
+        .cache_dir()
+        .join(format!("export-{}.{temp_ext}", Uuid::now_v7()));
+    let result = writer_fn(&tmp_path)?;
+    let write_res = (|| -> Result<(), String> {
+        let mut src = fs::File::open(&tmp_path)
+            .map_err(|e| format!("Gagal membuka berkas hasil ekspor: {e}"))?;
+        let mut out = app
+            .fs()
+            .open(
+                dest,
+                FsOpenOptions::new()
+                    .write(true)
+                    .create(true)
+                    .truncate(true)
+                    .clone(),
+            )
+            .map_err(|e| format!("Gagal membuka tujuan penyimpanan: {e}"))?;
+        std::io::copy(&mut src, &mut out)
+            .map_err(|e| format!("Gagal menulis berkas ekspor: {e}"))?;
+        Ok(())
+    })();
+    let _ = fs::remove_file(&tmp_path);
+    write_res?;
+    Ok(result)
+}
+
 #[tauri::command]
 async fn pick_and_import_books(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Vec<Book>, String> {
-    let picked = app
-        .dialog()
-        .file()
-        .set_title("Import Buku ke haread")
-        .add_filter(
-            "E-Books, Dokumen & Komik",
-            &[
-                "epub", "pdf", "mobi", "prc", "azw", "azw3", "kf8", "docx", "doc", "rtf", "umd",
-                "chm", "xps", "oxps", "djvu", "djv", "ofd", "pptx", "ppt", "cbz", "cbr", "cbt",
-                "cb7", "txt", "md", "markdown", "html", "htm", "xhtml", "mhtml", "mht", "fb2",
-                "hdz",
-            ],
-        )
-        .blocking_pick_files();
+    let picked = pick_files_async(
+        &app,
+        "Import Buku ke haread",
+        "E-Books, Dokumen & Komik",
+        &[
+            "epub", "pdf", "mobi", "prc", "azw", "azw3", "kf8", "docx", "doc", "rtf", "umd", "chm",
+            "xps", "oxps", "djvu", "djv", "ofd", "pptx", "ppt", "cbz", "cbr", "cbt", "cb7", "txt",
+            "md", "markdown", "html", "htm", "xhtml", "mhtml", "mht", "fb2", "hdz",
+        ],
+    )
+    .await;
 
     let Some(file_paths) = picked else {
         return Ok(Vec::new());
@@ -169,11 +361,12 @@ async fn pick_and_import_books(
     let mut imported = Vec::new();
     let mut errors = Vec::new();
     for fp in file_paths {
-        if let Some(path) = fp.as_path() {
-            match import_path_or_hdz(&state.storage, path) {
+        match materialize_picked_file(&app, &state.storage, fp, None) {
+            Ok(temp_file) => match import_path_or_hdz(&state.storage, &temp_file.path) {
                 Ok(book) => imported.push(book),
-                Err(err) => errors.push(format!("{}: {err}", path.display())),
-            }
+                Err(err) => errors.push(format!("{}: {err}", temp_file.path.display())),
+            },
+            Err(err) => errors.push(err),
         }
     }
     if imported.is_empty() && !errors.is_empty() {
@@ -574,23 +767,22 @@ async fn pick_and_import_font(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Option<CustomFont>, String> {
-    let picked = app
-        .dialog()
-        .file()
-        .set_title("Import Font Kustom (.ttf, .otf, .woff, .woff2)")
-        .add_filter("Font Files", &["ttf", "otf", "woff", "woff2"])
-        .blocking_pick_file();
+    let picked = pick_file_async(
+        &app,
+        "Import Font Kustom (.ttf, .otf, .woff, .woff2)",
+        "Font Files",
+        &["ttf", "otf", "woff", "woff2"],
+    )
+    .await;
 
     let Some(fp) = picked else {
         return Ok(None);
     };
-    let Some(path) = fp.as_path() else {
-        return Ok(None);
-    };
+    let temp = materialize_picked_file(&app, &state.storage, fp, Some("ttf"))?;
 
     state
         .storage
-        .import_custom_font(path)
+        .import_custom_font(&temp.path)
         .map(Some)
         .map_err(|e| e.to_string())
 }
@@ -667,26 +859,26 @@ async fn export_annotations(
     let stamp = Utc::now().format("%Y%m%d");
     let default_name = format!("haread-notes-{stamp}.{ext}");
 
-    let dest = app
-        .dialog()
-        .file()
-        .set_title("Ekspor Catatan & Sorotan")
-        .set_file_name(&default_name)
-        .add_filter("Export File", &[ext.as_str()])
-        .blocking_save_file();
+    let dest = save_file_async(
+        &app,
+        "Ekspor Catatan & Sorotan",
+        &default_name,
+        "Export File",
+        &[ext.as_str()],
+    )
+    .await;
 
     let Some(fp) = dest else {
         return Ok(None);
     };
-    let Some(path) = fp.as_path() else {
-        return Ok(None);
-    };
 
-    state
-        .storage
-        .export_annotations(book_id.as_deref(), &fmt, path)
-        .map(Some)
-        .map_err(|e| e.to_string())
+    export_to_picked_dest(&app, &state.storage, fp, &ext, |path| {
+        state
+            .storage
+            .export_annotations(book_id.as_deref(), &fmt, path)
+            .map_err(|e| e.to_string())
+    })
+    .map(Some)
 }
 
 #[tauri::command]
@@ -694,23 +886,22 @@ async fn pick_and_import_annotations(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Option<ImportReport>, String> {
-    let picked = app
-        .dialog()
-        .file()
-        .set_title("Impor Catatan & Sorotan (.json / .csv)")
-        .add_filter("Annotations", &["json", "csv"])
-        .blocking_pick_file();
+    let picked = pick_file_async(
+        &app,
+        "Impor Catatan & Sorotan (.json / .csv)",
+        "Annotations",
+        &["json", "csv"],
+    )
+    .await;
 
     let Some(fp) = picked else {
         return Ok(None);
     };
-    let Some(path) = fp.as_path() else {
-        return Ok(None);
-    };
+    let temp = materialize_picked_file(&app, &state.storage, fp, Some("json"))?;
 
     state
         .storage
-        .import_annotations_from_file(path)
+        .import_annotations_from_file(&temp.path)
         .map(Some)
         .map_err(|e| e.to_string())
 }
@@ -718,22 +909,21 @@ async fn pick_and_import_annotations(
 #[tauri::command]
 async fn save_binary_export(
     app: AppHandle,
+    state: State<'_, AppState>,
     default_name: String,
     extension: String,
     data_base64: String,
 ) -> Result<bool, String> {
-    let dest = app
-        .dialog()
-        .file()
-        .set_title("Simpan Kartu Kutipan")
-        .set_file_name(&default_name)
-        .add_filter("Image", &[extension.as_str()])
-        .blocking_save_file();
+    let dest = save_file_async(
+        &app,
+        "Simpan Kartu Kutipan",
+        &default_name,
+        "Image",
+        &[extension.as_str()],
+    )
+    .await;
 
     let Some(fp) = dest else {
-        return Ok(false);
-    };
-    let Some(path) = fp.as_path() else {
         return Ok(false);
     };
 
@@ -744,7 +934,9 @@ async fn save_binary_export(
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(raw_b64.trim())
         .map_err(|e| format!("Gagal decode gambar: {e}"))?;
-    fs::write(path, bytes).map_err(|e| format!("Gagal menyimpan berkas: {e}"))?;
+    export_to_picked_dest(&app, &state.storage, fp, &extension, |path| {
+        fs::write(path, bytes).map_err(|e| format!("Gagal menyimpan berkas: {e}"))
+    })?;
     Ok(true)
 }
 
@@ -774,26 +966,26 @@ async fn export_book_hdz(
         .collect();
     let default_name = format!("{}.hdz", safe_name.trim());
 
-    let dest = app
-        .dialog()
-        .file()
-        .set_title("Ekspor Paket Portabel .hdz")
-        .set_file_name(&default_name)
-        .add_filter("haread Book Archive", &["hdz"])
-        .blocking_save_file();
+    let dest = save_file_async(
+        &app,
+        "Ekspor Paket Portabel .hdz",
+        &default_name,
+        "haread Book Archive",
+        &["hdz"],
+    )
+    .await;
 
     let Some(fp) = dest else {
         return Ok(false);
     };
-    let Some(path) = fp.as_path() else {
-        return Ok(false);
-    };
 
-    state
-        .storage
-        .export_book_hdz(&book_id, path)
-        .map(|()| true)
-        .map_err(|e| e.to_string())
+    export_to_picked_dest(&app, &state.storage, fp, "hdz", |path| {
+        state
+            .storage
+            .export_book_hdz(&book_id, path)
+            .map_err(|e| e.to_string())
+    })?;
+    Ok(true)
 }
 
 #[tauri::command]
@@ -801,23 +993,22 @@ async fn pick_and_inspect_hdz(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Option<HdzInspectReport>, String> {
-    let picked = app
-        .dialog()
-        .file()
-        .set_title("Impor Paket Portabel .hdz")
-        .add_filter("haread Book Archive", &["hdz"])
-        .blocking_pick_file();
+    let picked = pick_file_async(
+        &app,
+        "Impor Paket Portabel .hdz",
+        "haread Book Archive",
+        &["hdz"],
+    )
+    .await;
 
     let Some(fp) = picked else {
         return Ok(None);
     };
-    let Some(path) = fp.as_path() else {
-        return Ok(None);
-    };
+    let temp = materialize_picked_file(&app, &state.storage, fp, Some("hdz"))?;
 
     state
         .storage
-        .inspect_book_hdz(path)
+        .inspect_book_hdz(&temp.path)
         .map(Some)
         .map_err(|e| e.to_string())
 }
@@ -855,19 +1046,18 @@ async fn pick_and_import_hdz(
     state: State<'_, AppState>,
     conflict_policy: Option<String>,
 ) -> Result<Option<ImportReport>, String> {
-    let picked = app
-        .dialog()
-        .file()
-        .set_title("Impor Paket Portabel .hdz")
-        .add_filter("haread Book Archive", &["hdz"])
-        .blocking_pick_file();
+    let picked = pick_file_async(
+        &app,
+        "Impor Paket Portabel .hdz",
+        "haread Book Archive",
+        &["hdz"],
+    )
+    .await;
 
     let Some(fp) = picked else {
         return Ok(None);
     };
-    let Some(path) = fp.as_path() else {
-        return Ok(None);
-    };
+    let temp = materialize_picked_file(&app, &state.storage, fp, Some("hdz"))?;
 
     let policy = conflict_policy
         .as_deref()
@@ -875,7 +1065,7 @@ async fn pick_and_import_hdz(
         .unwrap_or_default();
     state
         .storage
-        .import_book_hdz_with_policy(path, policy)
+        .import_book_hdz_with_policy(&temp.path, policy)
         .map(Some)
         .map_err(|e| e.to_string())
 }
@@ -920,26 +1110,26 @@ async fn export_full_backup(
     state: State<'_, AppState>,
 ) -> Result<Option<u64>, String> {
     let stamp = Utc::now().format("%Y%m%d");
-    let dest = app
-        .dialog()
-        .file()
-        .set_title("Ekspor Backup Lengkap Vault haread")
-        .set_file_name(format!("haread-backup-{stamp}.zip"))
-        .add_filter("Backup Archive", &["zip"])
-        .blocking_save_file();
+    let dest = save_file_async(
+        &app,
+        "Ekspor Backup Lengkap Vault haread",
+        &format!("haread-backup-{stamp}.zip"),
+        "Backup Archive",
+        &["zip"],
+    )
+    .await;
 
     let Some(fp) = dest else {
         return Ok(None);
     };
-    let Some(path) = fp.as_path() else {
-        return Ok(None);
-    };
 
-    state
-        .storage
-        .export_full_vault_backup(path)
-        .map(Some)
-        .map_err(|e| e.to_string())
+    export_to_picked_dest(&app, &state.storage, fp, "zip", |path| {
+        state
+            .storage
+            .export_full_vault_backup(path)
+            .map_err(|e| e.to_string())
+    })
+    .map(Some)
 }
 
 #[tauri::command]
@@ -947,23 +1137,22 @@ async fn pick_and_restore_full_backup(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<bool, String> {
-    let picked = app
-        .dialog()
-        .file()
-        .set_title("Pulihkan Backup Lengkap Vault haread")
-        .add_filter("Backup Archive", &["zip"])
-        .blocking_pick_file();
+    let picked = pick_file_async(
+        &app,
+        "Pulihkan Backup Lengkap Vault haread",
+        "Backup Archive",
+        &["zip"],
+    )
+    .await;
 
     let Some(fp) = picked else {
         return Ok(false);
     };
-    let Some(path) = fp.as_path() else {
-        return Ok(false);
-    };
+    let temp = materialize_picked_file(&app, &state.storage, fp, Some("zip"))?;
 
     state
         .storage
-        .restore_full_vault_backup(path)
+        .restore_full_vault_backup(&temp.path)
         .map(|()| true)
         .map_err(|e| e.to_string())
 }
@@ -974,12 +1163,19 @@ async fn pick_and_restore_full_backup(
 // =============================================================================
 
 fn current_device_name() -> String {
-    std::env::var("COMPUTERNAME")
-        .or_else(|_| std::env::var("HOSTNAME"))
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| format!("haread Desktop ({})", std::env::consts::OS))
+    #[cfg(target_os = "android")]
+    {
+        "haread Android".to_string()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        std::env::var("COMPUTERNAME")
+            .or_else(|_| std::env::var("HOSTNAME"))
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| format!("haread Desktop ({})", std::env::consts::OS))
+    }
 }
 
 fn build_sync_config_view(storage: &StorageEngine) -> Result<SyncConfigView, String> {
@@ -1256,12 +1452,20 @@ fn save_sync_config(
 
 #[tauri::command]
 async fn pick_sync_folder(app: AppHandle) -> Result<Option<String>, String> {
-    let picked = app
-        .dialog()
-        .file()
-        .set_title("Pilih Folder Sinkronisasi Lokal / Cloud Drive")
-        .blocking_pick_folder();
-    Ok(picked.and_then(|fp| fp.as_path().map(|p| p.to_string_lossy().to_string())))
+    #[cfg(target_os = "android")]
+    {
+        let _ = app;
+        Err("Sinkronisasi folder lokal hanya tersedia di komputer. Gunakan haread Cloud, WebDAV, atau S3 di ponsel.".to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let picked = app
+            .dialog()
+            .file()
+            .set_title("Pilih Folder Sinkronisasi Lokal / Cloud Drive")
+            .blocking_pick_folder();
+        Ok(picked.and_then(|fp| fp.as_path().map(|p| p.to_string_lossy().to_string())))
+    }
 }
 
 #[tauri::command]
@@ -1614,28 +1818,26 @@ async fn pick_and_import_dictionary(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Option<LocalDictionary>, String> {
-    let picked = tauri::async_runtime::spawn_blocking(move || {
-        app.dialog()
-            .file()
-            .set_title("Pilih Berkas Kamus (.mdx atau .ifo)")
-            .add_filter("Kamus Lokal", &["mdx", "ifo"])
-            .blocking_pick_file()
-    })
-    .await
-    .map_err(|e| format!("Gagal membuka dialog berkas: {e}"))?;
+    let picked = pick_file_async(
+        &app,
+        "Pilih Berkas Kamus (.mdx atau .ifo)",
+        "Kamus Lokal",
+        &["mdx", "ifo"],
+    )
+    .await;
 
     let Some(fp) = picked else {
         return Ok(None);
     };
-    let path = fp
-        .into_path()
-        .map_err(|e| format!("Lokasi berkas tidak valid: {e}"))?;
+    let temp = materialize_picked_file(&app, &state.storage, fp, None)?;
+    let path = temp.path.clone();
     let storage = Arc::clone(&state.storage);
     let dict =
         tauri::async_runtime::spawn_blocking(move || import_local_dictionary(&storage, &path))
             .await
             .map_err(|e| format!("Gagal mengimpor kamus: {e}"))?
             .map_err(|e| e.to_string())?;
+    drop(temp);
     Ok(Some(dict))
 }
 
@@ -1852,22 +2054,30 @@ fn save_integrations_config(
 
 #[tauri::command]
 async fn pick_obsidian_folder(app: AppHandle) -> Result<Option<String>, String> {
-    let picked = tauri::async_runtime::spawn_blocking(move || {
-        app.dialog()
-            .file()
-            .set_title("Pilih Folder Catatan Markdown / Obsidian")
-            .blocking_pick_folder()
-    })
-    .await
-    .map_err(|e| format!("Gagal membuka dialog folder: {e}"))?;
-    match picked {
-        Some(fp) => {
-            let path = fp
-                .into_path()
-                .map_err(|e| format!("Lokasi folder tidak valid: {e}"))?;
-            Ok(Some(path.to_string_lossy().into_owned()))
+    #[cfg(target_os = "android")]
+    {
+        let _ = app;
+        Err("Ekspor folder catatan otomatis saat ini hanya tersedia di komputer.".to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let picked = tauri::async_runtime::spawn_blocking(move || {
+            app.dialog()
+                .file()
+                .set_title("Pilih Folder Catatan Markdown / Obsidian")
+                .blocking_pick_folder()
+        })
+        .await
+        .map_err(|e| format!("Gagal membuka dialog folder: {e}"))?;
+        match picked {
+            Some(fp) => {
+                let path = fp
+                    .into_path()
+                    .map_err(|e| format!("Lokasi folder tidak valid: {e}"))?;
+                Ok(Some(path.to_string_lossy().into_owned()))
+            }
+            None => Ok(None),
         }
-        None => Ok(None),
     }
 }
 
@@ -1983,74 +2193,89 @@ fn open_os_speech_settings() -> Result<(), String> {
     haread_services::speech::open_os_speech_settings().map_err(|e| e.to_string())
 }
 
-fn resolve_default_vault_dir() -> PathBuf {
-    if let Some(proj_dirs) = ProjectDirs::from("app", "haread", "haread") {
-        proj_dirs.data_local_dir().join("vault")
-    } else {
-        std::env::temp_dir().join("haread-vault")
+fn resolve_default_vault_dir(app: &AppHandle) -> (PathBuf, PathBuf) {
+    if let Ok(app_data) = app.path().app_local_data_dir() {
+        let _ = fs::create_dir_all(&app_data);
+        return (app_data.join("vault"), app_data);
     }
+    if let Some(proj_dirs) = ProjectDirs::from("app", "haread", "haread") {
+        let base = proj_dirs.data_local_dir().to_path_buf();
+        return (base.join("vault"), base);
+    }
+    let fallback = std::env::temp_dir().join("haread");
+    (fallback.join("vault"), fallback)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let vault_dir = resolve_default_vault_dir();
-    let storage = Arc::new(
-        StorageEngine::open_in_vault(&vault_dir)
-            .expect("Gagal menginisialisasi local vault & SQLite FTS5 haread"),
-    );
-
-    // Automated startup WAL-safe snapshot (at most once per calendar day to keep startups fast)
-    if let Ok(settings) = storage.get_settings()
-        && settings.auto_snapshot_limit > 0
-    {
-        let today_prefix = format!("haread-snapshot-{}", Utc::now().format("%Y%m%d"));
-        let has_today = storage
-            .list_snapshots()
-            .map(|list| list.iter().any(|s| s.file_name.starts_with(&today_prefix)))
-            .unwrap_or(false);
-        if !has_today {
-            let _ = storage.create_snapshot(settings.auto_snapshot_limit);
-        }
-    }
-
-    let pool = Arc::new(BookSessionPool::new());
-    let dict_pool = Arc::new(DictSessionPool::new());
-    let sync_manager = Arc::new(SyncManager::new(Arc::clone(&storage)));
-
-    let protocol_storage = Arc::clone(&storage);
-    let protocol_pool = Arc::clone(&pool);
-    let protocol_dict_pool = Arc::clone(&dict_pool);
-    let setup_sync = Arc::clone(&sync_manager);
-    let periodic_sync = Arc::clone(&sync_manager);
-
+    let protocol_state: Arc<OnceLock<AppState>> = Arc::new(OnceLock::new());
+    let protocol_state_ref = Arc::clone(&protocol_state);
     let cli_callback_url = std::env::args().find(|arg| arg.starts_with("haread://auth/callback"));
-
-    let app_state = AppState {
-        storage,
-        pool,
-        dict_pool,
-        vault_dir,
-        sync_manager,
-    };
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
-        .manage(app_state)
         .register_uri_scheme_protocol("haread", move |_ctx, request| {
+            let Some(state) = protocol_state_ref.get() else {
+                return tauri::http::Response::builder()
+                    .status(tauri::http::StatusCode::SERVICE_UNAVAILABLE)
+                    .body(b"Aplikasi sedang memuat".to_vec())
+                    .expect("valid static response");
+            };
             protocol::handle_haread_protocol(
-                &protocol_storage,
-                &protocol_pool,
-                &protocol_dict_pool,
+                &state.storage,
+                &state.pool,
+                &state.dict_pool,
                 &request,
             )
         })
         .setup(move |app| {
-            let _main = app.get_webview_window("main");
             let handle = app.handle().clone();
+            let (vault_dir, app_data_dir) = resolve_default_vault_dir(&handle);
+            keyring_vault::init_mobile_secrets_dir(&app_data_dir);
+
+            let storage = Arc::new(
+                StorageEngine::open_in_vault(&vault_dir)
+                    .expect("Gagal menginisialisasi local vault & SQLite FTS5 haread"),
+            );
+
+            // Automated startup WAL-safe snapshot (at most once per calendar day to keep startups fast)
+            if let Ok(settings) = storage.get_settings()
+                && settings.auto_snapshot_limit > 0
+            {
+                let today_prefix = format!("haread-snapshot-{}", Utc::now().format("%Y%m%d"));
+                let has_today = storage
+                    .list_snapshots()
+                    .map(|list| list.iter().any(|s| s.file_name.starts_with(&today_prefix)))
+                    .unwrap_or(false);
+                if !has_today {
+                    let _ = storage.create_snapshot(settings.auto_snapshot_limit);
+                }
+            }
+
+            let pool = Arc::new(BookSessionPool::new());
+            let dict_pool = Arc::new(DictSessionPool::new());
+            let sync_manager = Arc::new(SyncManager::new(Arc::clone(&storage)));
+
+            let managed_state = AppState {
+                storage: Arc::clone(&storage),
+                pool: Arc::clone(&pool),
+                dict_pool: Arc::clone(&dict_pool),
+                vault_dir: vault_dir.clone(),
+                sync_manager: Arc::clone(&sync_manager),
+            };
+            let _ = protocol_state.set(AppState {
+                storage,
+                pool,
+                dict_pool,
+                vault_dir,
+                sync_manager: Arc::clone(&sync_manager),
+            });
+            app.manage(managed_state);
 
             if let Some(cb_url) = cli_callback_url.clone() {
-                let cb_mgr = Arc::clone(&setup_sync);
+                let cb_mgr = Arc::clone(&sync_manager);
                 let cb_app = handle.clone();
                 tauri::async_runtime::spawn(async move {
                     if let Ok(status) = cb_mgr.handle_auth_callback_url(&cb_url).await {
@@ -2059,8 +2284,8 @@ pub fn run() {
                 });
             }
 
-            setup_sync.schedule_startup_sync(handle.clone());
-            periodic_sync.spawn_periodic_loop(handle);
+            Arc::clone(&sync_manager).schedule_startup_sync(handle.clone());
+            sync_manager.spawn_periodic_loop(handle);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

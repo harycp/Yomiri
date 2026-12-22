@@ -412,13 +412,13 @@ export function FixedDocumentViewer({
     <div className="flex min-h-0 flex-1 flex-col">
       {/* Quiet Ivory Secondary Viewer Bar */}
       <div
-        className="flex h-11 shrink-0 items-center justify-between gap-2 border-b px-4 text-xs"
+        className="hr-no-scrollbar flex h-11 shrink-0 items-center justify-between gap-2 overflow-x-auto border-b px-3 text-xs sm:px-4"
         style={{
           backgroundColor: "var(--hr-surface)",
           borderColor: "var(--hr-border-subtle)",
         }}
       >
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
           <div className="hr-segment">
             {(
               [

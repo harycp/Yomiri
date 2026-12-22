@@ -114,7 +114,7 @@ export function ReadAloudBar({
 
   return (
     <div
-      className="fixed bottom-14 left-1/2 z-40 flex -translate-x-1/2 flex-col items-center gap-2"
+      className="fixed bottom-[calc(3.5rem+env(safe-area-inset-bottom))] left-1/2 z-40 flex max-w-[calc(100vw-16px)] -translate-x-1/2 flex-col items-center gap-2"
       onMouseDown={(e) => e.stopPropagation()}
     >
       {/* Compact Quiet Ivory Settings Popover */}
@@ -284,7 +284,7 @@ export function ReadAloudBar({
 
       {/* Main Floating Quiet Ivory Player Pill */}
       <div
-        className="hr-popover flex items-center gap-2 rounded-full px-3 py-1.5"
+        className="hr-popover flex max-w-full items-center gap-1.5 rounded-full px-2.5 py-1.5 sm:gap-2 sm:px-3"
         style={{
           color: "var(--hr-text)",
           borderRadius: "999px",

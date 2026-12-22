@@ -358,17 +358,106 @@ pub fn save_book_cover_from_data_url(
     Ok(hash)
 }
 
-/// Resolves the canonical protocol origin used by WebView (`http://haread.localhost` on Windows WebView2).
+/// Resolves the canonical protocol origin used by WebView
+/// (`http://haread.localhost` on Windows WebView2 & Android WebView).
 #[must_use]
 pub fn default_protocol_origin() -> &'static str {
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "android"))]
     {
         "http://haread.localhost"
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "windows", target_os = "android")))]
     {
         "haread://localhost"
     }
+}
+
+/// Infers a safe book/archive file extension from magic bytes and ZIP container entries
+/// when an Android SAF `content://` URI omits or obscures the filename extension.
+#[must_use]
+pub fn sniff_book_extension(path: &Path) -> Option<&'static str> {
+    use std::io::Read;
+    let mut header = [0u8; 128];
+    let n = std::fs::File::open(path).ok()?.read(&mut header).ok()?;
+    let bytes = &header[..n];
+
+    if bytes.starts_with(b"%PDF-") {
+        return Some("pdf");
+    }
+    if bytes.starts_with(b"AT&TFORM") {
+        return Some("djvu");
+    }
+    if bytes.starts_with(b"ITSF") {
+        return Some("chm");
+    }
+    if bytes.starts_with(&[0x89, 0x9B, 0x9A, 0xDE]) {
+        return Some("umd");
+    }
+    if bytes.starts_with(b"{\\rtf") {
+        return Some("rtf");
+    }
+    if bytes.starts_with(b"Rar!\x1a\x07") {
+        return Some("cbr");
+    }
+    if bytes.starts_with(&[0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C]) {
+        return Some("cb7");
+    }
+    if bytes.starts_with(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]) {
+        return Some("doc");
+    }
+    if bytes.len() >= 68 {
+        let sig = &bytes[60..68];
+        if sig == b"BOOKMOBI" || sig == b"TEXtREAd" {
+            return Some("mobi");
+        }
+    }
+    if bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06") {
+        let f = std::fs::File::open(path).ok()?;
+        let mut archive = zip::ZipArchive::new(f).ok()?;
+        let mut has_image = false;
+        for i in 0..archive.len().min(64) {
+            let Ok(entry) = archive.by_index_raw(i) else {
+                continue;
+            };
+            let name = entry.name().to_ascii_lowercase();
+            if name == "manifest.json" {
+                return Some("hdz");
+            }
+            if name == "mimetype" || name == "meta-inf/container.xml" || name.ends_with(".opf") {
+                return Some("epub");
+            }
+            if name == "word/document.xml" {
+                return Some("docx");
+            }
+            if name == "ppt/presentation.xml" {
+                return Some("pptx");
+            }
+            if name == "ofd.xml" {
+                return Some("ofd");
+            }
+            if name == "fixeddocseq.fdseq" || name.ends_with(".fpage") {
+                return Some("xps");
+            }
+            if name.ends_with(".jpg")
+                || name.ends_with(".jpeg")
+                || name.ends_with(".png")
+                || name.ends_with(".webp")
+            {
+                has_image = true;
+            }
+        }
+        if has_image {
+            return Some("cbz");
+        }
+    }
+    let text_sample = String::from_utf8_lossy(bytes);
+    if text_sample.contains("<FictionBook") {
+        return Some("fb2");
+    }
+    if text_sample.contains("<!DOCTYPE html") || text_sample.contains("<html") {
+        return Some("html");
+    }
+    None
 }
 
 /// Resolves the validated local file path for a book inside the vault.

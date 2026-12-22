@@ -109,7 +109,7 @@ export function SendToKindleModal({
       onClick={onClose}
     >
       <div
-        className="hr-popover w-full max-w-md overflow-hidden"
+        className="hr-popover max-h-[90vh] w-full max-w-md overflow-y-auto"
         style={{ color: "var(--hr-text)" }}
         onClick={(e) => e.stopPropagation()}
       >

@@ -33,6 +33,7 @@ interface NoteEditorDrawerProps {
   onAddGlobalTag?: (tag: string) => void;
   onOpenQuoteCard?: (note: Note) => void;
   onClose: () => void;
+  mobileSheet?: boolean;
 }
 
 const STYLE_BUTTONS: {
@@ -66,6 +67,7 @@ export function NoteEditorDrawer({
   onAddGlobalTag,
   onOpenQuoteCard,
   onClose,
+  mobileSheet = false,
 }: NoteEditorDrawerProps) {
   const [content, setContent] = useState(note.note_content);
   const [format, setFormat] = useState<NoteContentFormat>(
@@ -185,27 +187,32 @@ export function NoteEditorDrawer({
   return (
     <aside
       className={
-        floating
-          ? "hr-popover fixed right-6 top-16 bottom-12 z-40 flex flex-col overflow-hidden text-xs"
-          : "relative flex shrink-0 flex-col border-l text-xs"
+        mobileSheet
+          ? "hr-sheet-up hr-safe-bottom relative flex max-h-[86vh] w-full flex-col overflow-hidden rounded-t-2xl border-t text-xs"
+          : floating
+            ? "hr-popover fixed right-6 top-16 bottom-12 z-40 flex flex-col overflow-hidden text-xs"
+            : "relative flex shrink-0 flex-col border-l text-xs"
       }
       style={{
-        width: `${widthPx}px`,
-        backgroundColor: "var(--hr-surface)",
-        borderColor: floating ? "var(--hr-border)" : "var(--hr-border-subtle)",
+        width: mobileSheet ? "100%" : `${widthPx}px`,
+        backgroundColor: mobileSheet ? "var(--hr-elevated)" : "var(--hr-surface)",
+        borderColor: mobileSheet || floating ? "var(--hr-border)" : "var(--hr-border-subtle)",
+        boxShadow: mobileSheet ? "var(--hr-shadow)" : undefined,
       }}
     >
-      {/* Left-edge drag resize handle */}
-      <div
-        role="separator"
-        aria-orientation="vertical"
-        title="Seret untuk mengubah lebar editor catatan"
-        onPointerDown={(e) => {
-          e.preventDefault();
-          resizingRef.current = true;
-        }}
-        className="absolute bottom-0 left-0 top-0 z-10 w-1.5 cursor-ew-resize hover:bg-[var(--hr-hover)]"
-      />
+      {/* Left-edge drag resize handle (desktop only) */}
+      {!mobileSheet && (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          title="Seret untuk mengubah lebar editor catatan"
+          onPointerDown={(e) => {
+            e.preventDefault();
+            resizingRef.current = true;
+          }}
+          className="absolute bottom-0 left-0 top-0 z-10 w-1.5 cursor-ew-resize hover:bg-[var(--hr-hover)]"
+        />
+      )}
 
       {/* Header */}
       <div
