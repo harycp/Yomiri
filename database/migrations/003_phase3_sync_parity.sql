@@ -1,5 +1,5 @@
 -- ============================================================================
--- haread — PostgreSQL Migration 003 (Phase 3 Full Delta Sync Parity)
+-- yomiri — PostgreSQL Migration 003 (Phase 3 Full Delta Sync Parity)
 -- Adds soft-delete tombstones (`deleted_at`), delta-pull indexes, and `plugins`
 -- table for strict 1:1 parity with SQLite v3.
 -- ============================================================================

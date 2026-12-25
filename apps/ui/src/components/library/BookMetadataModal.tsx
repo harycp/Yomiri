@@ -5,7 +5,7 @@ import {
   type BookDetailsPatch,
   type MetadataCandidate,
   applyBookMetadata,
-  buildHareadUrl,
+  buildYomiriUrl,
   lookupBookMetadata,
   updateBookDetails,
 } from "../../lib/tauri";
@@ -50,7 +50,7 @@ export function BookMetadataModal({
   const [saving, setSaving] = useState(false);
 
   const localCoverPreview = book.cover_hash
-    ? buildHareadUrl(protocolOrigin, `cover/${book.id}?v=${book.cover_hash}`)
+    ? buildYomiriUrl(protocolOrigin, `cover/${book.id}?v=${book.cover_hash}`)
     : null;
   const activePreviewUrl = coverUrl.trim() || localCoverPreview;
 

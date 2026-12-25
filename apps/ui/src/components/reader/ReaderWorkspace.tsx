@@ -98,7 +98,7 @@ import {
   type TextAnchor,
   type TextRule,
   type TocNode,
-  buildHareadUrl,
+  buildYomiriUrl,
   createBookmark,
   deleteBookStyleOverride,
   deleteBookmark,
@@ -117,7 +117,7 @@ import {
   upsertNote,
   upsertTextRule,
 } from "../../lib/tauri";
-import { type OpenBookTab, useHareadStore } from "../../store/useHareadStore";
+import { type OpenBookTab, useYomiriStore } from "../../store/useYomiriStore";
 import { type QuoteCardData, QuoteCardModal } from "../library/QuoteCardModal";
 import { ComicViewer } from "./ComicViewer";
 import { DictionaryPopover } from "./DictionaryPopover";
@@ -189,28 +189,28 @@ function measureContentColumnCount(
 }
 
 export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
-  const theme = useHareadStore((s) => s.theme);
-  const globalTypography = useHareadStore((s) => s.settings.typography);
-  const globalNoteTags = useHareadStore((s) => s.settings.note_tags);
-  const userShortcuts = useHareadStore((s) => s.settings.shortcuts);
-  const storeWebSearchUrl = useHareadStore((s) => s.settings.web_search_url);
+  const theme = useYomiriStore((s) => s.theme);
+  const globalTypography = useYomiriStore((s) => s.settings.typography);
+  const globalNoteTags = useYomiriStore((s) => s.settings.note_tags);
+  const userShortcuts = useYomiriStore((s) => s.settings.shortcuts);
+  const storeWebSearchUrl = useYomiriStore((s) => s.settings.web_search_url);
   const effectiveWebSearchUrl = webSearchUrl ?? storeWebSearchUrl;
-  const customFonts = useHareadStore((s) => s.customFonts);
-  const protocolOrigin = useHareadStore(
-    (s) => s.appInfo?.protocol_origin ?? "http://haread.localhost",
+  const customFonts = useYomiriStore((s) => s.customFonts);
+  const protocolOrigin = useYomiriStore(
+    (s) => s.appInfo?.protocol_origin ?? "http://yomiri.localhost",
   );
-  const setTheme = useHareadStore((s) => s.setTheme);
-  const updateTypography = useHareadStore((s) => s.updateTypography);
-  const addGlobalNoteTag = useHareadStore((s) => s.addGlobalNoteTag);
-  const refreshCustomFonts = useHareadStore((s) => s.refreshCustomFonts);
-  const setActiveTab = useHareadStore((s) => s.setActiveTab);
-  const setActiveNav = useHareadStore((s) => s.setActiveNav);
-  const setTabSection = useHareadStore((s) => s.setTabSection);
-  const clearPendingJump = useHareadStore((s) => s.clearPendingJump);
-  const persistProgress = useHareadStore((s) => s.persistProgress);
-  const refreshLibrary = useHareadStore((s) => s.refreshLibrary);
-  const setStatusMessage = useHareadStore((s) => s.setStatusMessage);
-  const setKindleModalBook = useHareadStore((s) => s.setKindleModalBook);
+  const setTheme = useYomiriStore((s) => s.setTheme);
+  const updateTypography = useYomiriStore((s) => s.updateTypography);
+  const addGlobalNoteTag = useYomiriStore((s) => s.addGlobalNoteTag);
+  const refreshCustomFonts = useYomiriStore((s) => s.refreshCustomFonts);
+  const setActiveTab = useYomiriStore((s) => s.setActiveTab);
+  const setActiveNav = useYomiriStore((s) => s.setActiveNav);
+  const setTabSection = useYomiriStore((s) => s.setTabSection);
+  const clearPendingJump = useYomiriStore((s) => s.clearPendingJump);
+  const persistProgress = useYomiriStore((s) => s.persistProgress);
+  const refreshLibrary = useYomiriStore((s) => s.refreshLibrary);
+  const setStatusMessage = useYomiriStore((s) => s.setStatusMessage);
+  const setKindleModalBook = useYomiriStore((s) => s.setKindleModalBook);
 
   const isMobile = useIsMobile();
   const [tocOpen, setTocOpen] = useState(() =>
@@ -845,8 +845,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
         animated &&
         clamped !== fromPage &&
         Math.abs(clamped - fromPage) === 1 &&
-        pageTurnMode === "curl" &&
-        !isMobile
+        pageTurnMode === "curl"
       ) {
         const direction: "next" | "prev" = clamped > fromPage ? "next" : "prev";
         if (
@@ -897,7 +896,6 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     },
     [
       currentPage,
-      isMobile,
       isPaginated,
       isRtl,
       launchPaperCurl,
@@ -3190,7 +3188,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   }, [visibleBookNotes, noteFilter, noteSort]);
 
   const bookCoverUrl = session.book.cover_hash
-    ? buildHareadUrl(protocolOrigin, `cover/${bookId}`)
+    ? buildYomiriUrl(protocolOrigin, `cover/${bookId}`)
     : null;
 
   const etaLabel = formatEtaMinutes(etaMinutes);
@@ -3873,11 +3871,11 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
             )}
             {/* Scoped book stylesheet -> User Typography Override -> Per-Book Custom CSS */}
             {scopedCssText && (
-              <style data-haread-book-css="true">{scopedCssText}</style>
+              <style data-yomiri-book-css="true">{scopedCssText}</style>
             )}
-            <style data-haread-user-typo="true">{userTypographyCss}</style>
+            <style data-yomiri-user-typo="true">{userTypographyCss}</style>
             {bookStyleOverride?.custom_css && (
-              <style data-haread-per-book-css="true">
+              <style data-yomiri-per-book-css="true">
                 {bookStyleOverride.custom_css}
               </style>
             )}
@@ -4112,7 +4110,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                     }}
                   >
                     <article
-                      id="haread-prose-root"
+                      id="yomiri-prose-root"
                       ref={proseRef}
                       className={`hr-book-scope hr-reader-prose ${typography.paragraph_focus ? "hr-focus-mode" : ""}`}
                       style={proseInlineStyle}
@@ -4152,7 +4150,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                 className="flex-1 overflow-y-auto"
               >
                 <article
-                  id="haread-prose-root"
+                  id="yomiri-prose-root"
                   ref={proseRef}
                   className={`hr-book-scope hr-reader-prose mx-auto ${typography.paragraph_focus ? "hr-focus-mode" : ""}`}
                   style={{

@@ -1,9 +1,9 @@
-﻿/**
+/**
  * Zero-DOM-Mutation CSS Custom Highlight Engine + Triple-Selector Anti-Drift Anchoring.
  *
  * - Never calls `textNode.splitText()` or inserts `<span>` wrappers for user highlights.
  * - Anchors every reflowable highlight with `TextAnchor`:
- *     1. Canonical UTF-16 character offsets relative to `#haread-prose-root`
+ *     1. Canonical UTF-16 character offsets relative to `#yomiri-prose-root`
  *     2. EPUB CFI 1.1 range identifier
  *     3. W3C `TextQuoteSelector` (`exact`, `prefix`, `suffix`) for automatic self-healing
  * - Renders styles (`background`, `underline`, `strikethrough`, `wavy`) via `CSS.highlights`
@@ -29,7 +29,7 @@ export interface NoteBadgePin {
   hasNoteBody: boolean;
 }
 
-const HIGHLIGHT_STYLE_SHEET_ID = "haread-dynamic-highlights-css";
+const HIGHLIGHT_STYLE_SHEET_ID = "yomiri-dynamic-highlights-css";
 const REGISTERED_KEYS_PREFIX = "hr-hl-";
 
 /**

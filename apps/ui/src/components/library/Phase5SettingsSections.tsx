@@ -1174,7 +1174,7 @@ export function IntegrationsSettingsTab({
                 className="mt-0.5 text-xs"
                 style={{ color: "var(--hr-text-muted)" }}
               >
-                Samakan halaman terakhir yang dibaca antara haread dan perangkat
+                Samakan halaman terakhir yang dibaca antara Yomiri dan perangkat
                 e-ink KOReader.
               </p>
             </div>

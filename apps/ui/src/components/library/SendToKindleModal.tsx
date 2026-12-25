@@ -3,10 +3,10 @@ import { AlertTriangle, CheckCircle2, Mail, Send, X } from "lucide-react";
 import {
   type Book,
   type SendToKindleMode,
-  buildHareadUrl,
+  buildYomiriUrl,
   sendToKindle,
 } from "../../lib/tauri";
-import { useHareadStore } from "../../store/useHareadStore";
+import { useYomiriStore } from "../../store/useYomiriStore";
 import { EmptyCover } from "./EmptyCover";
 
 interface SendToKindleModalProps {
@@ -28,13 +28,13 @@ export function SendToKindleModal({
   protocolOrigin,
   onClose,
 }: SendToKindleModalProps) {
-  const settings = useHareadStore((s) => s.settings);
-  const authStatus = useHareadStore((s) => s.authStatus);
-  const syncConfigView = useHareadStore((s) => s.syncConfigView);
-  const updateSettings = useHareadStore((s) => s.updateSettings);
-  const setActiveNav = useHareadStore((s) => s.setActiveNav);
-  const setActiveTab = useHareadStore((s) => s.setActiveTab);
-  const setStatusMessage = useHareadStore((s) => s.setStatusMessage);
+  const settings = useYomiriStore((s) => s.settings);
+  const authStatus = useYomiriStore((s) => s.authStatus);
+  const syncConfigView = useYomiriStore((s) => s.syncConfigView);
+  const updateSettings = useYomiriStore((s) => s.updateSettings);
+  const setActiveNav = useYomiriStore((s) => s.setActiveNav);
+  const setActiveTab = useYomiriStore((s) => s.setActiveTab);
+  const setStatusMessage = useYomiriStore((s) => s.setStatusMessage);
 
   const hasPersonalSmtp = Boolean(
     syncConfigView?.config.smtp_email?.trim() &&
@@ -60,7 +60,7 @@ export function SendToKindleModal({
 
   const overSizeLimit = book.file_size > MAX_KINDLE_BYTES;
   const coverUrl = book.cover_hash
-    ? buildHareadUrl(protocolOrigin, `cover/${book.id}?v=${book.cover_hash}`)
+    ? buildYomiriUrl(protocolOrigin, `cover/${book.id}?v=${book.cover_hash}`)
     : book.cover_url;
 
   const handleOpenSyncSetup = () => {
@@ -230,7 +230,7 @@ export function SendToKindleModal({
                 className="hr-segment-btn"
                 data-active={mode === "gateway"}
               >
-                haread Cloud
+                Yomiri Cloud
               </button>
               <button
                 type="button"
@@ -247,7 +247,7 @@ export function SendToKindleModal({
                 className="hr-card-inset flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-[11px]"
                 style={{ color: "var(--hr-text-muted)" }}
               >
-                <span>Masuk ke akun haread Cloud untuk mengirim.</span>
+                <span>Masuk ke akun Yomiri Cloud untuk mengirim.</span>
                 <button
                   type="button"
                   onClick={handleOpenSyncSetup}

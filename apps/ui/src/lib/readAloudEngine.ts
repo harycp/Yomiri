@@ -228,7 +228,7 @@ function cleanSpokenText(raw: string): string {
 }
 
 /**
- * Extracts an ordered array of zero-DOM-mutation `ReadAloudSegment`s from `#haread-prose-root`.
+ * Extracts an ordered array of zero-DOM-mutation `ReadAloudSegment`s from `#yomiri-prose-root`.
  */
 export function extractProseReadAloudSegments(
   proseRoot: HTMLElement,

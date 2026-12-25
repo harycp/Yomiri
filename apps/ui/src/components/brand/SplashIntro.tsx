@@ -15,7 +15,7 @@ const EXIT_DURATION_MS = 420;
 const EARLY_SKIP_MS = 350;
 
 /**
- * Calm, Quiet Ivory startup intro screen featuring the official Pixel Ant brand mark.
+ * Calm, Quiet Ivory startup intro screen featuring the bare Yomiri emblem.
  * Waits for both the initial app bootstrap and a brief editorial reveal window,
  * then dissolves smoothly into the already-loaded workspace.
  */
@@ -84,7 +84,7 @@ export function SplashIntro({ theme, ready, onDone }: SplashIntroProps) {
   return (
     <div
       role="status"
-      aria-label="Memuat haread"
+      aria-label="Memuat Yomiri"
       onClick={handleClick}
       className="hr-safe-top hr-safe-bottom hr-safe-x fixed inset-0 z-[120] flex flex-col items-center justify-center select-none"
       style={{
@@ -97,21 +97,12 @@ export function SplashIntro({ theme, ready, onDone }: SplashIntroProps) {
       }}
     >
       <div className="flex flex-col items-center">
-        {/* Quiet Ivory Emblem Badge */}
-        <div
-          className="hr-splash-mark flex h-24 w-24 items-center justify-center rounded-[26px] border"
-          style={{
-            backgroundColor: "var(--hr-surface)",
-            borderColor: "var(--hr-border-subtle)",
-            boxShadow: "var(--hr-cover-shadow)",
-          }}
-        >
-          <BrandMark theme={theme} size={56} />
-        </div>
+        {/* Large Bare Brand Emblem (no container or background chrome) */}
+        <BrandMark theme={theme} size={136} className="hr-splash-mark" />
 
         {/* Literary Wordmark */}
         <div
-          className="hr-splash-wordmark mt-5 text-[32px] leading-none italic"
+          className="hr-splash-wordmark mt-5 text-[34px] leading-none italic"
           style={{
             fontFamily:
               '"Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif',
@@ -119,15 +110,15 @@ export function SplashIntro({ theme, ready, onDone }: SplashIntroProps) {
             color: "var(--hr-text)",
           }}
         >
-          haread
+          Yomiri
         </div>
 
         {/* Calm Editorial Tagline */}
         <p
-          className="hr-splash-tagline mt-2 text-[12.5px]"
+          className="hr-splash-tagline mt-2.5 text-[13px] tracking-[0.01em]"
           style={{ color: "var(--hr-text-muted)" }}
         >
-          Ruang baca tenang untuk setiap halaman
+          Your books. Your quiet place.
         </p>
 
         {/* Quiet Thin Progress Sweep */}

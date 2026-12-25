@@ -38,7 +38,7 @@ import {
   saveSyncConfig,
   testSyncConnection,
 } from "../../lib/tauri";
-import { useHareadStore } from "../../store/useHareadStore";
+import { useYomiriStore } from "../../store/useYomiriStore";
 
 type SyncPageTab = "overview" | "account" | "automation";
 type AuthModeTab = "login" | "register" | "otp" | "reset";
@@ -54,9 +54,9 @@ const PROVIDER_OPTIONS: {
     hint: "Buku dan catatan hanya disimpan di perangkat ini tanpa sinkronisasi.",
   },
   {
-    id: "haread_cloud",
-    label: "haread Cloud",
-    hint: "Sinkronkan progres baca, sorotan, catatan, sampul, dan buku lewat akun haread.",
+    id: "yomiri_cloud",
+    label: "Yomiri Cloud",
+    hint: "Sinkronkan progres baca, sorotan, catatan, sampul, dan buku lewat akun Yomiri.",
   },
   {
     id: "web_dav",
@@ -103,16 +103,16 @@ function formatDateTime(iso?: string | null): string {
 }
 
 export function CloudSyncWorkspace() {
-  const authStatus = useHareadStore((s) => s.authStatus);
-  const syncConfigView = useHareadStore((s) => s.syncConfigView);
-  const syncing = useHareadStore((s) => s.syncing);
-  const lastSyncReport = useHareadStore((s) => s.lastSyncReport);
+  const authStatus = useYomiriStore((s) => s.authStatus);
+  const syncConfigView = useYomiriStore((s) => s.syncConfigView);
+  const syncing = useYomiriStore((s) => s.syncing);
+  const lastSyncReport = useYomiriStore((s) => s.lastSyncReport);
 
-  const setAuthStatus = useHareadStore((s) => s.setAuthStatus);
-  const setSyncConfigView = useHareadStore((s) => s.setSyncConfigView);
-  const refreshCloudState = useHareadStore((s) => s.refreshCloudState);
-  const runSyncNow = useHareadStore((s) => s.runSyncNow);
-  const setStatusMessage = useHareadStore((s) => s.setStatusMessage);
+  const setAuthStatus = useYomiriStore((s) => s.setAuthStatus);
+  const setSyncConfigView = useYomiriStore((s) => s.setSyncConfigView);
+  const refreshCloudState = useYomiriStore((s) => s.refreshCloudState);
+  const runSyncNow = useYomiriStore((s) => s.runSyncNow);
+  const setStatusMessage = useYomiriStore((s) => s.setStatusMessage);
 
   const [pageTab, setPageTab] = useState<SyncPageTab>("overview");
   const [draft, setDraft] = useState<SyncConfig>(
@@ -241,7 +241,7 @@ export function CloudSyncWorkspace() {
       setAuthStatus(next);
       setAuthPassword("");
       await refreshCloudState();
-      setStatusMessage("Berhasil masuk ke akun haread Cloud.");
+      setStatusMessage("Berhasil masuk ke akun Yomiri Cloud.");
     } catch (err) {
       setAuthFeedback({ ok: false, text: String(err) });
     } finally {
@@ -262,7 +262,7 @@ export function CloudSyncWorkspace() {
       setAuthStatus(next);
       setAuthPassword("");
       await refreshCloudState();
-      setStatusMessage("Akun haread Cloud berhasil dibuat dan masuk.");
+      setStatusMessage("Akun Yomiri Cloud berhasil dibuat dan masuk.");
     } catch (err) {
       setAuthFeedback({ ok: false, text: String(err) });
     } finally {
@@ -352,7 +352,7 @@ export function CloudSyncWorkspace() {
       setAuthStatus(next);
       setDevices([]);
       await refreshCloudState();
-      setStatusMessage("Anda telah keluar dari akun haread Cloud.");
+      setStatusMessage("Anda telah keluar dari akun Yomiri Cloud.");
     } finally {
       setAuthBusy(false);
     }
@@ -681,13 +681,13 @@ export function CloudSyncWorkspace() {
                 </div>
               </div>
 
-              {draft.provider === "haread_cloud" && (
+              {draft.provider === "yomiri_cloud" && (
                 <div className="hr-card-inset flex flex-wrap items-center justify-between gap-3 rounded-xl p-4 text-xs">
                   <div className="space-y-0.5">
                     <div className="font-semibold">
                       {authStatus?.authenticated && authStatus.user
                         ? `Terhubung sebagai ${authStatus.user.displayName || authStatus.user.email}`
-                        : "Belum masuk ke akun haread Cloud"}
+                        : "Belum masuk ke akun Yomiri Cloud"}
                     </div>
                     <p style={{ color: "var(--hr-text-muted)" }}>
                       {authStatus?.authenticated
@@ -743,7 +743,7 @@ export function CloudSyncWorkspace() {
                             webdav_root_path: e.target.value,
                           }))
                         }
-                        placeholder="/haread-sync"
+                        placeholder="/yomiri-sync"
                         className="hr-input h-9 w-full px-3 text-xs"
                         style={{ backgroundColor: "var(--hr-surface)" }}
                       />
@@ -847,7 +847,7 @@ export function CloudSyncWorkspace() {
                             s3_bucket: e.target.value,
                           }))
                         }
-                        placeholder="haread-library"
+                        placeholder="yomiri-library"
                         className="hr-input h-9 w-full px-3 text-xs"
                         style={{ backgroundColor: "var(--hr-surface)" }}
                       />
@@ -864,7 +864,7 @@ export function CloudSyncWorkspace() {
                             s3_prefix: e.target.value,
                           }))
                         }
-                        placeholder="haread-sync"
+                        placeholder="yomiri-sync"
                         className="hr-input h-9 w-full px-3 text-xs"
                         style={{ backgroundColor: "var(--hr-surface)" }}
                       />
@@ -1002,7 +1002,7 @@ export function CloudSyncWorkspace() {
                     className="h-4 w-4"
                     style={{ color: "var(--hr-text-muted)" }}
                   />
-                  <span>Akun haread Cloud</span>
+                  <span>Akun Yomiri Cloud</span>
                 </div>
                 <p
                   className="mt-0.5 text-xs"

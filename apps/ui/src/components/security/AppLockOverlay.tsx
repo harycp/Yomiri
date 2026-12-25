@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Delete } from "lucide-react";
 import { type AppLockMode, verifyAppLockSecret } from "../../lib/tauri";
-import { useHareadStore } from "../../store/useHareadStore";
+import { useYomiriStore } from "../../store/useYomiriStore";
 import { BrandMark } from "../brand/BrandMark";
 
 interface AppLockOverlayProps {
@@ -10,7 +10,7 @@ interface AppLockOverlayProps {
 }
 
 export function AppLockOverlay({ mode, onUnlocked }: AppLockOverlayProps) {
-  const theme = useHareadStore((s) => s.theme);
+  const theme = useYomiriStore((s) => s.theme);
   const [input, setInput] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
@@ -74,14 +74,7 @@ export function AppLockOverlay({ mode, onUnlocked }: AppLockOverlayProps) {
       style={{ backgroundColor: "var(--hr-bg)", color: "var(--hr-text)" }}
     >
       <div className="hr-card flex w-full max-w-sm flex-col items-center rounded-2xl p-7 text-center">
-        <div
-          className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl"
-          style={{
-            backgroundColor: "var(--hr-bg)",
-          }}
-        >
-          <BrandMark theme={theme} size={34} />
-        </div>
+        <BrandMark theme={theme} size={56} className="mb-3" />
 
         <div
           className="mb-1 text-[22px] italic"
@@ -91,7 +84,7 @@ export function AppLockOverlay({ mode, onUnlocked }: AppLockOverlayProps) {
             letterSpacing: "-0.02em",
           }}
         >
-          haread
+          Yomiri
         </div>
         <p
           className="mb-5 text-[13px]"

@@ -1,36 +1,36 @@
-# AGENTS.md — Engineering & Architecture Guide for `haread`
+# AGENTS.md — Engineering & Architecture Guide for `yomiri`
 
-This document defines the authoritative architecture, Clean Architecture boundaries, invariants, security rules, visual design laws, build commands, and coding conventions for **haread**. Read the relevant sections before modifying any crate, backend vertical slice, UI module, database migration, or IPC boundary.
+This document defines the authoritative architecture, Clean Architecture boundaries, invariants, security rules, visual design laws, build commands, and coding conventions for **yomiri**. Read the relevant sections before modifying any crate, backend vertical slice, UI module, database migration, or IPC boundary.
 
 ---
 
 ## 1. Hard Rules (Non-Negotiable)
 
 1. **Never Auto-Commit or Push**: Never run `git commit`, `git push`, or destructive git commands unless explicitly instructed by the user. Present changes and verification results so the user controls git history.
-2. **Strict Brand Hygiene**: This repository is exclusively **haread**. Do not introduce third-party reader/editor brand names in identifiers, CSS variables, theme enums, comments, filenames, or UI copy. All theme tokens use the `--hr-*` prefix and `.font-mono-hr` utility class.
-3. **Zero Secrets in Client Binaries**: Never embed database credentials (`DATABASE_URL`), JWT signing keys, `GMAIL_SMTP_APP_PASSWORD`, `UPSTASH_REDIS_REST_TOKEN`, `CLOUDINARY_API_SECRET`, or `R2_SECRET_ACCESS_KEY` inside `apps/desktop` or `apps/ui`. All privileged cloud operations execute exclusively in `crates/haread-server` (Gateway Mode) and wrap secrets in `secrecy::SecretString`.
-4. **OS Keyring Credential Isolation (`apps/desktop/src/keyring_vault.rs`)**: Client-side user credentials (Gateway `access_token`/`refresh_token`, WebDAV password, BYO S3/R2 `secret_access_key`, Personal SMTP password, `app_lock_secret_hash`, `kosync_auth_key`, `anki_connect_api_key`, `opds_password:<catalog_id>`) **MUST** live solely in the OS Keyring under service `"haread.vault"`. Never persist raw secrets to SQLite, `settings` JSON, or `tracing` logs. Passing `None` preserves an existing Keyring entry; passing `Some("")` explicitly deletes it.
-5. **Strict Clean Architecture Boundaries (`crates/haread-server`)**: Layer rules are enforced automatically by `crates/haread-server/tests/architecture_boundaries.rs`. Never bypass them (see Section 4).
-6. **No Direct DB/FS Access from WebView**: `apps/ui` must never touch SQLite or the local filesystem directly. All persistence, indexing, exports, snapshots, sync, and file streaming go through typed Tauri IPC commands (`apps/desktop/src/lib.rs`) and the `haread://` custom protocol.
-7. **Vault Path Containment**: Any filesystem operation on user books, covers, fonts, or snapshots must pass through `haread_storage::LocalVault::validate_child_path` to prevent path traversal outside the vault root.
+2. **Strict Brand Hygiene**: This repository is exclusively **yomiri**. Do not introduce third-party reader/editor brand names in identifiers, CSS variables, theme enums, comments, filenames, or UI copy. All theme tokens use the `--hr-*` prefix and `.font-mono-hr` utility class.
+3. **Zero Secrets in Client Binaries**: Never embed database credentials (`DATABASE_URL`), JWT signing keys, `GMAIL_SMTP_APP_PASSWORD`, `UPSTASH_REDIS_REST_TOKEN`, `CLOUDINARY_API_SECRET`, or `R2_SECRET_ACCESS_KEY` inside `apps/desktop` or `apps/ui`. All privileged cloud operations execute exclusively in `crates/yomiri-server` (Gateway Mode) and wrap secrets in `secrecy::SecretString`.
+4. **OS Keyring Credential Isolation (`apps/desktop/src/keyring_vault.rs`)**: Client-side user credentials (Gateway `access_token`/`refresh_token`, WebDAV password, BYO S3/R2 `secret_access_key`, Personal SMTP password, `app_lock_secret_hash`, `kosync_auth_key`, `anki_connect_api_key`, `opds_password:<catalog_id>`) **MUST** live solely in the OS Keyring under service `"yomiri.vault"`. Never persist raw secrets to SQLite, `settings` JSON, or `tracing` logs. Passing `None` preserves an existing Keyring entry; passing `Some("")` explicitly deletes it.
+5. **Strict Clean Architecture Boundaries (`crates/yomiri-server`)**: Layer rules are enforced automatically by `crates/yomiri-server/tests/architecture_boundaries.rs`. Never bypass them (see Section 4).
+6. **No Direct DB/FS Access from WebView**: `apps/ui` must never touch SQLite or the local filesystem directly. All persistence, indexing, exports, snapshots, sync, and file streaming go through typed Tauri IPC commands (`apps/desktop/src/lib.rs`) and the `yomiri://` custom protocol.
+7. **Vault Path Containment**: Any filesystem operation on user books, covers, fonts, or snapshots must pass through `yomiri_storage::LocalVault::validate_child_path` to prevent path traversal outside the vault root.
 8. **Search Before Creating**: Check existing crates, vertical slices, models, and hooks before adding new modules or utility files.
 
 ---
 
 ## 2. Commands & Verification Matrix
 
-Run all Rust commands from the workspace root (`haread/`) and UI commands from `haread/apps/ui/` (or via root `package.json` scripts).
+Run all Rust commands from the workspace root (`yomiri/`) and UI commands from `yomiri/apps/ui/` (or via root `package.json` scripts).
 
-> **Tauri v2 CWD Note**: `tauri.conf.json` `beforeDevCommand` / `beforeBuildCommand` execute with `CWD = haread/apps/` (parent of `apps/desktop`), so they must use `pnpm --dir ui dev` / `pnpm --dir ui build`.
+> **Tauri v2 CWD Note**: `tauri.conf.json` `beforeDevCommand` / `beforeBuildCommand` execute with `CWD = yomiri/apps/` (parent of `apps/desktop`), so they must use `pnpm --dir ui dev` / `pnpm --dir ui build`.
 
 ```bash
 # --- Rust Workspace ---
 cargo fmt --all -- --check                                                      # Enforce rustfmt.toml (max_width=100, reorder_imports)
-cargo clippy --workspace --exclude haread-desktop --all-targets -- -D warnings  # Zero-warning strict lints (clippy.toml)
-cargo clippy -p haread-desktop -- -D warnings                                   # Strict lints on Tauri desktop host
+cargo clippy --workspace --exclude yomiri-desktop --all-targets -- -D warnings  # Zero-warning strict lints (clippy.toml)
+cargo clippy -p yomiri-desktop -- -D warnings                                   # Strict lints on Tauri desktop host
 cargo check --workspace                                                         # Type-check all 7 crates (including Tauri desktop host)
-cargo test --workspace --exclude haread-desktop                                 # Unit tests + Clean Architecture boundary & HTTP contract tests
-cargo run -p haread-server --bin api                                            # Run the local Rust API Gateway (default 127.0.0.1:8787)
+cargo test --workspace --exclude yomiri-desktop                                 # Unit tests + Clean Architecture boundary & HTTP contract tests
+cargo run -p yomiri-server --bin api                                            # Run the local Rust API Gateway (default 127.0.0.1:8787)
 
 # --- Frontend UI (apps/ui) ---
 pnpm --dir apps/ui install                                                      # Install frontend dependencies (pnpm-workspace.yaml allowBuilds)
@@ -45,8 +45,8 @@ pnpm --dir apps/ui dev                                                          
 
 # --- Android Mobile (Tauri v2, arm64-v8a on Windows) ---
 # Direct clang.exe linker avoids NDK .cmd wrapper quoting issues with --version-script on Windows.
-cargo build --package haread-desktop --manifest-path apps/desktop/Cargo.toml --target aarch64-linux-android --features "tauri/custom-protocol" --lib
-# Copy stripped libharead_desktop_lib.so into apps/desktop/gen/android/app/src/main/jniLibs/arm64-v8a/, then run:
+cargo build --package yomiri-desktop --manifest-path apps/desktop/Cargo.toml --target aarch64-linux-android --features "tauri/custom-protocol" --lib
+# Copy stripped libyomiri_desktop_lib.so into apps/desktop/gen/android/app/src/main/jniLibs/arm64-v8a/, then run:
 .\gradlew.bat assembleArm64Debug -x rustBuildArm64Debug -PtargetList=aarch64 -PabiList=arm64-v8a -ParchList=arm64 --no-daemon
 ```
 
@@ -55,22 +55,22 @@ cargo build --package haread-desktop --manifest-path apps/desktop/Cargo.toml --t
 - **`rustfmt.toml`**: `edition = "2024"`, `max_width = 100`, `reorder_imports = true`, `use_field_init_shorthand = true`.
 - **`clippy.toml`**: `cognitive-complexity-threshold = 25`, `too-many-arguments-threshold = 7`.
 - **`deny.toml`**: Supply-chain license, advisory, and duplicate crate policy (`cargo deny check`).
-- **`.cargo/config.toml`**: Sets `target-dir = "C:/Users/Public/haread-target"` so MinGW `windres` never fails on spaces in user profile paths and multi-GB build artifacts stay outside cloud-synced folders.
+- **`.cargo/config.toml`**: Sets `target-dir = "C:/Users/Public/yomiri-target"` so MinGW `windres` never fails on spaces in user profile paths and multi-GB build artifacts stay outside cloud-synced folders.
 - **`apps/desktop/Cargo.toml`**: Keep `crate-type = ["rlib"]` for Windows GNU desktop builds (building `cdylib` on Windows GNU hits the PE 65,535 export-ordinal limit `export ordinal too large` and spikes link RAM/disk). Only use `cdylib` when compiling Android/iOS mobile targets (e.g. `cargo rustc --crate-type cdylib --target aarch64-linux-android`).
 - **Android Build & Credential Vault**:
   - `resolve_default_vault_dir()` uses `app.path().app_local_data_dir()` inside `.setup(...)` so Android persists SQLite & books in permanent sandboxed storage (never `temp_dir`).
-  - `default_protocol_origin()` returns `"http://haread.localhost"` on **both Windows and Android**.
-  - On Android, `apps/desktop/src/keyring_vault.rs` uses an app-private sandboxed file (`<app_local_data_dir>/.private_secrets.json`, `0o600`, strictly outside `vault/` so it is never synced or backed up), while desktop continues using OS Keyring `"haread.vault"`.
+  - `default_protocol_origin()` returns `"http://yomiri.localhost"` on **both Windows and Android**.
+  - On Android, `apps/desktop/src/keyring_vault.rs` uses an app-private sandboxed file (`<app_local_data_dir>/.private_secrets.json`, `0o600`, strictly outside `vault/` so it is never synced or backed up), while desktop continues using OS Keyring `"yomiri.vault"`.
   - File picking/exporting uses async `oneshot` dialogs without strict MIME filters on Android (so exotic extensions like `.azw3`, `.cbz`, `.hdz`, `.mdx` remain selectable) and streams SAF `content://` URIs via `tauri-plugin-fs` FD access with `sniff_book_extension()` ZIP/magic-byte detection.
 
 ---
 
 ## 3. Workspace Architecture
 
-`haread` follows a **Rust-First Dual-Layer Architecture**: ~85% of application logic (parsing, archive streaming, CFI 1.1 parsing/ordering, Markdown/HTML sanitization, PDF metadata, SQLite FTS5 indexing, in-book search, reading statistics aggregation, multi-format export/import, `.hdz` packaging, WAL-safe snapshots, offline-first delta sync, WebDAV/S3/LocalFolder/Gateway drivers, online metadata lookup, authentication, and networking) resides in platform-agnostic Rust crates shared between Desktop (current focus) and Android (Phase 6 via Tauri v2 Mobile).
+`yomiri` follows a **Rust-First Dual-Layer Architecture**: ~85% of application logic (parsing, archive streaming, CFI 1.1 parsing/ordering, Markdown/HTML sanitization, PDF metadata, SQLite FTS5 indexing, in-book search, reading statistics aggregation, multi-format export/import, `.hdz` packaging, WAL-safe snapshots, offline-first delta sync, WebDAV/S3/LocalFolder/Gateway drivers, online metadata lookup, authentication, and networking) resides in platform-agnostic Rust crates shared between Desktop (current focus) and Android (Phase 6 via Tauri v2 Mobile).
 
 ```text
-haread/
+yomiri/
 ├── Cargo.toml                                    # Rust Cargo Workspace root (edition 2024, uuid v4+v7, release profile)
 ├── rustfmt.toml                                  # Code formatting rules
 ├── clippy.toml                                   # Cognitive complexity & function signature lint thresholds
@@ -83,14 +83,14 @@ haread/
 │       ├── 002_phase2_annotations_and_styles.sql # Phase 2 PostgreSQL parity (bookmarks, styles, sessions, text_rules)
 │       └── 003_phase3_sync_parity.sql            # Phase 3 PostgreSQL parity (sync cursors, book/cover keys, devices)
 ├── crates/
-│   ├── haread-models/                            # Pure domain structs (Book, Note, OCR, Dictionary, OPDS, KOReader, AppLock, Auth, Sync, Config)
-│   ├── haread-formats/                           # BookDocument trait, detector, CFI 1.1, sanitizers, 100% pure-Rust Tier 1–3 parsers (25+ formats) + MDict/StarDict
-│   ├── haread-storage/                           # SQLite WAL + FTS5 (v5: books/notes/vocab/ocr), LocalVault, repos, obsidian/6-format exporters, .hdz, snapshots, sync_repo
-│   ├── haread-sync/                              # Offline-first DeltaSyncEngine, conflict resolution, drivers (GatewayR2/WebDAV/S3R2/LocalFolder)
-│   ├── haread-services/                          # HareadApiClient, MetadataLookup, Personal SMTP, Native Offline OCR, OPDS, KOReader, Anki, Argon2id AppLock, Updater
-│   └── haread-server/                            # Clean Architecture Axum Gateway API (bin: api)
+│   ├── yomiri-models/                            # Pure domain structs (Book, Note, OCR, Dictionary, OPDS, KOReader, AppLock, Auth, Sync, Config)
+│   ├── yomiri-formats/                           # BookDocument trait, detector, CFI 1.1, sanitizers, 100% pure-Rust Tier 1–3 parsers (25+ formats) + MDict/StarDict
+│   ├── yomiri-storage/                           # SQLite WAL + FTS5 (v5: books/notes/vocab/ocr), LocalVault, repos, obsidian/6-format exporters, .hdz, snapshots, sync_repo
+│   ├── yomiri-sync/                              # Offline-first DeltaSyncEngine, conflict resolution, drivers (GatewayR2/WebDAV/S3R2/LocalFolder)
+│   ├── yomiri-services/                          # YomiriApiClient, MetadataLookup, Personal SMTP, Native Offline OCR, OPDS, KOReader, Anki, Argon2id AppLock, Updater
+│   └── yomiri-server/                            # Clean Architecture Axum Gateway API (bin: api)
 ├── apps/
-│   ├── desktop/                                  # Tauri v2 host (126 IPC commands, BookSessionPool, DictSessionPool, KeyringVault, SyncManager, haread:// protocol)
+│   ├── desktop/                                  # Tauri v2 host (126 IPC commands, BookSessionPool, DictSessionPool, KeyringVault, SyncManager, yomiri:// protocol)
 │   └── ui/                                       # Thin React 19 + TypeScript + Tailwind CSS v4 + Zustand workspace UI
 └── docs/
     ├── INFRASTRUCTURE_SETUP.md                   # Free-tier deployment & credentials setup guide
@@ -99,21 +99,21 @@ haread/
 
 ### Crate Dependency Boundaries
 
-- `haread-models`: Leaf crate. Depends only on `serde`, `serde_json`, `thiserror`, `chrono`, `uuid`. Never add I/O, HTTP, or SQLite dependencies here.
-- `haread-formats`: Depends on `haread-models` + **100% pure-Rust, zero-C** format/archive parsers (`zip`, `tar`, `sevenz-rust`, `rar-reader`, `flate2` with `rust_backend`, `lzxd`, `cfb`, `ttf-parser`, `png`, `zune-jpeg`, `lopdf`, `quick-xml`, `ammonia`, `pulldown-cmark`, `chardetng`, `encoding_rs`). Never add C/C++ build-script dependencies (`cc`, `unrar`, `djvulibre`) so builds stay deterministic on Windows GNU (`x86_64-pc-windows-gnu`), MSVC, macOS, Linux, and Android Phase 6.
-- `haread-storage`: Depends on `haread-models` + `rusqlite` (`bundled`, `backup`) + `zip`. Owns all SQLite schema migrations (`SCHEMA_VERSION = 5`), FTS5 sync updates (`books_fts`, `notes_fts`, `vocab_words_fts`, `ocr_pages_fts`), `vocab_repo`, `dicts_repo`, `obsidian` idempotent exporter, `ocr_repo`, `LocalVault` filesystem safety, 6-format annotation export/import, `.hdz` packaging, WAL-safe `VACUUM INTO` snapshots (including nested `dicts/` directories), and `sync_repo` delta change-log/watermark/tombstone tracking.
-- `haread-sync`: Depends on `haread-models`, `haread-storage`, `haread-services`, `reqwest`, `hmac`/`sha2` (SigV4), `quick-xml` (WebDAV `PROPFIND`), and `tokio`. Implements `RemoteStoreDriver` (`GatewayR2Driver`, `WebDavDriver`, `S3R2Driver`, `LocalFolderDriver`) and two-phase `DeltaSyncEngine` (Push -> Pull -> Binary E-Book Sync -> Advance Cursor -> Reindex FTS5). Never embeds vendor-specific auth SDKs.
-- `haread-services`: Client-side HTTP adapters pointing at `haread-server` (unwrapping `ApiEnvelope<T>` + automatic single-flight token refresh), online book metadata lookup (Open Library + Google Books + validated cover downloader), Personal SMTP Kindle sender (`lettre`), **Native Offline OCR** (`crates/haread-services/src/ocr.rs`: Windows in-process WinRT `OcrEngine` via `windows = "0.62"` + cross-platform `tesseract` CLI `stdin -> TSV`), **OPDS 1.2/2.0** client (`opds.rs`), **KOReader `kosync` v1** client (`koreader.rs`), **AnkiConnect** JSON-RPC v6 client (`anki.rs`), **Argon2id App Lock** (`app_lock.rs`), and read-only **GitHub Releases** semver checker (`updater.rs`).
-- `haread-server`: Standalone Clean Architecture server binary (`api`) and library crate. Never imported by `apps/desktop`.
+- `yomiri-models`: Leaf crate. Depends only on `serde`, `serde_json`, `thiserror`, `chrono`, `uuid`. Never add I/O, HTTP, or SQLite dependencies here.
+- `yomiri-formats`: Depends on `yomiri-models` + **100% pure-Rust, zero-C** format/archive parsers (`zip`, `tar`, `sevenz-rust`, `rar-reader`, `flate2` with `rust_backend`, `lzxd`, `cfb`, `ttf-parser`, `png`, `zune-jpeg`, `lopdf`, `quick-xml`, `ammonia`, `pulldown-cmark`, `chardetng`, `encoding_rs`). Never add C/C++ build-script dependencies (`cc`, `unrar`, `djvulibre`) so builds stay deterministic on Windows GNU (`x86_64-pc-windows-gnu`), MSVC, macOS, Linux, and Android Phase 6.
+- `yomiri-storage`: Depends on `yomiri-models` + `rusqlite` (`bundled`, `backup`) + `zip`. Owns all SQLite schema migrations (`SCHEMA_VERSION = 5`), FTS5 sync updates (`books_fts`, `notes_fts`, `vocab_words_fts`, `ocr_pages_fts`), `vocab_repo`, `dicts_repo`, `obsidian` idempotent exporter, `ocr_repo`, `LocalVault` filesystem safety, 6-format annotation export/import, `.hdz` packaging, WAL-safe `VACUUM INTO` snapshots (including nested `dicts/` directories), and `sync_repo` delta change-log/watermark/tombstone tracking.
+- `yomiri-sync`: Depends on `yomiri-models`, `yomiri-storage`, `yomiri-services`, `reqwest`, `hmac`/`sha2` (SigV4), `quick-xml` (WebDAV `PROPFIND`), and `tokio`. Implements `RemoteStoreDriver` (`GatewayR2Driver`, `WebDavDriver`, `S3R2Driver`, `LocalFolderDriver`) and two-phase `DeltaSyncEngine` (Push -> Pull -> Binary E-Book Sync -> Advance Cursor -> Reindex FTS5). Never embeds vendor-specific auth SDKs.
+- `yomiri-services`: Client-side HTTP adapters pointing at `yomiri-server` (unwrapping `ApiEnvelope<T>` + automatic single-flight token refresh), online book metadata lookup (Open Library + Google Books + validated cover downloader), Personal SMTP Kindle sender (`lettre`), **Native Offline OCR** (`crates/yomiri-services/src/ocr.rs`: Windows in-process WinRT `OcrEngine` via `windows = "0.62"` + cross-platform `tesseract` CLI `stdin -> TSV`), **OPDS 1.2/2.0** client (`opds.rs`), **KOReader `kosync` v1** client (`koreader.rs`), **AnkiConnect** JSON-RPC v6 client (`anki.rs`), **Argon2id App Lock** (`app_lock.rs`), and read-only **GitHub Releases** semver checker (`updater.rs`).
+- `yomiri-server`: Standalone Clean Architecture server binary (`api`) and library crate. Never imported by `apps/desktop`.
 
 ---
 
-## 4. Backend Clean Architecture (`crates/haread-server`)
+## 4. Backend Clean Architecture (`crates/yomiri-server`)
 
-`crates/haread-server` implements **Clean Architecture + Hexagonal Ports & Adapters** with 7 vertical feature slices:
+`crates/yomiri-server` implements **Clean Architecture + Hexagonal Ports & Adapters** with 7 vertical feature slices:
 
 ```text
-crates/haread-server/
+crates/yomiri-server/
 ├── src/
 │   ├── bin/api.rs                  # Binary entrypoint: dotenvy, JSON tracing, graceful Ctrl+C/SIGTERM shutdown
 │   ├── lib.rs                      # AppState + build_router() with CORS, Trace, CatchPanic, CorrelationId
@@ -150,14 +150,14 @@ crates/haread-server/
 
 ### Unified HTTP Envelope & Tracing Contract
 
-Every JSON response from `haread-server` uses camelCase `ApiResponse<T>` and echoes `X-Correlation-ID` (sanitized inbound or newly generated `Uuid::now_v7()`):
+Every JSON response from `yomiri-server` uses camelCase `ApiResponse<T>` and echoes `X-Correlation-ID` (sanitized inbound or newly generated `Uuid::now_v7()`):
 
 ```json
 {
   "success": true,
   "code": 200,
   "status": "OK",
-  "message": "Layanan haread aktif",
+  "message": "Layanan yomiri aktif",
   "correlationId": "0195...",
   "data": { "...": "..." },
   "meta": null,
@@ -177,7 +177,7 @@ Every JSON response from `haread-server` uses camelCase `ApiResponse<T>` and ech
 
 ## 5. Book Format, Rendering & Annotation Pipeline
 
-### 5.1 Unified `BookDocument` Contract (`crates/haread-formats/src/lib.rs`)
+### 5.1 Unified `BookDocument` Contract (`crates/yomiri-formats/src/lib.rs`)
 
 Every supported format implements `BookDocument: Send + Sync`:
 
@@ -189,14 +189,14 @@ Every supported format implements `BookDocument: Send + Sync`:
      - **Vector Fixed-Layout (`XPS`/`OXPS`, `OFD`, `PPTX`, `PPT`)**: Streams crisp page-scoped inline SVG via `/book/<book_id>/page/<index>` into `FixedDocumentViewer.tsx` with native selectable `<text>`, per-page dimensions (`get_fixed_page_meta`), `Single`/`Spread`/`Scroll` modes, and collapsible **Catatan Pembicara** speaker-notes drawer (`section_notes()`).
      - **Raster Fixed-Layout (`CBZ`/`CBR`/`CBT`/`CB7`, `DJVU`, Fixed-Layout `UMD`/`MOBI`/`KF8`)**: Streams individual PNG/JPEG/WebP pages via `/book/<book_id>/page/<index>` (`ComicViewer.tsx` / `FixedDocumentViewer.tsx`), with `DJVU` native `TXTa`/`TXTz` spans (`fixed_page_text_overlay`) and Local Offline OCR overlay (`OcrTextLayerOverlay`).
 
-### 5.2 Custom Protocol `haread://`, Windows WebView2 CSP & Byte-Range Streaming Invariants (`apps/desktop/src/protocol.rs`, `session.rs`, `tauri.conf.json`)
+### 5.2 Custom Protocol `yomiri://`, Windows WebView2 CSP & Byte-Range Streaming Invariants (`apps/desktop/src/protocol.rs`, `session.rs`, `tauri.conf.json`)
 
 - **Windows WebView2 Origin Mapping & CSP Rule**:
-  - On Windows WebView2, Tauri v2 maps `register_uri_scheme_protocol("haread", ...)` to **`http://haread.localhost/...`** (whereas macOS/Linux use `haread://localhost/...`).
-  - Chromium/WebView2 treats `http://haread.localhost` as a **cross-origin host** relative to `http://tauri.localhost` (production) and `http://127.0.0.1:1420` (dev), and `http://localhost:*` in CSP does **NOT** match `http://haread.localhost`.
-  - `apps/desktop/tauri.conf.json` `csp` **MUST** explicitly permit `http://haread.localhost https://haread.localhost haread:` across `default-src`, `img-src`, `style-src`, `font-src`, `media-src`, and `connect-src`, and include `worker-src 'self' blob:` so `pdf.worker.min.mjs` and all cover/font/EPUB-asset streams never fail CSP checks.
+  - On Windows WebView2, Tauri v2 maps `register_uri_scheme_protocol("yomiri", ...)` to **`http://yomiri.localhost/...`** (whereas macOS/Linux use `yomiri://localhost/...`).
+  - Chromium/WebView2 treats `http://yomiri.localhost` as a **cross-origin host** relative to `http://tauri.localhost` (production) and `http://127.0.0.1:1420` (dev), and `http://localhost:*` in CSP does **NOT** match `http://yomiri.localhost`.
+  - `apps/desktop/tauri.conf.json` `csp` **MUST** explicitly permit `http://yomiri.localhost https://yomiri.localhost yomiri:` across `default-src`, `img-src`, `style-src`, `font-src`, `media-src`, and `connect-src`, and include `worker-src 'self' blob:` so `pdf.worker.min.mjs` and all cover/font/EPUB-asset streams never fail CSP checks.
 - **CORS Preflight, `HEAD`, & HTTP 206 Partial Content Invariant (`protocol.rs`)**:
-  - Every response from `handle_haread_protocol` **MUST** include `Access-Control-Allow-Origin: *`, `Access-Control-Allow-Methods: GET, HEAD, OPTIONS`, `Access-Control-Allow-Headers: Range, Content-Type, Accept, Origin`, `Access-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges`, and an explicit `Content-Length`.
+  - Every response from `handle_yomiri_protocol` **MUST** include `Access-Control-Allow-Origin: *`, `Access-Control-Allow-Methods: GET, HEAD, OPTIONS`, `Access-Control-Allow-Headers: Range, Content-Type, Accept, Origin`, `Access-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges`, and an explicit `Content-Length`.
   - `OPTIONS` preflight requests must immediately return `204 No Content` with those CORS headers.
   - `/book/<book_id>/raw` must advertise `Accept-Ranges: bytes`, support `HEAD`, and fulfill `Range: bytes=<start>-<end>` requests with `206 Partial Content` + `Content-Range: bytes start-end/total` using `File::seek` + bounded `Read::take` (never reading an entire multi-hundred-MB file into memory for a small chunk).
   - `read_book_raw_bytes` (`tauri::ipc::Response` zero-JSON binary IPC) must remain wired as a guaranteed fallback whenever a sandboxed Web Worker cannot reach custom-scheme `fetch`.
@@ -217,7 +217,7 @@ Every supported format implements `BookDocument: Send + Sync`:
 When modifying reader highlights, search hits, notes, text replacement rules, semantic text coloring, or Bionic Reading in `apps/ui`:
 
 - **Never insert synthetic characters into document `TextNode`s and never call `splitText()` or wrap user highlights or Read Aloud sentences in `<span>`.**
-- All user highlights (`background`, `underline`, `strikethrough`, `wavy`), search hits, and active **Read Aloud** sentences render via the **CSS Custom Highlight API** (`CSS.highlights` + `::highlight(hr-hl-*)` / `::highlight(hr-search-hit)` / `::highlight(hr-read-aloud)`), anchored to `#haread-prose-root` with Triple-Selector `TextAnchor` (`cfi_range`, UTF-16 `text_position`, and W3C `TextQuoteSelector` auto-healing).
+- All user highlights (`background`, `underline`, `strikethrough`, `wavy`), search hits, and active **Read Aloud** sentences render via the **CSS Custom Highlight API** (`CSS.highlights` + `::highlight(hr-hl-*)` / `::highlight(hr-search-hit)` / `::highlight(hr-read-aloud)`), anchored to `#yomiri-prose-root` with Triple-Selector `TextAnchor` (`cfi_range`, UTF-16 `text_position`, and W3C `TextQuoteSelector` auto-healing).
 - **Mandatory Pipeline Execution Order (`apps/ui/src/lib/readingAids.ts`)**:
   1. Revert previous visual wrappers (`revertReadingAidsPipeline` + `root.normalize()`)
   2. Stage 1: Chinese `S2T`/`T2S` (text-node-only with `WeakMap` original-text restore)
@@ -225,12 +225,12 @@ When modifying reader highlights, search hits, notes, text replacement rules, se
   4. Stage 3: Semantic `TextColor` (Unicode `codePointAt`, Latin-dominant >= 90% auto-disable)
   5. Stage 4: `BionicReading` (non-CJK alphabetic words only; instant unwrap revert)
   6. Stage 5: `applyChapterHighlights()` via `CSS.highlights` — **ALWAYS runs LAST** on the stabilized `TextNode`s so `replaceChild` from earlier visual stages never collapses live `Range` objects, while UTF-16 character offsets stay 100% invariant.
-- Decorative note badges, Reading Ruler, RSVP Speed Reading, and Return Banner mount strictly in **out-of-flow sibling host overlays** outside `#haread-prose-root`.
+- Decorative note badges, Reading Ruler, RSVP Speed Reading, and Return Banner mount strictly in **out-of-flow sibling host overlays** outside `#yomiri-prose-root`.
 
 ### 5.4 Pure-Rust Format, PDF Reflow & Native Offline OCR Invariants
 
-- **Windows WinRT MTA Pinning (`crates/haread-services/src/ocr.rs`)**: `windows-core` caches WinRT activation factory pointers inside process-wide `OnceLock` statics. **NEVER** pair per-call `CoInitializeEx(COINIT_MULTITHREADED)` with `CoUninitialize()` — tearing down the MTA when refcount reaches 0 invalidates cached factory pointers and triggers `0xc0000005 STATUS_ACCESS_VIOLATION` on subsequent worker threads. Always call **`CoIncrementMTAUsage()`** once inside a process-wide `OnceLock` so the MTA stays alive cleanly for the process lifetime.
-- **Native Offline OCR Hygiene (`crates/haread-services/src/ocr.rs`)**:
+- **Windows WinRT MTA Pinning (`crates/yomiri-services/src/ocr.rs`)**: `windows-core` caches WinRT activation factory pointers inside process-wide `OnceLock` statics. **NEVER** pair per-call `CoInitializeEx(COINIT_MULTITHREADED)` with `CoUninitialize()` — tearing down the MTA when refcount reaches 0 invalidates cached factory pointers and triggers `0xc0000005 STATUS_ACCESS_VIOLATION` on subsequent worker threads. Always call **`CoIncrementMTAUsage()`** once inside a process-wide `OnceLock` so the MTA stays alive cleanly for the process lifetime.
+- **Native Offline OCR Hygiene (`crates/yomiri-services/src/ocr.rs`)**:
   - Enforce a 20 MiB upper payload cap and validate PNG/JPEG/WebP/BMP/GIF magic bytes before passing image buffers to WinRT or `tesseract`.
   - Cap concurrent OCR executions via `tokio::sync::Semaphore::new(2)` and pass raw PNG bytes to `ocr_pdf_page_bytes` over binary `tauri::ipc::Request` (zero Base64 bloat).
   - CJK post-processing strips horizontal spaces (`' '`/`'\t'`) between CJK code points only — **never** strip `\n` line breaks.
@@ -238,13 +238,13 @@ When modifying reader highlights, search hits, notes, text replacement rules, se
 - **PDF Reflow Zero-Reload & Shared Document Cache (`apps/ui/src/lib/pdfDocumentCache.ts`, `pdfReflowEngine.ts`)**:
   - Both `PdfCanvasViewer` (`Asli`) and `ReaderWorkspace` (`Reflow`) share a single ref-counted `PDFDocumentProxy` cache so toggling `Asli | Reflow` never reloads the PDF or drops page position.
   - `pdfReflowEngine.ts` runs a 6-stage spatial XY-cut multi-column pipeline (font histogram, top/bottom 9% running header/footer filter, rotation projection, recursive XY-cut, multi-signal paragraph/heading/list reconstruction, smart de-hyphenation + strict HTML escaping) with automatic per-page scanned-PDF detection & cached OCR fallback.
-- **Pure-Rust Binary Decoder Guardrails (`crates/haread-formats`)**:
-  - Always check encryption flags early (`MOBI` `palmdoc.encryption != 0`, `DOC` `fEncrypted`, `PPT` encrypted `Current User`) and return `HareadError::EncryptedBook`.
+- **Pure-Rust Binary Decoder Guardrails (`crates/yomiri-formats`)**:
+  - Always check encryption flags early (`MOBI` `palmdoc.encryption != 0`, `DOC` `fEncrypted`, `PPT` encrypted `Current User`) and return `YomiriError::EncryptedBook`.
   - Keep `DJVU` grayscale luminance polarity `128 + y`, `BGjp`/`FGjp` top-down without vertical flip, `Jb2Bitmap::ensure_border` row stride `(y + 1) * stride`, `DOC` `PapxInFkp` body length `2 * cb - 1`, and `UMD` UTF-16LE chapter byte slicing **before** CRLF normalization.
   - Keep `MDict` header Adler32 (`u32LE`) vs key/record block Adler32 (`u32BE`), `encrypt & 2` RIPEMD-128 decryption, `@@@LINK=` max depth 6, `StarDict` `stardict_strcmp` ASCII-only folding, and `sanitize_dictionary_html` stripping scripts/inline handlers while rewriting `entry://`/`bword://` to `data-dict-entry` and media assets to `/dict/<id>/asset/...`.
 - **Phase 5 Ecosystem Security & Reliability Invariants**:
-  - **OPDS SSRF & Cross-Origin Auth Guard (`crates/haread-services/src/opds.rs`)**: Always reject cloud metadata / link-local IPs (`169.254.0.0/16`, `fe80::/10`), reject private/loopback IPs unless the catalog explicitly enables `allow_local_network`, and **never** forward `Authorization` headers across redirect/download origin changes.
-  - **App Lock (`crates/haread-services/src/app_lock.rs`)**: Hash PINs/passwords with **Argon2id** + 16-byte CSPRNG salt (`getrandom`), verify constant-time, and store the PHC hash exclusively in OS Keyring (`app_lock_secret_hash`).
+  - **OPDS SSRF & Cross-Origin Auth Guard (`crates/yomiri-services/src/opds.rs`)**: Always reject cloud metadata / link-local IPs (`169.254.0.0/16`, `fe80::/10`), reject private/loopback IPs unless the catalog explicitly enables `allow_local_network`, and **never** forward `Authorization` headers across redirect/download origin changes.
+  - **App Lock (`crates/yomiri-services/src/app_lock.rs`)**: Hash PINs/passwords with **Argon2id** + 16-byte CSPRNG salt (`getrandom`), verify constant-time, and store the PHC hash exclusively in OS Keyring (`app_lock_secret_hash`).
   - **Offline Read Aloud (`apps/ui/src/lib/speechController.ts`)**: Maintain a monotonic `sessionToken`, `40ms` post-`cancel()` flush delay, anti-GC `activeUtterance` reference, and stall watchdog so WebView2 speech synthesis never double-plays or hangs silently.
 
 ---
@@ -255,19 +255,19 @@ Every new IPC command requires synchronized updates in **all three places**:
 
 1. **Rust handler** in `apps/desktop/src/lib.rs` (annotated with `#[tauri::command]`) AND registered inside `tauri::generate_handler![...]` (currently **126 commands** covering library, shelves, reading sessions, fixed page metadata/speaker notes, binary raw book fallback, search, notes/highlights, bookmarks, PDF ink, per-book style overrides, text rules, custom fonts, reading stats heartbeats, 6-format export/import, Quote Card binary save, `.hdz` packages, WAL-safe snapshots, full vault backup/restore, Gateway auth/OTP/devices, dual-mode cloud sync, online metadata lookup/edit, Send-to-Kindle, Native Local Offline OCR, Native OS Speech Synthesis, local dictionaries & vocabulary, OPDS catalogs, KOReader sync, Obsidian/Anki integrations, Argon2id App Lock, and GitHub Releases update checking).
    - Validate all user-supplied IDs, queries, and paths before invoking storage/format/sync engines.
-   - Return `Result<T, String>` (or `Result<tauri::ipc::Response, String>` for binary streams), mapping `HareadError` to clean user-facing error messages; never panic on untrusted book files or network failures.
+   - Return `Result<T, String>` (or `Result<tauri::ipc::Response, String>` for binary streams), mapping `YomiriError` to clean user-facing error messages; never panic on untrusted book files or network failures.
 2. **Capabilities** in `apps/desktop/capabilities/default.json` if the command requires additional Tauri plugin permissions.
 3. **Typed TypeScript wrapper** in `apps/ui/src/lib/tauri.ts` with a safe browser-preview fallback (`isTauriRuntime()`).
 
 ### Phase 3 Client Sync Orchestrator & Wire Invariants
 
-- **`apps/desktop/src/sync_manager.rs`**: Singleflight-guarded `SyncManager` (`tokio::sync::Mutex` + `AtomicBool`) managing startup sync, periodic background sync loop, manual `sync_now`, `test_sync_connection`, auth token refresh/persistence, and emitting `haread://sync-updated` and `haread://auth-updated` Tauri events to update Zustand live without polling.
-- **Exact `serde` Wire Shapes (`crates/haread-models`)**:
+- **`apps/desktop/src/sync_manager.rs`**: Singleflight-guarded `SyncManager` (`tokio::sync::Mutex` + `AtomicBool`) managing startup sync, periodic background sync loop, manual `sync_now`, `test_sync_connection`, auth token refresh/persistence, and emitting `yomiri://sync-updated` and `yomiri://auth-updated` Tauri events to update Zustand live without polling.
+- **Exact `serde` Wire Shapes (`crates/yomiri-models`)**:
   - `AuthUser` & `AuthSessionStatus`: `#[serde(rename_all = "camelCase")]` (`displayName`, `emailVerifiedAt`, `needsReauth`, `deviceId`, `gatewayUrl`).
-  - `SyncProviderKind`: `#[serde(rename_all = "snake_case")]` -> `"none" | "haread_cloud" | "web_dav" | "s3_r2" | "local_folder"` (note `"web_dav"`).
+  - `SyncProviderKind`: `#[serde(rename_all = "snake_case")]` -> `"none" | "yomiri_cloud" | "web_dav" | "s3_r2" | "local_folder"` (note `"web_dav"`).
   - `ConflictStrategy`: `#[serde(rename_all = "lowercase")]` -> `"lastwritewins" | "preferlocal" | "prefercloud"`.
   - `SendToKindleMode`: `#[serde(rename_all = "snake_case")]` -> `"gateway" | "personal_smtp"`.
-- **Send-to-Kindle Boundary**: Enforces an explicit **50 MB** (`52_428_800` bytes) file limit and recipient `@kindle.com` / `@free.kindle.com` validation in both Rust (`haread-server`, `haread-services`, `apps/desktop`) and `SendToKindleModal.tsx`.
+- **Send-to-Kindle Boundary**: Enforces an explicit **50 MB** (`52_428_800` bytes) file limit and recipient `@kindle.com` / `@free.kindle.com` validation in both Rust (`yomiri-server`, `yomiri-services`, `apps/desktop`) and `SendToKindleModal.tsx`.
 
 ---
 
@@ -301,13 +301,13 @@ Every new IPC command requires synchronized updates in **all three places**:
 
 ### 7.2 State & Performance Conventions
 
-- **Design Tokens (`apps/ui/src/styles/haread-theme.css`)**:
+- **Design Tokens (`apps/ui/src/styles/yomiri-theme.css`)**:
   - Always reference `var(--hr-bg)`, `var(--hr-surface)`, `var(--hr-elevated)`, `var(--hr-border)`, `var(--hr-text)`, `var(--hr-text-muted)`, `var(--hr-accent)`, `var(--hr-accent-fg)`, etc. Never hardcode hex colors inside components except for user-customizable highlight/ink/quote-card/paper palettes.
-- **Zustand Store (`apps/ui/src/store/useHareadStore.ts`)**:
-  - Use granular field selectors in components (e.g., `const books = useHareadStore((s) => s.books);`) to avoid unnecessary re-renders during reading/scrolling.
+- **Zustand Store (`apps/ui/src/store/useYomiriStore.ts`)**:
+  - Use granular field selectors in components (e.g., `const books = useYomiriStore((s) => s.books);`) to avoid unnecessary re-renders during reading/scrolling.
   - Keep non-UI business logic (parsing, hashing, encryption, SQL queries, stats aggregation, export serialization, `.hdz` packaging, delta sync, full-book search) in Rust, not in Zustand actions.
 - **TypeScript Strictness**:
-  - `strict: true`, `noUnusedLocals: true`, `noUnusedParameters: true`. Avoid `any`; define explicit interfaces mirroring Rust Serde models in `haread-models`.
+  - `strict: true`, `noUnusedLocals: true`, `noUnusedParameters: true`. Avoid `any`; define explicit interfaces mirroring Rust Serde models in `yomiri-models`.
 - **Event Throttling & Persistence Safety**:
   - High-frequency reader DOM events (`scroll`, `wheel`, `mousemove`, `resize`, `selectionchange`) must be throttled/debounced and guarded with refs so progress saves and viewport measurements do not trigger redundant React renders or SQLite writes.
   - Debounced writers (progress, PDF ink, reading heartbeats) must flush pending dirty state cleanly on unmount or page/tab switch.
@@ -318,13 +318,13 @@ Every new IPC command requires synchronized updates in **all three places**:
 
 | Layer                     | Implementation                                                                                                                   | Location                                                                                                            |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| **Local DB**              | Single SQLite file (`haread.db`, WAL mode, schema v4) + FTS5 (`books_fts`, `notes_fts`, `ocr_pages_fts`) + `sync_state`          | `crates/haread-storage/src/migrations.rs`                                                                           |
+| **Local DB**              | Single SQLite file (`yomiri.db`, WAL mode, schema v4) + FTS5 (`books_fts`, `notes_fts`, `ocr_pages_fts`) + `sync_state`          | `crates/yomiri-storage/src/migrations.rs`                                                                           |
 | **Cloud DB**              | Standard PostgreSQL schema (`users`, `auth_sessions`, `auth_otps`, `user_devices`, library, annotations, styles, rules, stats)   | `database/migrations/001_initial_schema.sql`, `002_phase2_annotations_and_styles.sql`, `003_phase3_sync_parity.sql` |
-| **Authentication**        | Manual Argon2id password hashing + HS256 JWT + 6-digit email OTP + singleflight refresh                                          | `crates/haread-server/src/pkg/security/` & `src/modules/auth/`                                                      |
-| **Email & Kindle**        | Gmail SMTP via `lettre` (`MailerPort` + `ConsoleMailer` dev adapter) in Gateway + Personal SMTP in `haread-services` (50 MB cap) | `crates/haread-server/src/modules/mail/` & `crates/haread-services/src/lib.rs`                                      |
-| **Cache & Rate Limit**    | Two-tier `HybridCache` (`moka` L1 + Upstash Redis REST L2)                                                                       | `crates/haread-server/src/pkg/cache/`                                                                               |
-| **Cover / Media Storage** | Cloudinary (SHA-256 deterministic signed uploads & constant-time verify)                                                         | `crates/haread-server/src/pkg/storage/cloudinary.rs` & `src/modules/media/`                                         |
-| **Book Binary & Delta**   | Local Vault (default) + Dual-Mode Sync: Gateway + Cloudflare R2 (SigV4 presigned), BYO WebDAV, BYO S3/R2, Local Folder Mirror    | `crates/haread-sync/src/lib.rs` & `crates/haread-server/src/modules/{storage,sync}/`                                |
+| **Authentication**        | Manual Argon2id password hashing + HS256 JWT + 6-digit email OTP + singleflight refresh                                          | `crates/yomiri-server/src/pkg/security/` & `src/modules/auth/`                                                      |
+| **Email & Kindle**        | Gmail SMTP via `lettre` (`MailerPort` + `ConsoleMailer` dev adapter) in Gateway + Personal SMTP in `yomiri-services` (50 MB cap) | `crates/yomiri-server/src/modules/mail/` & `crates/yomiri-services/src/lib.rs`                                      |
+| **Cache & Rate Limit**    | Two-tier `HybridCache` (`moka` L1 + Upstash Redis REST L2)                                                                       | `crates/yomiri-server/src/pkg/cache/`                                                                               |
+| **Cover / Media Storage** | Cloudinary (SHA-256 deterministic signed uploads & constant-time verify)                                                         | `crates/yomiri-server/src/pkg/storage/cloudinary.rs` & `src/modules/media/`                                         |
+| **Book Binary & Delta**   | Local Vault (default) + Dual-Mode Sync: Gateway + Cloudflare R2 (SigV4 presigned), BYO WebDAV, BYO S3/R2, Local Folder Mirror    | `crates/yomiri-sync/src/lib.rs` & `crates/yomiri-server/src/modules/{storage,sync}/`                                |
 
 ### Sync Schema Invariant
 
@@ -334,7 +334,7 @@ Every synced entity table (SQLite and PostgreSQL) must carry:
 - `updated_at` (RFC 3339 / `TIMESTAMPTZ` UTC)
 - `deleted_at` (nullable tombstone for soft-delete delta propagation)
 
-When altering any synced column in `crates/haread-storage/src/migrations.rs`, update `database/migrations/`, `crates/haread-models`, `crates/haread-server/src/domain/sync.rs`, and `crates/haread-storage/src/sync_repo.rs` in the same change.
+When altering any synced column in `crates/yomiri-storage/src/migrations.rs`, update `database/migrations/`, `crates/yomiri-models`, `crates/yomiri-server/src/domain/sync.rs`, and `crates/yomiri-storage/src/sync_repo.rs` in the same change.
 
 ---
 

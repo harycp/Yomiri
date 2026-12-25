@@ -22,7 +22,7 @@ import {
   getEffectiveBindings,
 } from "../../lib/shortcuts";
 import { pickAndImportHdz } from "../../lib/tauri";
-import { useHareadStore } from "../../store/useHareadStore";
+import { useYomiriStore } from "../../store/useYomiriStore";
 
 interface CommandItem {
   id: string;
@@ -44,18 +44,18 @@ export function CommandPalette({
   onLockNow,
   lockEnabled = false,
 }: CommandPaletteProps) {
-  const commandPaletteOpen = useHareadStore((s) => s.commandPaletteOpen);
-  const books = useHareadStore((s) => s.books);
-  const shortcuts = useHareadStore((s) => s.settings.shortcuts);
-  const setCommandPaletteOpen = useHareadStore((s) => s.setCommandPaletteOpen);
-  const setActiveNav = useHareadStore((s) => s.setActiveNav);
-  const setTheme = useHareadStore((s) => s.setTheme);
-  const toggleSidebar = useHareadStore((s) => s.toggleSidebar);
-  const importViaDialog = useHareadStore((s) => s.importViaDialog);
-  const openBookInTab = useHareadStore((s) => s.openBookInTab);
-  const refreshLibrary = useHareadStore((s) => s.refreshLibrary);
-  const setStatusMessage = useHareadStore((s) => s.setStatusMessage);
-  const runSyncNow = useHareadStore((s) => s.runSyncNow);
+  const commandPaletteOpen = useYomiriStore((s) => s.commandPaletteOpen);
+  const books = useYomiriStore((s) => s.books);
+  const shortcuts = useYomiriStore((s) => s.settings.shortcuts);
+  const setCommandPaletteOpen = useYomiriStore((s) => s.setCommandPaletteOpen);
+  const setActiveNav = useYomiriStore((s) => s.setActiveNav);
+  const setTheme = useYomiriStore((s) => s.setTheme);
+  const toggleSidebar = useYomiriStore((s) => s.toggleSidebar);
+  const importViaDialog = useYomiriStore((s) => s.importViaDialog);
+  const openBookInTab = useYomiriStore((s) => s.openBookInTab);
+  const refreshLibrary = useYomiriStore((s) => s.refreshLibrary);
+  const setStatusMessage = useYomiriStore((s) => s.setStatusMessage);
+  const runSyncNow = useYomiriStore((s) => s.runSyncNow);
 
   const [filter, setFilter] = useState("");
   const [selectedIdx, setSelectedIdx] = useState(0);

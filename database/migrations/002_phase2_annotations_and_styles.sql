@@ -1,5 +1,5 @@
 -- ============================================================================
--- haread — PostgreSQL Migration 002 (Phase 2 Annotations, Styles & Text Rules)
+-- yomiri — PostgreSQL Migration 002 (Phase 2 Annotations, Styles & Text Rules)
 -- Maintains strict 1:1 schema parity with local SQLite v2 for Delta Sync.
 -- ============================================================================
 

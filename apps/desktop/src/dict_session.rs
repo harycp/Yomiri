@@ -9,9 +9,9 @@ use std::{
 };
 
 use chrono::Utc;
-use haread_formats::LocalDictionaryHandle;
-use haread_models::{DictionaryLookupResult, HareadError, HareadResult, LocalDictionary};
-use haread_storage::StorageEngine;
+use yomiri_formats::LocalDictionaryHandle;
+use yomiri_models::{DictionaryLookupResult, YomiriError, YomiriResult, LocalDictionary};
+use yomiri_storage::StorageEngine;
 use uuid::Uuid;
 
 const DICT_POOL_CAPACITY: usize = 6;
@@ -38,12 +38,12 @@ impl DictSessionPool {
         &self,
         storage: &StorageEngine,
         dict_id: &str,
-    ) -> HareadResult<Arc<LocalDictionaryHandle>> {
+    ) -> YomiriResult<Arc<LocalDictionaryHandle>> {
         {
             let mut guard = self
                 .cache
                 .lock()
-                .map_err(|_| HareadError::StorageError("Dict pool mutex poisoned".to_string()))?;
+                .map_err(|_| YomiriError::StorageError("Dict pool mutex poisoned".to_string()))?;
             if let Some(pos) = guard.iter().position(|(id, _)| id == dict_id)
                 && let Some(item) = guard.remove(pos)
             {
@@ -55,7 +55,7 @@ impl DictSessionPool {
 
         let meta = storage
             .get_local_dictionary(dict_id)?
-            .ok_or_else(|| HareadError::NotFound("Kamus lokal tidak ditemukan".to_string()))?;
+            .ok_or_else(|| YomiriError::NotFound("Kamus lokal tidak ditemukan".to_string()))?;
         let dir = storage.resolve_dictionary_dir(&meta)?;
         let handle = Arc::new(LocalDictionaryHandle::open(
             &dir,
@@ -66,7 +66,7 @@ impl DictSessionPool {
         let mut guard = self
             .cache
             .lock()
-            .map_err(|_| HareadError::StorageError("Dict pool mutex poisoned".to_string()))?;
+            .map_err(|_| YomiriError::StorageError("Dict pool mutex poisoned".to_string()))?;
         if guard.len() >= DICT_POOL_CAPACITY {
             guard.pop_front();
         }
@@ -87,9 +87,9 @@ impl DictSessionPool {
 pub fn import_local_dictionary(
     storage: &StorageEngine,
     selected_path: &Path,
-) -> HareadResult<LocalDictionary> {
+) -> YomiriResult<LocalDictionary> {
     if !selected_path.is_file() {
-        return Err(HareadError::NotFound(
+        return Err(YomiriError::NotFound(
             "Berkas kamus tidak ditemukan.".to_string(),
         ));
     }
@@ -103,7 +103,7 @@ pub fn import_local_dictionary(
         "mdx" => "mdx",
         "ifo" => "stardict",
         _ => {
-            return Err(HareadError::UnsupportedFormat(
+            return Err(YomiriError::UnsupportedFormat(
                 "Pilih berkas kamus .mdx atau .ifo (StarDict).".to_string(),
             ));
         }
@@ -118,7 +118,7 @@ pub fn import_local_dictionary(
     let entry_file = selected_path
         .file_name()
         .and_then(|s| s.to_str())
-        .ok_or_else(|| HareadError::ValidationError("Nama berkas kamus tidak valid.".to_string()))?
+        .ok_or_else(|| YomiriError::ValidationError("Nama berkas kamus tidak valid.".to_string()))?
         .to_string();
 
     let mut files_to_copy: Vec<PathBuf> = vec![selected_path.to_path_buf()];
@@ -162,7 +162,7 @@ pub fn import_local_dictionary(
             let dst = target_dir.join(fname);
             if let Err(err) = fs::copy(src, &dst) {
                 let _ = fs::remove_dir_all(&target_dir);
-                return Err(HareadError::IoError(format!(
+                return Err(YomiriError::IoError(format!(
                     "Gagal menyalin berkas kamus: {err}"
                 )));
             }
@@ -204,7 +204,7 @@ pub fn lookup_across_dictionaries(
     pool: &DictSessionPool,
     query: &str,
     protocol_origin: &str,
-) -> HareadResult<DictionaryLookupResult> {
+) -> YomiriResult<DictionaryLookupResult> {
     let trimmed = query.trim();
     if trimmed.is_empty() {
         return Ok(DictionaryLookupResult {

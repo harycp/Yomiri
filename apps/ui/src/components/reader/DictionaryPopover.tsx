@@ -130,7 +130,7 @@ export function DictionaryPopover({
       }}
     >
       {scopedStyles && (
-        <style data-haread-dict-css="true">{scopedStyles}</style>
+        <style data-yomiri-dict-css="true">{scopedStyles}</style>
       )}
 
       {/* Header + inline lookup input */}

@@ -13,13 +13,13 @@ use std::{
 
 use base64::Engine as _;
 use chrono::Utc;
-use haread_models::{
-    AuthSessionStatus, AuthTokens, HareadError, HareadResult, RefreshTokenPayload,
+use yomiri_models::{
+    AuthSessionStatus, AuthTokens, YomiriError, YomiriResult, RefreshTokenPayload,
     SendToKindleMode, SendToKindlePayload, SendToKindleResult, SyncConfig, SyncProviderKind,
     SyncReport,
 };
-use haread_services::{ApiGatewayConfig, HareadApiClient, SendToKindleRequest};
-use haread_storage::StorageEngine;
+use yomiri_services::{ApiGatewayConfig, YomiriApiClient, SendToKindleRequest};
+use yomiri_storage::StorageEngine;
 use lettre::{
     AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
     message::{Attachment, MultiPart, SinglePart, header::ContentType},
@@ -50,9 +50,9 @@ impl SyncManager {
         }
     }
 
-    pub async fn ensure_valid_gateway_token(&self, gateway_url: &str) -> HareadResult<String> {
+    pub async fn ensure_valid_gateway_token(&self, gateway_url: &str) -> YomiriResult<String> {
         let session = keyring_vault::load_auth_session().ok_or_else(|| {
-            HareadError::Unauthorized("Belum masuk ke akun haread Cloud".to_string())
+            YomiriError::Unauthorized("Belum masuk ke akun yomiri Cloud".to_string())
         })?;
 
         let now = Utc::now().timestamp();
@@ -61,7 +61,7 @@ impl SyncManager {
         }
 
         let device_id = self.storage.get_or_create_device_id()?;
-        let api = HareadApiClient::new(ApiGatewayConfig {
+        let api = YomiriApiClient::new(ApiGatewayConfig {
             api_base_url: gateway_url.to_string(),
         });
         match api
@@ -82,13 +82,13 @@ impl SyncManager {
                 }
                 Ok(refreshed.access_token)
             }
-            Err(HareadError::Unauthorized(msg)) => {
+            Err(YomiriError::Unauthorized(msg)) => {
                 if let Ok(mut cfg) = self.storage.get_sync_config() {
                     cfg.needs_reauth = true;
                     cfg.last_error = Some("Sesi kedaluwarsa, silakan masuk ulang".to_string());
                     let _ = self.storage.save_sync_config(&cfg);
                 }
-                Err(HareadError::Unauthorized(msg))
+                Err(YomiriError::Unauthorized(msg))
             }
             Err(err) => Err(err),
         }
@@ -106,7 +106,7 @@ impl SyncManager {
         }
 
         let mut secrets = keyring_vault::load_sync_secrets();
-        if config.provider == SyncProviderKind::HareadCloud {
+        if config.provider == SyncProviderKind::YomiriCloud {
             match self.ensure_valid_gateway_token(&config.gateway_url).await {
                 Ok(token) => {
                     secrets.access_token = Some(token);
@@ -115,7 +115,7 @@ impl SyncManager {
                     let msg = err.to_string();
                     config.last_error = Some(msg.clone());
                     config.last_sync_status = "Gagal autentikasi".to_string();
-                    if matches!(err, HareadError::Unauthorized(_)) {
+                    if matches!(err, YomiriError::Unauthorized(_)) {
                         config.needs_reauth = true;
                     }
                     let _ = self.storage.save_sync_config(&config);
@@ -125,7 +125,7 @@ impl SyncManager {
             }
         }
 
-        match haread_sync::run_sync_cycle(&self.storage, &config, &secrets).await {
+        match yomiri_sync::run_sync_cycle(&self.storage, &config, &secrets).await {
             Ok(report) => {
                 config.last_sync_at = report.synced_at.or_else(|| Some(Utc::now()));
                 config.last_sync_status = report.status_message.clone();
@@ -139,7 +139,7 @@ impl SyncManager {
                 let msg = err.to_string();
                 config.last_error = Some(msg.clone());
                 config.last_sync_status = "Sinkronisasi gagal".to_string();
-                if matches!(err, HareadError::Unauthorized(_)) {
+                if matches!(err, YomiriError::Unauthorized(_)) {
                     config.needs_reauth = true;
                 }
                 let _ = self.storage.save_sync_config(&config);
@@ -209,7 +209,7 @@ impl SyncManager {
         raw_url: &str,
     ) -> Result<AuthSessionStatus, String> {
         let trimmed = raw_url.trim();
-        if !trimmed.starts_with("haread://auth/callback") {
+        if !trimmed.starts_with("yomiri://auth/callback") {
             return Err("Skema URL callback tidak dikenali".to_string());
         }
 
@@ -247,7 +247,7 @@ impl SyncManager {
             .storage
             .get_or_create_device_id()
             .unwrap_or_else(|_| "desktop".to_string());
-        let api = HareadApiClient::new(ApiGatewayConfig {
+        let api = YomiriApiClient::new(ApiGatewayConfig {
             api_base_url: cfg.gateway_url.clone(),
         });
         let user = api
@@ -318,7 +318,7 @@ impl SyncManager {
                     .ensure_valid_gateway_token(&cfg.gateway_url)
                     .await
                     .map_err(|e| e.to_string())?;
-                let api = HareadApiClient::new(ApiGatewayConfig {
+                let api = YomiriApiClient::new(ApiGatewayConfig {
                     api_base_url: cfg.gateway_url,
                 });
                 let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
@@ -403,11 +403,11 @@ async fn send_personal_smtp_mail(
     let email = Message::builder()
         .from(from_mb)
         .to(to_mb)
-        .subject(format!("haread: {book_title}"))
+        .subject(format!("Yomiri: {book_title}"))
         .multipart(
             MultiPart::mixed()
                 .singlepart(SinglePart::plain(format!(
-                    "Dikirim dari haread untuk dibaca di Kindle ({filename})."
+                    "Dikirim dari Yomiri untuk dibaca di Kindle ({filename})."
                 )))
                 .singlepart(Attachment::new(filename.to_string()).body(bytes, content_type)),
         )
@@ -468,7 +468,7 @@ fn sanitize_attachment_stem(title: &str) -> String {
         .collect();
     let trimmed = cleaned.trim();
     if trimmed.is_empty() {
-        "haread-book".to_string()
+        "yomiri-book".to_string()
     } else {
         trimmed.to_string()
     }
@@ -488,7 +488,7 @@ fn mime_for_book_ext(ext: &str) -> &'static str {
 fn emit_sync_event(app: Option<&AppHandle>, config: &SyncConfig, report: Option<&SyncReport>) {
     if let Some(handle) = app {
         let _ = handle.emit(
-            "haread://sync-updated",
+            "yomiri://sync-updated",
             serde_json::json!({
                 "provider": config.provider,
                 "lastSyncAt": config.last_sync_at,

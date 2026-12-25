@@ -1,4 +1,4 @@
-//! Tauri v2 desktop host registering the `haread://` streaming protocol and Phase 1–5 IPC commands.
+//! Tauri v2 desktop host registering the `yomiri://` streaming protocol and Phase 1–5 IPC commands.
 
 mod dict_session;
 mod ecosystem;
@@ -16,8 +16,8 @@ use std::{
 use base64::Engine as _;
 use chrono::Utc;
 use directories::ProjectDirs;
-use haread_formats::{BookSearchMatch, SectionPayload, md5_bytes_hex, render_note_content_safe};
-use haread_models::{
+use yomiri_formats::{BookSearchMatch, SectionPayload, md5_bytes_hex, render_note_content_safe};
+use yomiri_models::{
     AnkiExportReport, AppLockMode, AppLockStatus, AuthSessionStatus, Book, BookStyleOverride,
     Bookmark, ConnectionTestResult, CustomFont, DictionaryLookupResult, HdzInspectReport,
     ImportReport, IntegrationsConfig, IntegrationsConfigView, KoreaderConfig, KoreaderConfigView,
@@ -29,12 +29,12 @@ use haread_models::{
     SyncProviderKind, SyncReport, TextRule, UpdateCheckResult, UserDevice, UserSettings,
     VerifyOtpPayload, VocabQuery, VocabWord, VocabWordWithBook,
 };
-use haread_services::{
-    AiProviderPreset, ApiGatewayConfig, HareadApiClient, MetadataLookupRequest,
+use yomiri_services::{
+    AiProviderPreset, ApiGatewayConfig, YomiriApiClient, MetadataLookupRequest,
     default_free_ai_presets, download_verified_cover_bytes, ocr as local_ocr,
     search_metadata_direct,
 };
-use haread_storage::{HdzConflictPolicy, StorageEngine};
+use yomiri_storage::{HdzConflictPolicy, StorageEngine};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::{DialogExt, FilePath};
@@ -73,7 +73,7 @@ pub struct AppInfo {
 #[tauri::command]
 fn get_app_info(state: State<'_, AppState>) -> AppInfo {
     AppInfo {
-        name: "haread".to_string(),
+        name: "Yomiri".to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
         platform: std::env::consts::OS.to_string(),
         vault_path: state.vault_dir.to_string_lossy().to_string(),
@@ -112,7 +112,7 @@ fn search_books(state: State<'_, AppState>, query: String) -> Result<Vec<Book>, 
 fn import_path_or_hdz(
     storage: &StorageEngine,
     path: &std::path::Path,
-) -> haread_models::HareadResult<Book> {
+) -> yomiri_models::YomiriResult<Book> {
     if path
         .extension()
         .and_then(|e| e.to_str())
@@ -124,7 +124,7 @@ fn import_path_or_hdz(
         {
             return Ok(book);
         }
-        return Err(haread_models::HareadError::StorageError(
+        return Err(yomiri_models::YomiriError::StorageError(
             "Gagal memuat buku hasil impor .hdz".to_string(),
         ));
     }
@@ -344,7 +344,7 @@ async fn pick_and_import_books(
 ) -> Result<Vec<Book>, String> {
     let picked = pick_files_async(
         &app,
-        "Import Buku ke haread",
+        "Import Buku ke Yomiri",
         "E-Books, Dokumen & Komik",
         &[
             "epub", "pdf", "mobi", "prc", "azw", "azw3", "kf8", "docx", "doc", "rtf", "umd", "chm",
@@ -857,7 +857,7 @@ async fn export_annotations(
         fmt.clone()
     };
     let stamp = Utc::now().format("%Y%m%d");
-    let default_name = format!("haread-notes-{stamp}.{ext}");
+    let default_name = format!("yomiri-notes-{stamp}.{ext}");
 
     let dest = save_file_async(
         &app,
@@ -970,7 +970,7 @@ async fn export_book_hdz(
         &app,
         "Ekspor Paket Portabel .hdz",
         &default_name,
-        "haread Book Archive",
+        "Yomiri Book Archive",
         &["hdz"],
     )
     .await;
@@ -996,7 +996,7 @@ async fn pick_and_inspect_hdz(
     let picked = pick_file_async(
         &app,
         "Impor Paket Portabel .hdz",
-        "haread Book Archive",
+        "Yomiri Book Archive",
         &["hdz"],
     )
     .await;
@@ -1049,7 +1049,7 @@ async fn pick_and_import_hdz(
     let picked = pick_file_async(
         &app,
         "Impor Paket Portabel .hdz",
-        "haread Book Archive",
+        "Yomiri Book Archive",
         &["hdz"],
     )
     .await;
@@ -1112,8 +1112,8 @@ async fn export_full_backup(
     let stamp = Utc::now().format("%Y%m%d");
     let dest = save_file_async(
         &app,
-        "Ekspor Backup Lengkap Vault haread",
-        &format!("haread-backup-{stamp}.zip"),
+        "Ekspor Backup Lengkap Vault Yomiri",
+        &format!("yomiri-backup-{stamp}.zip"),
         "Backup Archive",
         &["zip"],
     )
@@ -1139,7 +1139,7 @@ async fn pick_and_restore_full_backup(
 ) -> Result<bool, String> {
     let picked = pick_file_async(
         &app,
-        "Pulihkan Backup Lengkap Vault haread",
+        "Pulihkan Backup Lengkap Vault Yomiri",
         "Backup Archive",
         &["zip"],
     )
@@ -1165,7 +1165,7 @@ async fn pick_and_restore_full_backup(
 fn current_device_name() -> String {
     #[cfg(target_os = "android")]
     {
-        "haread Android".to_string()
+        "Yomiri Android".to_string()
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -1174,7 +1174,7 @@ fn current_device_name() -> String {
             .ok()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| format!("haread Desktop ({})", std::env::consts::OS))
+            .unwrap_or_else(|| format!("Yomiri Desktop ({})", std::env::consts::OS))
     }
 }
 
@@ -1192,9 +1192,9 @@ fn build_sync_config_view(storage: &StorageEngine) -> Result<SyncConfigView, Str
     })
 }
 
-fn build_gateway_client(storage: &StorageEngine) -> HareadApiClient {
+fn build_gateway_client(storage: &StorageEngine) -> YomiriApiClient {
     let cfg = storage.get_sync_config().unwrap_or_default();
-    HareadApiClient::new(ApiGatewayConfig {
+    YomiriApiClient::new(ApiGatewayConfig {
         api_base_url: cfg.gateway_url,
     })
 }
@@ -1371,7 +1371,7 @@ async fn list_devices(state: State<'_, AppState>) -> Result<Vec<UserDevice>, Str
         .ensure_valid_gateway_token(&cfg.gateway_url)
         .await
         .map_err(|e| e.to_string())?;
-    let api = HareadApiClient::new(ApiGatewayConfig {
+    let api = YomiriApiClient::new(ApiGatewayConfig {
         api_base_url: cfg.gateway_url,
     });
     api.list_devices(&token, &device_id)
@@ -1394,7 +1394,7 @@ async fn revoke_device(
         .ensure_valid_gateway_token(&cfg.gateway_url)
         .await
         .map_err(|e| e.to_string())?;
-    let api = HareadApiClient::new(ApiGatewayConfig {
+    let api = YomiriApiClient::new(ApiGatewayConfig {
         api_base_url: cfg.gateway_url,
     });
     api.revoke_device(&token, &target_device_id)
@@ -1455,7 +1455,7 @@ async fn pick_sync_folder(app: AppHandle) -> Result<Option<String>, String> {
     #[cfg(target_os = "android")]
     {
         let _ = app;
-        Err("Sinkronisasi folder lokal hanya tersedia di komputer. Gunakan haread Cloud, WebDAV, atau S3 di ponsel.".to_string())
+        Err("Sinkronisasi folder lokal hanya tersedia di komputer. Gunakan Yomiri Cloud, WebDAV, atau S3 di ponsel.".to_string())
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -1476,7 +1476,7 @@ async fn test_sync_connection(state: State<'_, AppState>) -> Result<ConnectionTe
         .get_or_create_device_id()
         .map_err(|e| e.to_string())?;
     let mut secrets = keyring_vault::load_sync_secrets();
-    if cfg.provider == SyncProviderKind::HareadCloud {
+    if cfg.provider == SyncProviderKind::YomiriCloud {
         let token = state
             .sync_manager
             .ensure_valid_gateway_token(&cfg.gateway_url)
@@ -1486,7 +1486,7 @@ async fn test_sync_connection(state: State<'_, AppState>) -> Result<ConnectionTe
         cfg.needs_reauth = false;
         let _ = state.storage.save_sync_config(&cfg);
     }
-    haread_sync::test_sync_connection(&cfg, &secrets, &device_id)
+    yomiri_sync::test_sync_connection(&cfg, &secrets, &device_id)
         .await
         .map_err(|e| e.to_string())
 }
@@ -1585,7 +1585,7 @@ async fn lookup_book_metadata(
     let limit = usize::from(query.limit.unwrap_or(6)).clamp(1, 15);
     let cfg = state.storage.get_sync_config().unwrap_or_default();
 
-    // Prefer Gateway cached lookup if user has a valid haread Cloud session; fall back cleanly to
+    // Prefer Gateway cached lookup if user has a valid yomiri Cloud session; fall back cleanly to
     // direct Rust OpenLibrary + Google Books lookup for offline/BYO accounts.
     if keyring_vault::load_auth_session().is_some()
         && let Ok(token) = state
@@ -1593,7 +1593,7 @@ async fn lookup_book_metadata(
             .ensure_valid_gateway_token(&cfg.gateway_url)
             .await
     {
-        let api = HareadApiClient::new(ApiGatewayConfig {
+        let api = YomiriApiClient::new(ApiGatewayConfig {
             api_base_url: cfg.gateway_url,
         });
         if let Ok(resp) = api
@@ -2167,8 +2167,8 @@ async fn check_app_updates(
 }
 
 #[tauri::command]
-async fn list_system_speech_voices() -> Result<Vec<haread_models::SystemVoiceInfo>, String> {
-    tokio::task::spawn_blocking(haread_services::speech::list_system_voices)
+async fn list_system_speech_voices() -> Result<Vec<yomiri_models::SystemVoiceInfo>, String> {
+    tokio::task::spawn_blocking(yomiri_services::speech::list_system_voices)
         .await
         .map_err(|e| format!("Gagal membaca daftar suara perangkat: {e}"))
 }
@@ -2180,7 +2180,7 @@ async fn synthesize_system_speech(
     rate: f64,
 ) -> Result<tauri::ipc::Response, String> {
     let bytes = tokio::task::spawn_blocking(move || {
-        haread_services::speech::synthesize_speech_wav(&text, voice_id.as_deref(), rate)
+        yomiri_services::speech::synthesize_speech_wav(&text, voice_id.as_deref(), rate)
     })
     .await
     .map_err(|e| format!("Gagal memproses suara perangkat: {e}"))?
@@ -2190,7 +2190,7 @@ async fn synthesize_system_speech(
 
 #[tauri::command]
 fn open_os_speech_settings() -> Result<(), String> {
-    haread_services::speech::open_os_speech_settings().map_err(|e| e.to_string())
+    yomiri_services::speech::open_os_speech_settings().map_err(|e| e.to_string())
 }
 
 fn resolve_default_vault_dir(app: &AppHandle) -> (PathBuf, PathBuf) {
@@ -2198,11 +2198,11 @@ fn resolve_default_vault_dir(app: &AppHandle) -> (PathBuf, PathBuf) {
         let _ = fs::create_dir_all(&app_data);
         return (app_data.join("vault"), app_data);
     }
-    if let Some(proj_dirs) = ProjectDirs::from("app", "haread", "haread") {
+    if let Some(proj_dirs) = ProjectDirs::from("app", "yomiri", "yomiri") {
         let base = proj_dirs.data_local_dir().to_path_buf();
         return (base.join("vault"), base);
     }
-    let fallback = std::env::temp_dir().join("haread");
+    let fallback = std::env::temp_dir().join("yomiri");
     (fallback.join("vault"), fallback)
 }
 
@@ -2210,20 +2210,20 @@ fn resolve_default_vault_dir(app: &AppHandle) -> (PathBuf, PathBuf) {
 pub fn run() {
     let protocol_state: Arc<OnceLock<AppState>> = Arc::new(OnceLock::new());
     let protocol_state_ref = Arc::clone(&protocol_state);
-    let cli_callback_url = std::env::args().find(|arg| arg.starts_with("haread://auth/callback"));
+    let cli_callback_url = std::env::args().find(|arg| arg.starts_with("yomiri://auth/callback"));
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
-        .register_uri_scheme_protocol("haread", move |_ctx, request| {
+        .register_uri_scheme_protocol("yomiri", move |_ctx, request| {
             let Some(state) = protocol_state_ref.get() else {
                 return tauri::http::Response::builder()
                     .status(tauri::http::StatusCode::SERVICE_UNAVAILABLE)
                     .body(b"Aplikasi sedang memuat".to_vec())
                     .expect("valid static response");
             };
-            protocol::handle_haread_protocol(
+            protocol::handle_yomiri_protocol(
                 &state.storage,
                 &state.pool,
                 &state.dict_pool,
@@ -2237,14 +2237,14 @@ pub fn run() {
 
             let storage = Arc::new(
                 StorageEngine::open_in_vault(&vault_dir)
-                    .expect("Gagal menginisialisasi local vault & SQLite FTS5 haread"),
+                    .expect("Gagal menginisialisasi local vault & SQLite FTS5 yomiri"),
             );
 
             // Automated startup WAL-safe snapshot (at most once per calendar day to keep startups fast)
             if let Ok(settings) = storage.get_settings()
                 && settings.auto_snapshot_limit > 0
             {
-                let today_prefix = format!("haread-snapshot-{}", Utc::now().format("%Y%m%d"));
+                let today_prefix = format!("yomiri-snapshot-{}", Utc::now().format("%Y%m%d"));
                 let has_today = storage
                     .list_snapshots()
                     .map(|list| list.iter().any(|s| s.file_name.starts_with(&today_prefix)))
@@ -2279,7 +2279,7 @@ pub fn run() {
                 let cb_app = handle.clone();
                 tauri::async_runtime::spawn(async move {
                     if let Ok(status) = cb_mgr.handle_auth_callback_url(&cb_url).await {
-                        let _ = cb_app.emit("haread://auth-updated", status);
+                        let _ = cb_app.emit("yomiri://auth-updated", status);
                     }
                 });
             }
@@ -2421,5 +2421,5 @@ pub fn run() {
             open_os_speech_settings,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running haread desktop application");
+        .expect("error while running yomiri desktop application");
 }

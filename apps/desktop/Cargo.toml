@@ -1,11 +1,11 @@
 [package]
-name = "haread-desktop"
+name = "yomiri-desktop"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [lib]
-name = "haread_desktop_lib"
+name = "yomiri_desktop_lib"
 # Keep ["rlib"] for Windows GNU desktop builds (avoids PE 65,535 export-ordinal limit on cdylib
 # and massive staticlib/cdylib link spikes). Switch to ["staticlib", "cdylib", "rlib"] only when
 # compiling Android/iOS mobile shared libraries (or pass `cargo rustc --crate-type cdylib`).
@@ -18,11 +18,11 @@ tauri-build = { version = "2", features = [] }
 base64 = "0.22"
 chrono.workspace = true
 directories.workspace = true
-haread-formats.workspace = true
-haread-models.workspace = true
-haread-services.workspace = true
-haread-storage.workspace = true
-haread-sync.workspace = true
+yomiri-formats.workspace = true
+yomiri-models.workspace = true
+yomiri-services.workspace = true
+yomiri-storage.workspace = true
+yomiri-sync.workspace = true
 lettre = { version = "0.11", default-features = false, features = ["tokio1", "tokio1-rustls-tls", "builder", "smtp-transport", "hostname"] }
 serde.workspace = true
 serde_json.workspace = true

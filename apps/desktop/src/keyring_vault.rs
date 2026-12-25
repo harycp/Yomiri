@@ -1,4 +1,4 @@
-//! Credential vault (`haread.vault`) isolating JWT tokens, WebDAV passwords,
+//! Credential vault (`yomiri.vault`) isolating JWT tokens, WebDAV passwords,
 //! S3/R2 secret keys, SMTP app passwords, App Lock hashes, KOReader keys, and OPDS passwords
 //! strictly outside SQLite.
 //!
@@ -8,14 +8,14 @@
 
 use chrono::Utc;
 #[cfg(not(target_os = "android"))]
-use haread_models::HareadError;
-use haread_models::{AuthTokens, AuthUser, HareadResult, SyncSecrets};
+use yomiri_models::YomiriError;
+use yomiri_models::{AuthTokens, AuthUser, YomiriResult, SyncSecrets};
 
 #[cfg(not(target_os = "android"))]
 use keyring::Entry;
 
 #[cfg(not(target_os = "android"))]
-const KEYRING_SERVICE: &str = "haread.vault";
+const KEYRING_SERVICE: &str = "yomiri.vault";
 
 const KEY_ACCESS_TOKEN: &str = "auth_access_token";
 const KEY_REFRESH_TOKEN: &str = "auth_refresh_token";
@@ -46,7 +46,7 @@ mod mobile_store {
         sync::{Mutex, OnceLock},
     };
 
-    use haread_models::{HareadError, HareadResult};
+    use yomiri_models::{YomiriError, YomiriResult};
 
     static SECRETS_FILE: OnceLock<PathBuf> = OnceLock::new();
     static STORE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -77,12 +77,12 @@ mod mobile_store {
         read_map(p).remove(account).filter(|s| !s.is_empty())
     }
 
-    pub fn set(account: &str, value: Option<&str>) -> HareadResult<()> {
+    pub fn set(account: &str, value: Option<&str>) -> YomiriResult<()> {
         let _guard = lock().lock().map_err(|_| {
-            HareadError::IoError("Kunci penyimpanan kredensial terganggu".to_string())
+            YomiriError::IoError("Kunci penyimpanan kredensial terganggu".to_string())
         })?;
         let p = path().ok_or_else(|| {
-            HareadError::Unauthorized("Penyimpanan kredensial belum siap".to_string())
+            YomiriError::Unauthorized("Penyimpanan kredensial belum siap".to_string())
         })?;
         let mut map = read_map(p);
         match value.map(str::trim).filter(|s| !s.is_empty()) {
@@ -96,10 +96,10 @@ mod mobile_store {
         let json = serde_json::to_vec(&map)?;
         let tmp = p.with_extension("json.tmp");
         fs::write(&tmp, json)
-            .map_err(|e| HareadError::IoError(format!("Gagal menyimpan kredensial lokal: {e}")))?;
+            .map_err(|e| YomiriError::IoError(format!("Gagal menyimpan kredensial lokal: {e}")))?;
         let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
         fs::rename(&tmp, p).map_err(|e| {
-            HareadError::IoError(format!("Gagal memperbarui kredensial lokal: {e}"))
+            YomiriError::IoError(format!("Gagal memperbarui kredensial lokal: {e}"))
         })?;
         let _ = fs::set_permissions(p, fs::Permissions::from_mode(0o600));
         Ok(())
@@ -115,9 +115,9 @@ pub fn init_mobile_secrets_dir(app_data_dir: &std::path::Path) {
 }
 
 #[cfg(not(target_os = "android"))]
-fn entry_for(account: &str) -> HareadResult<Entry> {
+fn entry_for(account: &str) -> YomiriResult<Entry> {
     Entry::new(KEYRING_SERVICE, account)
-        .map_err(|e| HareadError::Unauthorized(format!("Gagal mengakses OS Keyring: {e}")))
+        .map_err(|e| YomiriError::Unauthorized(format!("Gagal mengakses OS Keyring: {e}")))
 }
 
 fn get_optional(account: &str) -> Option<String> {
@@ -135,7 +135,7 @@ fn get_optional(account: &str) -> Option<String> {
     }
 }
 
-fn set_optional(account: &str, value: Option<&str>) -> HareadResult<()> {
+fn set_optional(account: &str, value: Option<&str>) -> YomiriResult<()> {
     #[cfg(target_os = "android")]
     {
         mobile_store::set(account, value)
@@ -145,11 +145,11 @@ fn set_optional(account: &str, value: Option<&str>) -> HareadResult<()> {
         let entry = entry_for(account)?;
         match value.map(str::trim).filter(|s| !s.is_empty()) {
             Some(secret) => entry.set_password(secret).map_err(|e| {
-                HareadError::IoError(format!("Gagal menyimpan rahasia ke keyring: {e}"))
+                YomiriError::IoError(format!("Gagal menyimpan rahasia ke keyring: {e}"))
             }),
             None => match entry.delete_credential() {
                 Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-                Err(e) => Err(HareadError::IoError(format!(
+                Err(e) => Err(YomiriError::IoError(format!(
                     "Gagal menghapus entri keyring: {e}"
                 ))),
             },
@@ -157,7 +157,7 @@ fn set_optional(account: &str, value: Option<&str>) -> HareadResult<()> {
     }
 }
 
-pub fn save_auth_tokens(tokens: &AuthTokens) -> HareadResult<()> {
+pub fn save_auth_tokens(tokens: &AuthTokens) -> YomiriResult<()> {
     let expires_at = Utc::now().timestamp() + tokens.expires_in_seconds;
     let user_json = serde_json::to_string(&tokens.user)?;
     set_optional(KEY_ACCESS_TOKEN, Some(&tokens.access_token))?;
@@ -167,7 +167,7 @@ pub fn save_auth_tokens(tokens: &AuthTokens) -> HareadResult<()> {
     Ok(())
 }
 
-pub fn update_cached_user(user: &AuthUser) -> HareadResult<()> {
+pub fn update_cached_user(user: &AuthUser) -> YomiriResult<()> {
     let user_json = serde_json::to_string(user)?;
     set_optional(KEY_AUTH_USER, Some(&user_json))
 }
@@ -207,15 +207,15 @@ pub fn load_sync_secrets() -> SyncSecrets {
     }
 }
 
-pub fn save_webdav_password(password: Option<&str>) -> HareadResult<()> {
+pub fn save_webdav_password(password: Option<&str>) -> YomiriResult<()> {
     set_optional(KEY_WEBDAV_PASSWORD, password)
 }
 
-pub fn save_s3_secret_key(secret_key: Option<&str>) -> HareadResult<()> {
+pub fn save_s3_secret_key(secret_key: Option<&str>) -> YomiriResult<()> {
     set_optional(KEY_S3_SECRET_KEY, secret_key)
 }
 
-pub fn save_smtp_app_password(password: Option<&str>) -> HareadResult<()> {
+pub fn save_smtp_app_password(password: Option<&str>) -> YomiriResult<()> {
     set_optional(KEY_SMTP_APP_PASSWORD, password)
 }
 
@@ -234,7 +234,7 @@ pub fn has_smtp_app_password() -> bool {
     get_optional(KEY_SMTP_APP_PASSWORD).is_some()
 }
 
-pub fn save_app_lock_hash(hash: Option<&str>) -> HareadResult<()> {
+pub fn save_app_lock_hash(hash: Option<&str>) -> YomiriResult<()> {
     set_optional(KEY_APP_LOCK_HASH, hash)
 }
 
@@ -248,7 +248,7 @@ pub fn has_app_lock_hash() -> bool {
     get_optional(KEY_APP_LOCK_HASH).is_some()
 }
 
-pub fn save_kosync_auth_key(auth_key: Option<&str>) -> HareadResult<()> {
+pub fn save_kosync_auth_key(auth_key: Option<&str>) -> YomiriResult<()> {
     set_optional(KEY_KOSYNC_AUTH_KEY, auth_key)
 }
 
@@ -262,7 +262,7 @@ pub fn has_kosync_auth_key() -> bool {
     get_optional(KEY_KOSYNC_AUTH_KEY).is_some()
 }
 
-pub fn save_anki_api_key(api_key: Option<&str>) -> HareadResult<()> {
+pub fn save_anki_api_key(api_key: Option<&str>) -> YomiriResult<()> {
     set_optional(KEY_ANKI_API_KEY, api_key)
 }
 
@@ -280,7 +280,7 @@ fn opds_account_key(catalog_id: &str) -> String {
     format!("opds_password:{catalog_id}")
 }
 
-pub fn save_opds_password(catalog_id: &str, password: Option<&str>) -> HareadResult<()> {
+pub fn save_opds_password(catalog_id: &str, password: Option<&str>) -> YomiriResult<()> {
     set_optional(&opds_account_key(catalog_id), password)
 }
 

@@ -1,12 +1,12 @@
-//! Zero-copy `haread://` custom URI protocol handler with CORS preflight and HTTP 206 byte-range streaming.
+//! Zero-copy `yomiri://` custom URI protocol handler with CORS preflight and HTTP 206 byte-range streaming.
 
 use std::{
     fs::{self, File},
     io::{Read, Seek, SeekFrom},
 };
 
-use haread_formats::guess_mime_type;
-use haread_storage::StorageEngine;
+use yomiri_formats::guess_mime_type;
+use yomiri_storage::StorageEngine;
 use tauri::http::{self, HeaderValue, Method, Request, Response, StatusCode};
 
 use crate::{
@@ -16,7 +16,7 @@ use crate::{
     },
 };
 
-/// Handles all requests routed to the `haread://` custom protocol:
+/// Handles all requests routed to the `yomiri://` custom protocol:
 /// - `/cover/<book_id>`
 /// - `/font/<file_name>`
 /// - `/dict/<dict_id>/asset/<asset_key>`
@@ -24,7 +24,7 @@ use crate::{
 /// - `/book/<book_id>/asset/<relative_path>`
 /// - `/book/<book_id>/page/<index>`
 /// - `/book/<book_id>/raw` (supports `HEAD` and HTTP `206 Partial Content` byte ranges)
-pub fn handle_haread_protocol(
+pub fn handle_yomiri_protocol(
     storage: &StorageEngine,
     pool: &BookSessionPool,
     dict_pool: &DictSessionPool,
@@ -58,7 +58,7 @@ pub fn handle_haread_protocol(
         }
         _ => error_response(
             StatusCode::NOT_FOUND,
-            &format!("Route haread:// tidak dikenal: {raw_path}"),
+            &format!("Route yomiri:// tidak dikenal: {raw_path}"),
         ),
     };
 

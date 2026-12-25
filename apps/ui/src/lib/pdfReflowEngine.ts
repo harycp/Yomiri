@@ -3,7 +3,7 @@
  * Character-Weighted Typography Classifier, Smart De-Hyphenation & Offline OCR Fallback).
  *
  * Produces clean semantic HTML (`<h1>`–`<h3>`, `<p>`, `<ul>`, `<ol>`, `<strong>`, `<em>`)
- * that flows directly inside haread's Reflowable Reader stage so users enjoy full Quiet Ivory
+ * that flows directly inside yomiri's Reflowable Reader stage so users enjoy full Quiet Ivory
  * typography presets, paper themes, 5-stage Reading Aids, and `CSS.highlights` on any PDF.
  */
 

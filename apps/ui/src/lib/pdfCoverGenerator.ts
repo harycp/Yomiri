@@ -1,6 +1,6 @@
 import * as pdfjsLib from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import { buildHareadUrl, readBookRawBytes, saveBookCover } from "./tauri";
+import { buildYomiriUrl, readBookRawBytes, saveBookCover } from "./tauri";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -12,7 +12,7 @@ export interface LoadedPdf {
 }
 
 /**
- * Opens a vault PDF. First tries the streaming `haread` protocol (HTTP range);
+ * Opens a vault PDF. First tries the streaming `yomiri` protocol (HTTP range);
  * if the WebView blocks the fetch for any reason, falls back to the binary IPC
  * channel so a PDF can never fail with "Failed to fetch".
  */
@@ -20,7 +20,7 @@ export async function loadPdfDocument(
   bookId: string,
   protocolOrigin: string,
 ): Promise<LoadedPdf> {
-  const url = buildHareadUrl(protocolOrigin, `book/${bookId}/raw`);
+  const url = buildYomiriUrl(protocolOrigin, `book/${bookId}/raw`);
   const streamTask = pdfjsLib.getDocument({ url });
   try {
     const doc = await streamTask.promise;

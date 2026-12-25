@@ -1,0 +1,516 @@
+use yomiri_models::{YomiriError, YomiriResult};
+use rusqlite::Connection;
+use uuid::Uuid;
+
+const INITIAL_SCHEMA_SQL: &str = r#"
+PRAGMA foreign_keys = ON;
+PRAGMA journal_mode = WAL;
+PRAGMA synchronous = NORMAL;
+
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version INTEGER PRIMARY KEY,
+    applied_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS books (
+    id TEXT PRIMARY KEY,
+    user_id TEXT,
+    title TEXT NOT NULL,
+    author TEXT NOT NULL DEFAULT '',
+    description TEXT,
+    md5 TEXT NOT NULL,
+    partial_md5 TEXT,
+    format TEXT NOT NULL,
+    publisher TEXT,
+    file_size INTEGER NOT NULL DEFAULT 0,
+    page_count INTEGER NOT NULL DEFAULT 0,
+    local_path TEXT,
+    remote_object_key TEXT,
+    cover_hash TEXT,
+    cover_url TEXT,
+    cover_public_id TEXT,
+    charset TEXT,
+    published_at TEXT,
+    identifier TEXT,
+    language TEXT,
+    subject TEXT,
+    rights TEXT,
+    isbn TEXT,
+    layout TEXT NOT NULL DEFAULT 'reflowable',
+    is_favorite INTEGER NOT NULL DEFAULT 0,
+    is_pinned INTEGER NOT NULL DEFAULT 0,
+    added_at TEXT NOT NULL,
+    last_opened_at TEXT,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_books_md5 ON books(md5);
+CREATE INDEX IF NOT EXISTS idx_books_updated_at ON books(updated_at);
+CREATE INDEX IF NOT EXISTS idx_books_deleted_at ON books(deleted_at);
+
+CREATE TABLE IF NOT EXISTS shelves (
+    id TEXT PRIMARY KEY,
+    user_id TEXT,
+    name TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS shelf_books (
+    shelf_id TEXT NOT NULL,
+    book_id TEXT NOT NULL,
+    book_order INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT,
+    PRIMARY KEY (shelf_id, book_id),
+    FOREIGN KEY (shelf_id) REFERENCES shelves(id) ON DELETE CASCADE,
+    FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS collections (
+    id TEXT PRIMARY KEY,
+    user_id TEXT,
+    name TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS collection_books (
+    collection_id TEXT NOT NULL,
+    book_id TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT,
+    PRIMARY KEY (collection_id, book_id),
+    FOREIGN KEY (collection_id) REFERENCES collections(id) ON DELETE CASCADE,
+    FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS reading_progress (
+    book_id TEXT PRIMARY KEY,
+    user_id TEXT,
+    cfi TEXT,
+    xpath TEXT,
+    chapter_index INTEGER NOT NULL DEFAULT 0,
+    chapter_href TEXT,
+    chapter_title TEXT,
+    percentage REAL NOT NULL DEFAULT 0.0,
+    page INTEGER NOT NULL DEFAULT 0,
+    snippet_text TEXT,
+    device_id TEXT,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT,
+    FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS notes (
+    id TEXT PRIMARY KEY,
+    book_id TEXT NOT NULL,
+    user_id TEXT,
+    chapter_title TEXT NOT NULL DEFAULT '',
+    chapter_index INTEGER NOT NULL DEFAULT 0,
+    quote_text TEXT NOT NULL DEFAULT '',
+    cfi TEXT,
+    range_json TEXT NOT NULL DEFAULT '{}',
+    note_content TEXT NOT NULL DEFAULT '',
+    content_format TEXT NOT NULL DEFAULT 'text',
+    percentage REAL NOT NULL DEFAULT 0.0,
+    highlight_style TEXT NOT NULL DEFAULT 'background',
+    color_hex TEXT NOT NULL DEFAULT '#e5c07b',
+    tags_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT,
+    FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_notes_book_id ON notes(book_id);
+CREATE INDEX IF NOT EXISTS idx_notes_updated_at ON notes(updated_at);
+
+CREATE TABLE IF NOT EXISTS bookmarks (
+    id TEXT PRIMARY KEY,
+    book_id TEXT NOT NULL,
+    user_id TEXT,
+    cfi TEXT,
+    xpath TEXT,
+    label TEXT NOT NULL DEFAULT '',
+    chapter_title TEXT NOT NULL DEFAULT '',
+    percentage REAL NOT NULL DEFAULT 0.0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT,
+    FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_bookmarks_book_id ON bookmarks(book_id);
+
+CREATE TABLE IF NOT EXISTS vocab_words (
+    id TEXT PRIMARY KEY,
+    book_id TEXT NOT NULL,
+    user_id TEXT,
+    word TEXT NOT NULL,
+    sentence TEXT,
+    definition TEXT,
+    chapter_title TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT,
+    FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS reading_sessions (
+    id TEXT PRIMARY KEY,
+    book_id TEXT NOT NULL,
+    user_id TEXT,
+    date_ymd TEXT NOT NULL,
+    duration_seconds INTEGER NOT NULL DEFAULT 0,
+    device_id TEXT,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT,
+    FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_reading_sessions_date ON reading_sessions(date_ymd);
+
+CREATE TABLE IF NOT EXISTS plugins (
+    id TEXT PRIMARY KEY,
+    user_id TEXT,
+    plugin_type TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    icon TEXT,
+    version TEXT NOT NULL,
+    config_json TEXT NOT NULL DEFAULT '{}',
+    script_sha256 TEXT NOT NULL,
+    script_body TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS kv_settings (
+    key TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sync_state (
+    table_name TEXT PRIMARY KEY,
+    last_pulled_at TEXT,
+    last_pushed_at TEXT
+);
+
+-- Full-Text Search (FTS5) virtual tables for instant library & notes search
+CREATE VIRTUAL TABLE IF NOT EXISTS books_fts USING fts5(
+    book_id UNINDEXED,
+    title,
+    author,
+    description,
+    publisher,
+    isbn
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
+    note_id UNINDEXED,
+    book_id UNINDEXED,
+    quote_text,
+    note_content,
+    chapter_title
+);
+"#;
+
+const MIGRATION_V2_TABLES_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS book_style_overrides (
+    book_id TEXT PRIMARY KEY,
+    user_id TEXT,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    style_json TEXT NOT NULL DEFAULT '{}',
+    custom_css TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT,
+    FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS text_rules (
+    id TEXT PRIMARY KEY,
+    user_id TEXT,
+    book_id TEXT,
+    name TEXT NOT NULL DEFAULT '',
+    pattern TEXT NOT NULL,
+    replacement TEXT NOT NULL DEFAULT '',
+    action TEXT NOT NULL DEFAULT 'replace',
+    is_regex INTEGER NOT NULL DEFAULT 0,
+    case_sensitive INTEGER NOT NULL DEFAULT 0,
+    highlight_color TEXT,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_text_rules_book_id ON text_rules(book_id);
+CREATE INDEX IF NOT EXISTS idx_text_rules_enabled ON text_rules(enabled);
+
+CREATE TABLE IF NOT EXISTS custom_fonts (
+    id TEXT PRIMARY KEY,
+    family_name TEXT NOT NULL,
+    file_name TEXT NOT NULL UNIQUE,
+    format TEXT NOT NULL,
+    file_size INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_notes_book_chapter ON notes(book_id, chapter_index);
+CREATE INDEX IF NOT EXISTS idx_notes_content_format ON notes(content_format);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_reading_sessions_book_date
+    ON reading_sessions(book_id, date_ymd);
+"#;
+
+const MIGRATION_V3_INDEXES_SQL: &str = r#"
+CREATE INDEX IF NOT EXISTS idx_shelves_updated_at ON shelves(updated_at);
+CREATE INDEX IF NOT EXISTS idx_shelf_books_updated_at ON shelf_books(updated_at);
+CREATE INDEX IF NOT EXISTS idx_collections_updated_at ON collections(updated_at);
+CREATE INDEX IF NOT EXISTS idx_collection_books_updated_at ON collection_books(updated_at);
+CREATE INDEX IF NOT EXISTS idx_reading_progress_updated_at ON reading_progress(updated_at);
+CREATE INDEX IF NOT EXISTS idx_bookmarks_updated_at ON bookmarks(updated_at);
+CREATE INDEX IF NOT EXISTS idx_vocab_words_updated_at ON vocab_words(updated_at);
+CREATE INDEX IF NOT EXISTS idx_reading_sessions_updated_at ON reading_sessions(updated_at);
+CREATE INDEX IF NOT EXISTS idx_book_style_overrides_updated_at ON book_style_overrides(updated_at);
+CREATE INDEX IF NOT EXISTS idx_text_rules_updated_at ON text_rules(updated_at);
+CREATE INDEX IF NOT EXISTS idx_plugins_updated_at ON plugins(updated_at);
+"#;
+
+const MIGRATION_V4_OCR_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS ocr_pages (
+    book_id TEXT NOT NULL,
+    page_index INTEGER NOT NULL,
+    engine TEXT NOT NULL,
+    lang TEXT NOT NULL,
+    width INTEGER NOT NULL DEFAULT 0,
+    height INTEGER NOT NULL DEFAULT 0,
+    plain_text TEXT NOT NULL DEFAULT '',
+    lines_json TEXT NOT NULL DEFAULT '[]',
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (book_id, page_index),
+    FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_ocr_pages_book_id ON ocr_pages(book_id);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS ocr_pages_fts USING fts5(
+    book_id UNINDEXED,
+    page_index UNINDEXED,
+    plain_text
+);
+"#;
+
+const MIGRATION_V5_ECOSYSTEM_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS local_dictionaries (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    format TEXT NOT NULL,
+    dir_name TEXT NOT NULL,
+    entry_file TEXT NOT NULL,
+    companion_files_json TEXT NOT NULL DEFAULT '[]',
+    entry_count INTEGER NOT NULL DEFAULT 0,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    priority INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_books_partial_md5 ON books(partial_md5);
+CREATE INDEX IF NOT EXISTS idx_vocab_words_book_id ON vocab_words(book_id);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS vocab_words_fts USING fts5(
+    vocab_id UNINDEXED,
+    book_id UNINDEXED,
+    word,
+    sentence,
+    definition,
+    tokenize='unicode61'
+);
+
+INSERT INTO vocab_words_fts (vocab_id, book_id, word, sentence, definition)
+SELECT id, book_id, word, COALESCE(sentence, ''), COALESCE(definition, '')
+FROM vocab_words
+WHERE deleted_at IS NULL;
+"#;
+
+#[must_use]
+pub fn deterministic_ink_uuid(book_id: &str, page_index: u32) -> String {
+    let key = format!("yomiri:ink:{book_id}:{page_index}");
+    Uuid::new_v5(&Uuid::NAMESPACE_OID, key.as_bytes()).to_string()
+}
+
+pub fn run_migrations(conn: &Connection) -> YomiriResult<()> {
+    conn.execute_batch(INITIAL_SCHEMA_SQL)
+        .map_err(|e| YomiriError::StorageError(format!("Migration v1 failed: {e}")))?;
+
+    if !is_migration_applied(conn, 1)? {
+        conn.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (1, datetime('now'))",
+            [],
+        )
+        .map_err(|e| YomiriError::StorageError(e.to_string()))?;
+    }
+
+    if !is_migration_applied(conn, 2)? {
+        ensure_column_exists(
+            conn,
+            "bookmarks",
+            "chapter_index",
+            "INTEGER NOT NULL DEFAULT 0",
+        )?;
+        ensure_column_exists(conn, "bookmarks", "page", "INTEGER NOT NULL DEFAULT 0")?;
+
+        // Consolidate any duplicate (book_id, date_ymd) rows before adding the unique index.
+        conn.execute_batch(
+            r#"
+            DELETE FROM reading_sessions
+            WHERE rowid NOT IN (
+                SELECT MIN(rowid) FROM reading_sessions GROUP BY book_id, date_ymd
+            );
+            "#,
+        )
+        .map_err(|e| YomiriError::StorageError(format!("Migration v2 dedup failed: {e}")))?;
+
+        conn.execute_batch(MIGRATION_V2_TABLES_SQL)
+            .map_err(|e| YomiriError::StorageError(format!("Migration v2 failed: {e}")))?;
+
+        conn.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (2, datetime('now'))",
+            [],
+        )
+        .map_err(|e| YomiriError::StorageError(e.to_string()))?;
+    }
+
+    if !is_migration_applied(conn, 3)? {
+        ensure_column_exists(conn, "shelf_books", "deleted_at", "TEXT")?;
+        ensure_column_exists(conn, "collection_books", "deleted_at", "TEXT")?;
+        ensure_column_exists(conn, "reading_progress", "deleted_at", "TEXT")?;
+        ensure_column_exists(conn, "reading_sessions", "deleted_at", "TEXT")?;
+        ensure_column_exists(conn, "book_style_overrides", "deleted_at", "TEXT")?;
+
+        conn.execute_batch(MIGRATION_V3_INDEXES_SQL)
+            .map_err(|e| YomiriError::StorageError(format!("Migration v3 indexes failed: {e}")))?;
+
+        // Convert legacy non-UUID `ink:<book_id>:<page_index>` IDs to deterministic UUIDv5
+        // for strict PostgreSQL UUID compatibility during delta sync.
+        migrate_legacy_ink_note_ids(conn)?;
+
+        conn.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (3, datetime('now'))",
+            [],
+        )
+        .map_err(|e| YomiriError::StorageError(e.to_string()))?;
+    }
+
+    if !is_migration_applied(conn, 4)? {
+        conn.execute_batch(MIGRATION_V4_OCR_SQL)
+            .map_err(|e| YomiriError::StorageError(format!("Migration v4 OCR failed: {e}")))?;
+        conn.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (4, datetime('now'))",
+            [],
+        )
+        .map_err(|e| YomiriError::StorageError(e.to_string()))?;
+    }
+
+    if !is_migration_applied(conn, 5)? {
+        conn.execute_batch(MIGRATION_V5_ECOSYSTEM_SQL)
+            .map_err(|e| {
+                YomiriError::StorageError(format!("Migration v5 ecosystem failed: {e}"))
+            })?;
+        conn.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (5, datetime('now'))",
+            [],
+        )
+        .map_err(|e| YomiriError::StorageError(e.to_string()))?;
+    }
+
+    Ok(())
+}
+
+fn migrate_legacy_ink_note_ids(conn: &Connection) -> YomiriResult<()> {
+    let mut legacy_rows: Vec<(String, String, i64)> = Vec::new();
+    {
+        let mut stmt = conn
+            .prepare("SELECT id, book_id, chapter_index FROM notes WHERE id LIKE 'ink:%'")
+            .map_err(|e| YomiriError::StorageError(e.to_string()))?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .map_err(|e| YomiriError::StorageError(e.to_string()))?;
+        for row in rows {
+            legacy_rows.push(row.map_err(|e| YomiriError::StorageError(e.to_string()))?);
+        }
+    }
+
+    for (old_id, book_id, chapter_index) in legacy_rows {
+        let page_idx = u32::try_from(chapter_index.max(0)).unwrap_or(0);
+        let new_id = deterministic_ink_uuid(&book_id, page_idx);
+        let existing_target: i64 = conn
+            .query_row("SELECT COUNT(*) FROM notes WHERE id = ?1", [&new_id], |r| {
+                r.get(0)
+            })
+            .map_err(|e| YomiriError::StorageError(e.to_string()))?;
+        if existing_target > 0 {
+            conn.execute("DELETE FROM notes WHERE id = ?1", [&old_id])
+                .map_err(|e| YomiriError::StorageError(e.to_string()))?;
+        } else {
+            conn.execute("UPDATE notes SET id = ?1 WHERE id = ?2", [&new_id, &old_id])
+                .map_err(|e| YomiriError::StorageError(e.to_string()))?;
+        }
+        conn.execute(
+            "UPDATE notes_fts SET note_id = ?1 WHERE note_id = ?2",
+            [&new_id, &old_id],
+        )
+        .map_err(|e| YomiriError::StorageError(e.to_string()))?;
+    }
+    Ok(())
+}
+
+fn is_migration_applied(conn: &Connection, version: i64) -> YomiriResult<bool> {
+    let applied: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM schema_migrations WHERE version = ?1",
+            [version],
+            |row| row.get(0),
+        )
+        .map_err(|e| YomiriError::StorageError(e.to_string()))?;
+    Ok(applied > 0)
+}
+
+fn ensure_column_exists(
+    conn: &Connection,
+    table: &str,
+    column: &str,
+    col_def: &str,
+) -> YomiriResult<()> {
+    let pragma = format!("PRAGMA table_info({table})");
+    let mut stmt = conn
+        .prepare(&pragma)
+        .map_err(|e| YomiriError::StorageError(e.to_string()))?;
+    let mut rows = stmt
+        .query([])
+        .map_err(|e| YomiriError::StorageError(e.to_string()))?;
+    while let Some(row) = rows
+        .next()
+        .map_err(|e| YomiriError::StorageError(e.to_string()))?
+    {
+        let name: String = row
+            .get(1)
+            .map_err(|e| YomiriError::StorageError(e.to_string()))?;
+        if name.eq_ignore_ascii_case(column) {
+            return Ok(());
+        }
+    }
+    let alter = format!("ALTER TABLE {table} ADD COLUMN {column} {col_def}");
+    conn.execute(&alter, [])
+        .map_err(|e| YomiriError::StorageError(format!("ALTER TABLE failed: {e}")))?;
+    Ok(())
+}

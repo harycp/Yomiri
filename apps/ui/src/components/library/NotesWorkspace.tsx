@@ -22,7 +22,7 @@ import {
   type HighlightStyle,
   type Note,
   type NoteFilter,
-  buildHareadUrl,
+  buildYomiriUrl,
   deleteBookmark,
   deleteNote,
   exportAnnotations,
@@ -92,7 +92,7 @@ function formatNoteAsMarkdown(note: Note, book?: Book): string {
 
 export function NotesWorkspace({
   books,
-  protocolOrigin = "http://haread.localhost",
+  protocolOrigin = "http://yomiri.localhost",
   globalTags,
   onAddGlobalTag,
   onJumpToLocation,
@@ -206,7 +206,7 @@ export function NotesWorkspace({
 
   const resolveCoverUrl = (book?: Book): string | null => {
     if (!book?.cover_hash) return null;
-    return buildHareadUrl(protocolOrigin, `cover/${book.id}`);
+    return buildYomiriUrl(protocolOrigin, `cover/${book.id}`);
   };
 
   const handleSaveNote = async (updated: Note) => {

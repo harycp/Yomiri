@@ -14,7 +14,7 @@ import {
 import {
   type FixedPageMeta,
   type OcrPageResult,
-  buildHareadUrl,
+  buildYomiriUrl,
   getFixedPageMeta,
   getOcrPage,
   ocrBookPage,
@@ -83,7 +83,7 @@ function FixedPageSurface({
 }: FixedPageSurfaceProps) {
   const isVectorSvg = format !== "djvu";
   const pageUrl = useMemo(
-    () => buildHareadUrl(protocolOrigin, `book/${bookId}/page/${pageIndex}`),
+    () => buildYomiriUrl(protocolOrigin, `book/${bookId}/page/${pageIndex}`),
     [bookId, pageIndex, protocolOrigin],
   );
 

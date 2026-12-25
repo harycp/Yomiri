@@ -1,12 +1,14 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./apps/ui/src/assets/brand/ant-mark-dark.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="./apps/ui/src/assets/brand/ant-mark-light.svg" />
-  <img src="./apps/ui/src/assets/brand/ant-mark-light.svg" alt="haread logo" width="68" height="68" />
+  <source media="(prefers-color-scheme: dark)" srcset="./apps/ui/src/assets/brand/yomiri-mark-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="./apps/ui/src/assets/brand/yomiri-mark-light.svg" />
+  <img src="./apps/ui/src/assets/brand/yomiri-mark-light.svg" alt="Yomiri logo" width="84" height="84" />
 </picture>
 
-# haread
+# Yomiri
+
+**Your books. Your quiet place.**
 
 Local-first e-book reader built with Rust and Tauri v2 for desktop and Android.
 
@@ -16,7 +18,7 @@ Local-first e-book reader built with Rust and Tauri v2 for desktop and Android.
 
 ## Overview
 
-haread stores your library, notes, highlights, and reading history locally in SQLite without requiring an account. Cloud sync and external services are completely optional.
+**Yomiri** — from *Yomi* (reading) and *Shiori* (bookmark) — stores your library, notes, highlights, and reading history locally in SQLite without requiring an account. Cloud sync and external services are completely optional.
 
 ### Core Capabilities
 
@@ -24,7 +26,7 @@ haread stores your library, notes, highlights, and reading history locally in SQ
 - **Reading experience** — paginated single/double-page or continuous scroll, tactile page-turn animation with offline paper audio, custom fonts, 3 workspace themes + 20 paper presets, and per-book style overrides.
 - **Annotations & study** — highlights, notes, bookmarks, inline footnotes, quote card export (PNG/SVG), reading statistics, local offline dictionaries (`MDict` & `StarDict`), vocabulary list, and offline read aloud.
 - **Portability & integrations** — export notes (`MD`, `PDF`, `HTML`, `JSON`, `CSV`, `TXT`), auto-snapshots & full vault backup, Obsidian folder sync, Anki export, OPDS catalogs, KOReader progress sync, Send-to-Kindle, and local PIN/password app lock.
-- **Optional sync** — use local-only storage, sync via WebDAV / S3 / Cloudflare R2 / local folder, or self-host the included Rust API gateway (`haread-server`).
+- **Optional sync** — use local-only storage, sync via WebDAV / S3 / Cloudflare R2 / local folder, or self-host the included Rust API gateway (`yomiri-server`).
 
 ---
 
@@ -32,15 +34,15 @@ haread stores your library, notes, highlights, and reading history locally in SQ
 
 | Path | Description |
 | --- | --- |
-| `apps/desktop` | Tauri v2 host (Windows, macOS, Linux, Android) & `haread://` asset protocol |
+| `apps/desktop` | Tauri v2 host (Windows, macOS, Linux, Android) & `yomiri://` asset protocol |
 | `apps/ui` | React 19 + TypeScript + Tailwind v4 frontend |
-| `crates/haread-models` | Shared domain models and configuration types |
-| `crates/haread-formats` | Pure-Rust document parsers, EPUB CFI, sanitizers, and dictionary engines |
-| `crates/haread-storage` | Local SQLite (WAL + FTS5) vault, exporters, `.hdz` archives, and backups |
-| `crates/haread-sync` | Delta sync engine and storage drivers (Gateway, WebDAV, S3/R2, Local Folder) |
-| `crates/haread-services` | Offline text recognition, OS speech, OPDS, KOReader, Anki, App Lock, updater |
-| `crates/haread-server` | Optional Axum API gateway (PostgreSQL, Redis, Cloudinary, R2, SMTP) |
-| `database/migrations` | PostgreSQL migrations for `haread-server` |
+| `crates/yomiri-models` | Shared domain models and configuration types |
+| `crates/yomiri-formats` | Pure-Rust document parsers, EPUB CFI, sanitizers, and dictionary engines |
+| `crates/yomiri-storage` | Local SQLite (WAL + FTS5) vault, exporters, `.hdz` archives, and backups |
+| `crates/yomiri-sync` | Delta sync engine and storage drivers (Gateway, WebDAV, S3/R2, Local Folder) |
+| `crates/yomiri-services` | Offline text recognition, OS speech, OPDS, KOReader, Anki, App Lock, updater |
+| `crates/yomiri-server` | Optional Axum API gateway (PostgreSQL, Redis, Cloudinary, R2, SMTP) |
+| `database/migrations` | PostgreSQL migrations for `yomiri-server` |
 
 ---
 
@@ -64,7 +66,7 @@ pnpm --dir apps/ui tauri dev
 
 # Run checks & tests
 cargo fmt --all -- --check
-cargo test --workspace --exclude haread-desktop
+cargo test --workspace --exclude yomiri-desktop
 pnpm --dir apps/ui exec tsc --noEmit
 ```
 
@@ -72,7 +74,7 @@ To run the optional cloud gateway locally:
 
 ```bash
 cp .env.example .env
-cargo run -p haread-server --bin api
+cargo run -p yomiri-server --bin api
 ```
 
 ---

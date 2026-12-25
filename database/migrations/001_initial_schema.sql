@@ -1,5 +1,5 @@
 -- ============================================================================
--- haread — PostgreSQL Initial Schema (Manual Auth + Cloudinary + Cloudflare R2)
+-- yomiri — PostgreSQL Initial Schema (Manual Auth + Cloudinary + Cloudflare R2)
 -- Standard PostgreSQL schema compatible with any free PostgreSQL host.
 -- ============================================================================
 

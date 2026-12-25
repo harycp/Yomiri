@@ -1,0 +1,1003 @@
+@import "tailwindcss";
+
+/* ============================================================================
+   yomiri Design System — High-Precision Reading Workspace Themes
+   ============================================================================ */
+
+:root,
+[data-theme="obsidian_dark"] {
+    color-scheme: dark;
+    --hr-bg: #18181a;
+    --hr-surface: #202023;
+    --hr-elevated: #28282c;
+    --hr-tab-bar: #141416;
+    --hr-active-tab: #202023;
+    --hr-hover: #2a2a2e;
+    --hr-selected: rgba(255, 255, 255, 0.08);
+    --hr-border: #2e2e33;
+    --hr-border-subtle: #26262a;
+    --hr-text: #ececef;
+    --hr-text-muted: #9a9aa2;
+    --hr-text-faint: #64646c;
+    --hr-accent: #e4e4e7;
+    --hr-accent-fg: #141416;
+    --hr-accent-hover: #ffffff;
+    --hr-amber: #d9b36c;
+    --hr-green: #8fb583;
+    --hr-red: #d9777b;
+    --hr-purple: #b494c4;
+    --hr-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+    --hr-cover-shadow: 0 1px 2px rgba(0, 0, 0, 0.5), 0 4px 10px rgba(0, 0, 0, 0.35);
+    --hr-cover-shadow-hover: 0 2px 4px rgba(0, 0, 0, 0.5), 0 12px 24px rgba(0, 0, 0, 0.5);
+}
+
+[data-theme="paper_light"] {
+    color-scheme: light;
+    --hr-bg: #f6f6f4;
+    --hr-surface: #eeeeea;
+    --hr-elevated: #ffffff;
+    --hr-tab-bar: #eaeae5;
+    --hr-active-tab: #f6f6f4;
+    --hr-hover: #e6e6e1;
+    --hr-selected: rgba(0, 0, 0, 0.065);
+    --hr-border: #e1e1db;
+    --hr-border-subtle: #e8e8e3;
+    --hr-text: #1c1c1e;
+    --hr-text-muted: #68686f;
+    --hr-text-faint: #9b9ba1;
+    --hr-accent: #2c2c30;
+    --hr-accent-fg: #ffffff;
+    --hr-accent-hover: #000000;
+    --hr-amber: #b07a1a;
+    --hr-green: #4f7f4a;
+    --hr-red: #c2493f;
+    --hr-purple: #7e5a8c;
+    --hr-shadow: 0 12px 32px rgba(20, 20, 24, 0.14);
+    --hr-cover-shadow: 0 1px 2px rgba(20, 20, 24, 0.18), 0 4px 10px rgba(20, 20, 24, 0.12);
+    --hr-cover-shadow-hover: 0 2px 4px rgba(20, 20, 24, 0.2), 0 12px 24px rgba(20, 20, 24, 0.2);
+}
+
+[data-theme="warm_sepia"] {
+    color-scheme: light;
+    --hr-bg: #f3ede2;
+    --hr-surface: #eae2d3;
+    --hr-elevated: #faf6ee;
+    --hr-tab-bar: #e4dbc9;
+    --hr-active-tab: #f3ede2;
+    --hr-hover: #ddd3c0;
+    --hr-selected: rgba(74, 59, 44, 0.09);
+    --hr-border: #d8cebc;
+    --hr-border-subtle: #e0d6c4;
+    --hr-text: #2c241d;
+    --hr-text-muted: #6e6052;
+    --hr-text-faint: #9a8b7b;
+    --hr-accent: #4a3b2c;
+    --hr-accent-fg: #faf6ee;
+    --hr-accent-hover: #2c241d;
+    --hr-amber: #a87428;
+    --hr-green: #55794f;
+    --hr-red: #b04a44;
+    --hr-purple: #81587f;
+    --hr-shadow: 0 12px 32px rgba(44, 36, 29, 0.16);
+    --hr-cover-shadow: 0 1px 2px rgba(44, 36, 29, 0.22), 0 4px 10px rgba(44, 36, 29, 0.14);
+    --hr-cover-shadow-hover: 0 2px 4px rgba(44, 36, 29, 0.25), 0 12px 24px rgba(44, 36, 29, 0.22);
+}
+
+* {
+    box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: var(--hr-bg);
+    color: var(--hr-text);
+    font-family:
+        "Inter",
+        "Segoe UI",
+        -apple-system,
+        BlinkMacSystemFont,
+        sans-serif;
+    font-size: 13px;
+    -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior-y: contain;
+}
+
+/* Mobile safe-area inset helpers (notches, Android status & gesture bars) */
+.hr-safe-top {
+    padding-top: env(safe-area-inset-top, 0px);
+}
+
+.hr-safe-bottom {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.hr-safe-x {
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+}
+
+.hr-no-scrollbar {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+}
+
+.hr-no-scrollbar::-webkit-scrollbar {
+    display: none;
+}
+
+@media (pointer: coarse) {
+    input[type="range"]::-webkit-slider-thumb {
+        width: 18px;
+        height: 18px;
+        margin-top: -7.5px;
+    }
+
+    input[type="checkbox"] {
+        width: 20px;
+        height: 20px;
+        border-radius: 6px;
+    }
+}
+
+/* Quiet Ivory mobile drawer / sheet transitions */
+@keyframes hr-slide-in-left {
+    from {
+        transform: translateX(-100%);
+    }
+    to {
+        transform: translateX(0);
+    }
+}
+
+@keyframes hr-slide-up {
+    from {
+        transform: translateY(100%);
+    }
+    to {
+        transform: translateY(0);
+    }
+}
+
+@keyframes hr-fade-in {
+    from {
+        opacity: 0;
+    }
+    to {
+        opacity: 1;
+    }
+}
+
+.hr-drawer-left {
+    animation: hr-slide-in-left 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hr-sheet-up {
+    animation: hr-slide-up 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hr-fade-in {
+    animation: hr-fade-in 180ms ease;
+}
+
+/* ============================================================================
+   Quiet Ivory Startup Intro Screen (SplashIntro)
+   ============================================================================ */
+
+@keyframes hr-splash-rise {
+    from {
+        opacity: 0;
+        transform: translateY(10px) scale(0.92);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
+}
+
+@keyframes hr-splash-text {
+    from {
+        opacity: 0;
+        transform: translateY(6px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@keyframes hr-splash-sweep {
+    0% {
+        width: 0%;
+        opacity: 0.45;
+    }
+    70% {
+        width: 84%;
+        opacity: 0.9;
+    }
+    100% {
+        width: 100%;
+        opacity: 1;
+    }
+}
+
+.hr-splash-mark {
+    animation: hr-splash-rise 460ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.hr-splash-wordmark {
+    animation: hr-splash-text 420ms cubic-bezier(0.22, 1, 0.36, 1) 110ms both;
+}
+
+.hr-splash-tagline {
+    animation: hr-splash-text 420ms cubic-bezier(0.22, 1, 0.36, 1) 200ms both;
+}
+
+.hr-splash-bar-wrap {
+    animation: hr-fade-in 320ms ease 240ms both;
+}
+
+.hr-splash-bar-fill {
+    animation: hr-splash-sweep 1100ms cubic-bezier(0.4, 0, 0.2, 1) 180ms both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .hr-splash-mark,
+    .hr-splash-wordmark,
+    .hr-splash-tagline,
+    .hr-splash-bar-wrap,
+    .hr-splash-bar-fill {
+        animation: none;
+    }
+    .hr-splash-bar-fill {
+        width: 100%;
+    }
+}
+
+.font-mono-hr {
+    font-family:
+        "JetBrains Mono", "Cascadia Code", "Fira Code", Consolas, monospace;
+}
+
+/* Anti-drift CSS Custom Highlight API styling for in-book search hits */
+::highlight(hr-search-hit) {
+    background-color: rgba(229, 192, 123, 0.35);
+    color: inherit;
+}
+
+::highlight(hr-search-active) {
+    background-color: rgba(217, 160, 70, 0.6);
+    color: inherit;
+}
+
+/* Active sentence highlight for Read Aloud (zero-DOM mutation, isolated from user/search highlights) */
+::highlight(hr-read-aloud) {
+    background-color: color-mix(in srgb, var(--hr-amber) 32%, transparent);
+    color: inherit;
+}
+
+/* Scoped local dictionary definition prose */
+.hr-dict-scope {
+    color: var(--hr-text);
+    font-size: 13px;
+    line-height: 1.65;
+    overflow-wrap: break-word;
+}
+
+.hr-dict-scope p {
+    margin: 0 0 0.55em;
+}
+
+.hr-dict-scope p:last-child {
+    margin-bottom: 0;
+}
+
+.hr-dict-scope a[data-dict-entry] {
+    color: var(--hr-text);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+}
+
+.hr-dict-scope .hr-dict-phonetic {
+    color: var(--hr-text-muted);
+    font-size: 12px;
+    margin-bottom: 4px;
+}
+
+.hr-dict-scope blockquote {
+    margin: 0.4em 0;
+    padding: 0.35em 0.75em;
+    border-left: 2px solid var(--hr-border);
+    color: var(--hr-text-muted);
+}
+
+.hr-dict-scope img {
+    max-width: 100%;
+    height: auto;
+    border-radius: 6px;
+}
+
+/* Reflowable book prose styling (strictly preserves DOM text offsets for Anti-Drift highlights) */
+.hr-reader-prose {
+    user-select: text;
+    -webkit-user-select: text;
+    color: var(--hr-reader-fg, var(--hr-text));
+    overflow-wrap: break-word;
+    word-break: break-word;
+}
+
+/* Hide EPUB3 semantic footnote <aside> inline blocks cleanly (extracted in FootnotePopover) */
+.hr-reader-prose aside[epub\:type*="footnote"],
+.hr-reader-prose aside[epub\:type*="endnote"],
+.hr-reader-prose aside[epub\:type*="rearnote"],
+.hr-reader-prose aside[role="doc-footnote"] {
+    display: none !important;
+}
+
+/* Phase 2 Reading Aids CSS */
+.hr-bionic-bold {
+    font-weight: 700;
+}
+
+.hr-text-rule-delete {
+    font-size: 0 !important;
+    line-height: 0 !important;
+    color: transparent !important;
+}
+
+.hr-text-rule-replace {
+    font-size: 0 !important;
+    color: transparent !important;
+}
+
+.hr-text-rule-replace::after {
+    content: attr(data-replacement);
+    font-size: var(--hr-replace-font-size, var(--hr-prose-font-size, 18px));
+    color: var(--hr-reader-fg, var(--hr-text));
+}
+
+.hr-text-rule-highlight {
+    background-color: rgba(254, 243, 205, 0.55);
+    border-radius: 2px;
+    padding: 0 1px;
+}
+
+/* In-Place Paragraph Focus Mode: dims sibling blocks while keeping active block crisp */
+.hr-focus-mode > p,
+.hr-focus-mode > blockquote,
+.hr-focus-mode > li,
+.hr-focus-mode > div > p {
+    opacity: 0.24;
+    transition: opacity 150ms ease;
+}
+
+.hr-focus-mode .hr-focus-active {
+    opacity: 1 !important;
+}
+
+.hr-reader-prose h1,
+.hr-reader-prose h2,
+.hr-reader-prose h3,
+.hr-reader-prose h4 {
+    color: var(--hr-reader-fg, var(--hr-text));
+    font-weight: 600;
+    line-height: 1.3;
+    margin-top: 1.4em;
+    margin-bottom: 0.6em;
+    break-after: avoid;
+}
+
+.hr-reader-prose h1 {
+    font-size: 1.65em;
+}
+
+.hr-reader-prose h2 {
+    font-size: 1.35em;
+}
+
+.hr-reader-prose h3 {
+    font-size: 1.15em;
+}
+
+.hr-reader-prose p {
+    margin-top: 0;
+    margin-bottom: var(--hr-paragraph-gap, 12px);
+    text-indent: var(--hr-paragraph-indent, 0);
+}
+
+.hr-reader-prose blockquote {
+    margin: 1em 0;
+    padding: 0.5em 1em;
+    border-left: 3px solid var(--hr-accent);
+    background-color: var(--hr-surface);
+    color: var(--hr-text-muted);
+    border-radius: 0 4px 4px 0;
+    break-inside: avoid;
+}
+
+.hr-reader-prose img,
+.hr-reader-prose svg {
+    max-width: 100%;
+    max-height: calc(100vh - 180px);
+    height: auto;
+    display: block;
+    margin: 1em auto;
+    border-radius: 4px;
+    object-fit: contain;
+    break-inside: avoid;
+}
+
+.hr-reader-prose pre,
+.hr-reader-prose code {
+    font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+    font-size: 0.88em;
+    background-color: var(--hr-surface);
+    border-radius: 4px;
+}
+
+.hr-reader-prose pre {
+    padding: 0.85em 1em;
+    overflow-x: auto;
+    border: 1px solid var(--hr-border);
+    break-inside: avoid;
+}
+
+.hr-reader-prose code {
+    padding: 0.12em 0.35em;
+}
+
+.hr-reader-prose pre code {
+    padding: 0;
+    background: transparent;
+}
+
+.hr-reader-prose a {
+    color: var(--hr-accent);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+}
+
+.hr-reader-prose table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 1em 0;
+    font-size: 0.9em;
+    break-inside: avoid;
+}
+
+.hr-reader-prose th,
+.hr-reader-prose td {
+    border: 1px solid var(--hr-border);
+    padding: 0.45em 0.65em;
+    text-align: left;
+}
+
+.hr-reader-prose th {
+    background-color: var(--hr-surface);
+}
+
+.hr-reader-prose hr {
+    border: 0;
+    border-top: 1px solid var(--hr-border);
+    margin: 1.5em 0;
+}
+
+/* Paginated horizontal multi-column container hides scrollbars cleanly */
+.hr-paginated-viewport {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+}
+
+.hr-paginated-viewport::-webkit-scrollbar {
+    display: none;
+}
+
+/* PDF Text Layer overlay aligned with pdfjs-dist v6 CSS custom property contract */
+.hr-pdf-text-layer {
+    position: absolute;
+    inset: 0;
+    overflow: clip;
+    opacity: 1;
+    line-height: 1;
+    letter-spacing: normal;
+    word-spacing: normal;
+    text-align: initial;
+    text-size-adjust: none;
+    -webkit-text-size-adjust: none;
+    forced-color-adjust: none;
+    transform-origin: 0 0;
+    z-index: 2;
+    --min-font-size: 1;
+    --total-scale-factor: var(--scale-factor, 1);
+    --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+    --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+
+.hr-pdf-text-layer :is(span, br) {
+    color: transparent;
+    position: absolute;
+    white-space: pre;
+    cursor: text;
+    transform-origin: 0% 0%;
+    user-select: text;
+    -webkit-user-select: text;
+}
+
+.hr-pdf-text-layer > :not(.markedContent),
+.hr-pdf-text-layer .markedContent span:not(.markedContent) {
+    z-index: 1;
+    --font-height: 0;
+    font-size: calc(var(--text-scale-factor) * var(--font-height));
+    --scale-x: 1;
+    --rotate: 0deg;
+    transform: rotate(var(--rotate)) scaleX(var(--scale-x))
+        scale(var(--min-font-size-inv));
+}
+
+.hr-pdf-text-layer .markedContent {
+    display: contents;
+}
+
+.hr-pdf-text-layer span[role="img"] {
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: default;
+}
+
+.hr-pdf-text-layer ::selection {
+    background: color-mix(in srgb, var(--hr-text) 24%, transparent);
+    color: transparent;
+}
+
+/* Slim workspace scrollbars */
+::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+}
+
+::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+    background: var(--hr-border);
+    border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: var(--hr-text-faint);
+}
+
+
+/* ============================================================================
+   Shared UI primitives (neutral, cover-first)
+   ============================================================================ */
+
+.hr-cover {
+    position: relative;
+    overflow: hidden;
+    border-radius: 3px 5px 5px 3px;
+    box-shadow: var(--hr-cover-shadow);
+    background: var(--hr-surface);
+    transition:
+        transform 160ms ease,
+        box-shadow 160ms ease;
+}
+
+.hr-cover::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(
+        90deg,
+        rgba(0, 0, 0, 0.18) 0,
+        rgba(255, 255, 255, 0.08) 3px,
+        rgba(0, 0, 0, 0) 7px
+    );
+}
+
+.hr-cover-wrap:hover .hr-cover {
+    transform: translateY(-3px);
+    box-shadow: var(--hr-cover-shadow-hover);
+}
+
+.hr-icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    border-radius: 999px;
+    border: 0;
+    background: transparent;
+    color: var(--hr-text-muted);
+    cursor: pointer;
+    transition:
+        background-color 120ms ease,
+        color 120ms ease;
+}
+
+.hr-icon-btn:hover,
+.hr-icon-btn[data-active="true"] {
+    background: var(--hr-hover);
+    color: var(--hr-text);
+}
+
+.hr-nav-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    height: 40px;
+    padding: 0 14px 0 18px;
+    border: 0;
+    border-radius: 0 999px 999px 0;
+    background: transparent;
+    color: var(--hr-text-muted);
+    font-size: 13.5px;
+    line-height: 1.45;
+    white-space: nowrap;
+    overflow: hidden;
+    text-align: left;
+    cursor: pointer;
+    transition:
+        background-color 120ms ease,
+        color 120ms ease;
+}
+
+.hr-nav-item > svg {
+    flex-shrink: 0;
+}
+
+.hr-nav-item:hover {
+    background: var(--hr-hover);
+    color: var(--hr-text);
+}
+
+.hr-nav-item[data-active="true"] {
+    background: var(--hr-selected);
+    color: var(--hr-text);
+    font-weight: 600;
+}
+
+.hr-menu {
+    min-width: 180px;
+    padding: 6px;
+    border: 1px solid var(--hr-border);
+    border-radius: 12px;
+    background: var(--hr-elevated);
+    box-shadow: var(--hr-shadow);
+    z-index: 80;
+}
+
+.hr-menu-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--hr-text);
+    font-size: 13px;
+    text-align: left;
+    cursor: pointer;
+}
+
+.hr-menu-item:hover {
+    background: var(--hr-hover);
+}
+
+.hr-menu-item[data-danger="true"] {
+    color: var(--hr-red);
+}
+
+.hr-btn-primary {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 38px;
+    padding: 0 18px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--hr-accent);
+    color: var(--hr-accent-fg);
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 120ms ease;
+}
+
+.hr-btn-primary:hover {
+    background: var(--hr-accent-hover);
+}
+
+input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    height: 14px;
+    background: transparent;
+    cursor: pointer;
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+    height: 3px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--hr-text) 25%, transparent);
+}
+
+input[type="checkbox"] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+    border-radius: 5px;
+    border: 1.5px solid var(--hr-border);
+    background: var(--hr-bg);
+    cursor: pointer;
+    display: inline-grid;
+    place-content: center;
+    transition:
+        background-color 120ms ease,
+        border-color 120ms ease;
+}
+
+input[type="checkbox"]:hover {
+    border-color: var(--hr-text-muted);
+}
+
+input[type="checkbox"]:checked {
+    background: var(--hr-accent);
+    border-color: var(--hr-accent);
+}
+
+input[type="checkbox"]:checked::after {
+    content: "";
+    width: 8px;
+    height: 4.5px;
+    border-left: 2px solid var(--hr-accent-fg);
+    border-bottom: 2px solid var(--hr-accent-fg);
+    transform: rotate(-45deg) translate(0.5px, -1px);
+}
+
+.hr-card {
+    border-radius: 14px;
+    background: var(--hr-surface);
+    border: 1px solid var(--hr-border-subtle);
+}
+
+.hr-card-inset {
+    border-radius: 12px;
+    background: var(--hr-bg);
+    border: 1px solid var(--hr-border-subtle);
+}
+
+.hr-input {
+    border-radius: 10px;
+    background: var(--hr-bg);
+    border: 1px solid var(--hr-border);
+    color: var(--hr-text);
+    outline: none;
+    transition: border-color 120ms ease;
+}
+
+.hr-input:focus {
+    border-color: var(--hr-text-muted);
+}
+
+.hr-select {
+    border-radius: 10px;
+    background: var(--hr-surface);
+    border: 1px solid var(--hr-border-subtle);
+    color: var(--hr-text);
+    outline: none;
+    cursor: pointer;
+}
+
+.hr-segment {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 10px;
+    background: var(--hr-bg);
+}
+
+.hr-segment-full {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 10px;
+    background: var(--hr-bg);
+}
+
+.hr-segment-full > .hr-segment-btn {
+    flex: 1 1 0%;
+    min-width: 0;
+    padding: 0 6px;
+    white-space: nowrap;
+}
+
+/* Quiet Ivory tactile toggle switch */
+.hr-switch {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    width: 34px;
+    height: 20px;
+    padding: 2px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--hr-border);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 150ms ease;
+}
+
+.hr-switch[aria-checked="true"] {
+    background: var(--hr-accent);
+}
+
+.hr-switch-thumb {
+    width: 16px;
+    height: 16px;
+    border-radius: 999px;
+    background: var(--hr-elevated);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+    transform: translateX(0);
+    transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hr-switch[aria-checked="true"] .hr-switch-thumb {
+    background: var(--hr-accent-fg);
+    transform: translateX(14px);
+}
+
+.hr-segment-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 11px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--hr-text-muted);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition:
+        background-color 120ms ease,
+        color 120ms ease;
+}
+
+.hr-segment-btn:hover {
+    color: var(--hr-text);
+}
+
+.hr-segment-btn[data-active="true"] {
+    background: var(--hr-selected);
+    color: var(--hr-text);
+    font-weight: 600;
+}
+
+.hr-pill-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 13px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--hr-surface);
+    color: var(--hr-text-muted);
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition:
+        background-color 120ms ease,
+        color 120ms ease;
+}
+
+.hr-pill-btn:hover {
+    background: var(--hr-hover);
+    color: var(--hr-text);
+}
+
+.hr-pill-btn[data-active="true"] {
+    background: var(--hr-selected);
+    color: var(--hr-text);
+    font-weight: 600;
+}
+
+.hr-pill-btn[data-danger="true"] {
+    color: var(--hr-red);
+}
+
+.hr-btn-ghost {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 30px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--hr-text-muted);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition:
+        background-color 120ms ease,
+        color 120ms ease;
+}
+
+.hr-btn-ghost:hover {
+    background: var(--hr-hover);
+    color: var(--hr-text);
+}
+
+.hr-btn-ghost[data-active="true"] {
+    background: var(--hr-selected);
+    color: var(--hr-text);
+    font-weight: 600;
+}
+
+.hr-btn-ghost[data-danger="true"] {
+    color: var(--hr-red);
+}
+
+.hr-btn-primary-sm {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--hr-accent);
+    color: var(--hr-accent-fg);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 120ms ease;
+}
+
+.hr-btn-primary-sm:hover {
+    background: var(--hr-accent-hover);
+}
+
+.hr-popover {
+    border-radius: 16px;
+    background: var(--hr-elevated);
+    border: 1px solid var(--hr-border);
+    box-shadow: var(--hr-shadow);
+}
+
+input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    margin-top: -5.5px;
+    border-radius: 50%;
+    border: 0;
+    background: var(--hr-text);
+}

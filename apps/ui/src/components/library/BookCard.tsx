@@ -15,9 +15,9 @@ import {
   type Book,
   type ReadingProgress,
   type Shelf,
-  buildHareadUrl,
+  buildYomiriUrl,
 } from "../../lib/tauri";
-import type { LibraryViewMode } from "../../store/useHareadStore";
+import type { LibraryViewMode } from "../../store/useYomiriStore";
 import { EmptyCover } from "./EmptyCover";
 
 interface BookCardProps {
@@ -87,7 +87,7 @@ export function BookCard({
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
 
   const coverUrl = book.cover_hash
-    ? buildHareadUrl(protocolOrigin, `cover/${book.id}?v=${book.cover_hash}`)
+    ? buildYomiriUrl(protocolOrigin, `cover/${book.id}?v=${book.cover_hash}`)
     : (book.cover_url ?? null);
 
   useEffect(() => {

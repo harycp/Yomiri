@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "haread",
+  "productName": "Yomiri",
   "version": "0.1.0",
-  "identifier": "app.haread.reader",
+  "identifier": "app.yomiri.reader",
   "build": {
     "beforeDevCommand": "pnpm --dir ui dev",
     "devUrl": "http://127.0.0.1:1420",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "haread",
+        "title": "Yomiri",
         "width": 1280,
         "height": 820,
         "minWidth": 900,
@@ -23,7 +23,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self' haread: http://haread.localhost https://haread.localhost; script-src 'self' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; img-src 'self' haread: http://haread.localhost https://haread.localhost data: blob: https://res.cloudinary.com https:; style-src 'self' 'unsafe-inline' haread: http://haread.localhost https://haread.localhost; font-src 'self' haread: http://haread.localhost https://haread.localhost data: blob:; media-src 'self' haread: http://haread.localhost https://haread.localhost data: blob:; connect-src 'self' haread: http://haread.localhost https://haread.localhost ipc: http://ipc.localhost https://ipc.localhost https://api.cloudinary.com https://*.r2.cloudflarestorage.com https://api.groq.com https://generativelanguage.googleapis.com https://openrouter.ai http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*"
+      "csp": "default-src 'self' yomiri: http://yomiri.localhost https://yomiri.localhost; script-src 'self' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; img-src 'self' yomiri: http://yomiri.localhost https://yomiri.localhost data: blob: https://res.cloudinary.com https:; style-src 'self' 'unsafe-inline' yomiri: http://yomiri.localhost https://yomiri.localhost; font-src 'self' yomiri: http://yomiri.localhost https://yomiri.localhost data: blob:; media-src 'self' yomiri: http://yomiri.localhost https://yomiri.localhost data: blob:; connect-src 'self' yomiri: http://yomiri.localhost https://yomiri.localhost ipc: http://ipc.localhost https://ipc.localhost https://api.cloudinary.com https://*.r2.cloudflarestorage.com https://api.groq.com https://generativelanguage.googleapis.com https://openrouter.ai http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*"
     }
   },
   "bundle": {

@@ -682,7 +682,7 @@ export interface AuthSessionStatus {
 
 export type ConflictStrategy = "lastwritewins" | "preferlocal" | "prefercloud";
 export type SyncProviderKind =
-  "none" | "haread_cloud" | "web_dav" | "s3_r2" | "local_folder";
+  "none" | "yomiri_cloud" | "web_dav" | "s3_r2" | "local_folder";
 
 export interface SyncConfig {
   provider: SyncProviderKind;
@@ -814,12 +814,12 @@ export const DEFAULT_SYNC_CONFIG: SyncConfig = {
   auto_upload_covers: true,
   webdav_url: "",
   webdav_username: "",
-  webdav_root_path: "/haread-sync",
+  webdav_root_path: "/yomiri-sync",
   s3_endpoint: "",
   s3_region: "auto",
   s3_bucket: "",
   s3_access_key_id: "",
-  s3_prefix: "haread-sync",
+  s3_prefix: "yomiri-sync",
   s3_force_path_style: true,
   local_folder_path: "",
   smtp_email: "",
@@ -894,7 +894,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   auto_check_updates: true,
   update_channel: "stable",
   skipped_update_version: "",
-  update_repo: "harycp/hareader",
+  update_repo: "harycp/yomiri",
   updated_at: new Date().toISOString(),
 };
 
@@ -902,7 +902,7 @@ export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
-export function buildHareadUrl(protocolOrigin: string, path: string): string {
+export function buildYomiriUrl(protocolOrigin: string, path: string): string {
   const origin = protocolOrigin.replace(/\/+$/, "");
   const cleanPath = path.replace(/^\/+/, "");
   return `${origin}/${cleanPath}`;
@@ -911,11 +911,11 @@ export function buildHareadUrl(protocolOrigin: string, path: string): string {
 export async function getAppInfo(): Promise<AppInfo> {
   if (!isTauriRuntime()) {
     return {
-      name: "haread",
+      name: "Yomiri",
       version: "0.1.0",
       platform: "browser-preview",
-      vault_path: "~/haread/vault (preview)",
-      protocol_origin: "http://haread.localhost",
+      vault_path: "~/yomiri/vault (preview)",
+      protocol_origin: "http://yomiri.localhost",
       engine: "Rust + Tauri v2 + SQLite FTS5",
     };
   }
@@ -1610,7 +1610,7 @@ export async function onSyncUpdated(
   handler: (payload: SyncEventPayload) => void,
 ): Promise<UnlistenFn> {
   if (!isTauriRuntime()) return () => {};
-  return listen<SyncEventPayload>("haread://sync-updated", (event) => {
+  return listen<SyncEventPayload>("yomiri://sync-updated", (event) => {
     handler(event.payload);
   });
 }
@@ -1619,7 +1619,7 @@ export async function onAuthUpdated(
   handler: (payload: AuthSessionStatus) => void,
 ): Promise<UnlistenFn> {
   if (!isTauriRuntime()) return () => {};
-  return listen<AuthSessionStatus>("haread://auth-updated", (event) => {
+  return listen<AuthSessionStatus>("yomiri://auth-updated", (event) => {
     handler(event.payload);
   });
 }
@@ -1883,8 +1883,8 @@ export async function getIntegrationsConfig(): Promise<IntegrationsConfigView> {
       obsidian_include_frontmatter: true,
       anki_enabled: false,
       anki_url: "http://127.0.0.1:8765",
-      anki_deck_name: "haread Catatan",
-      anki_vocab_deck_name: "haread Kosakata",
+      anki_deck_name: "Yomiri Catatan",
+      anki_vocab_deck_name: "Yomiri Kosakata",
       has_anki_api_key: false,
     };
   }

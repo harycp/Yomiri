@@ -4,19 +4,19 @@
 use std::{fs, path::PathBuf};
 
 use chrono::{DateTime, Utc};
-use haread_formats::compute_partial_md5;
-use haread_models::{
-    AnkiExportReport, AppLockConfig, AppLockMode, AppLockStatus, Book, HareadError, HareadResult,
+use yomiri_formats::compute_partial_md5;
+use yomiri_models::{
+    AnkiExportReport, AppLockConfig, AppLockMode, AppLockStatus, Book, YomiriError, YomiriResult,
     IntegrationsConfig, IntegrationsConfigView, KoreaderConfig, KoreaderConfigView,
     KoreaderSyncReport, NoteFilter, ObsidianExportReport, OpdsCatalog, OpdsCatalogView, OpdsFeed,
     ReadingProgress, UpdateCheckResult, VocabQuery,
 };
-use haread_services::{
+use yomiri_services::{
     anki, app_lock, koreader,
     opds::{self, OpdsAuth},
     updater,
 };
-use haread_storage::StorageEngine;
+use yomiri_storage::StorageEngine;
 use uuid::Uuid;
 
 use crate::{
@@ -25,7 +25,7 @@ use crate::{
 };
 
 /// Returns all configured OPDS catalogs with Keyring `has_password` status (never exposing passwords).
-pub fn list_opds_catalog_views(storage: &StorageEngine) -> HareadResult<Vec<OpdsCatalogView>> {
+pub fn list_opds_catalog_views(storage: &StorageEngine) -> YomiriResult<Vec<OpdsCatalogView>> {
     let list = storage.list_opds_catalogs()?;
     Ok(list
         .into_iter()
@@ -48,11 +48,11 @@ pub fn save_opds_catalog_entry(
     username: String,
     password: Option<String>,
     allow_local_network: bool,
-) -> HareadResult<OpdsCatalogView> {
+) -> YomiriResult<OpdsCatalogView> {
     let clean_name = name.trim().to_string();
     let clean_url = url.trim().to_string();
     if clean_name.is_empty() || clean_url.is_empty() {
-        return Err(HareadError::ValidationError(
+        return Err(YomiriError::ValidationError(
             "Nama dan alamat katalog wajib diisi.".to_string(),
         ));
     }
@@ -105,7 +105,7 @@ pub fn save_opds_catalog_entry(
     })
 }
 
-pub fn delete_opds_catalog_entry(storage: &StorageEngine, catalog_id: &str) -> HareadResult<()> {
+pub fn delete_opds_catalog_entry(storage: &StorageEngine, catalog_id: &str) -> YomiriResult<()> {
     let mut list = storage.list_opds_catalogs()?;
     list.retain(|c| c.id != catalog_id);
     storage.save_opds_catalogs(&list)?;
@@ -113,19 +113,19 @@ pub fn delete_opds_catalog_entry(storage: &StorageEngine, catalog_id: &str) -> H
     Ok(())
 }
 
-fn find_catalog(storage: &StorageEngine, catalog_id: &str) -> HareadResult<OpdsCatalog> {
+fn find_catalog(storage: &StorageEngine, catalog_id: &str) -> YomiriResult<OpdsCatalog> {
     storage
         .list_opds_catalogs()?
         .into_iter()
         .find(|c| c.id == catalog_id)
-        .ok_or_else(|| HareadError::NotFound("Katalog tidak ditemukan.".to_string()))
+        .ok_or_else(|| YomiriError::NotFound("Katalog tidak ditemukan.".to_string()))
 }
 
 pub async fn browse_opds_catalog_feed(
     storage: &StorageEngine,
     catalog_id: &str,
     feed_url: Option<String>,
-) -> HareadResult<OpdsFeed> {
+) -> YomiriResult<OpdsFeed> {
     let cat = find_catalog(storage, catalog_id)?;
     let pw = keyring_vault::load_opds_password(&cat.id);
     let target = feed_url
@@ -147,7 +147,7 @@ pub async fn search_opds_catalog_feed(
     catalog_id: &str,
     search_url: &str,
     query: &str,
-) -> HareadResult<OpdsFeed> {
+) -> YomiriResult<OpdsFeed> {
     let cat = find_catalog(storage, catalog_id)?;
     let pw = keyring_vault::load_opds_password(&cat.id);
     let auth = OpdsAuth {
@@ -165,7 +165,7 @@ pub async fn download_and_import_opds_book(
     acquisition_url: &str,
     title_hint: &str,
     format_ext: Option<&str>,
-) -> HareadResult<Book> {
+) -> YomiriResult<Book> {
     let cat = find_catalog(storage, catalog_id)?;
     let pw = keyring_vault::load_opds_password(&cat.id);
     let auth = OpdsAuth {
@@ -198,7 +198,7 @@ pub async fn download_and_import_opds_book(
 // KOReader Progress Sync (`kosync` v1)
 // ============================================================================
 
-pub fn get_koreader_config_view(storage: &StorageEngine) -> HareadResult<KoreaderConfigView> {
+pub fn get_koreader_config_view(storage: &StorageEngine) -> YomiriResult<KoreaderConfigView> {
     let config = storage.get_koreader_config()?;
     Ok(KoreaderConfigView {
         config,
@@ -210,7 +210,7 @@ pub fn save_koreader_config_entry(
     storage: &StorageEngine,
     mut config: KoreaderConfig,
     password: Option<String>,
-) -> HareadResult<KoreaderConfigView> {
+) -> YomiriResult<KoreaderConfigView> {
     config.server_url = koreader::normalize_kosync_server(&config.server_url)?;
     config.username = config.username.trim().to_string();
     storage.save_koreader_config(&config)?;
@@ -235,9 +235,9 @@ pub async fn register_koreader_account_entry(
     server_url: &str,
     username: &str,
     password: &str,
-) -> HareadResult<KoreaderConfigView> {
+) -> YomiriResult<KoreaderConfigView> {
     if password.is_empty() {
-        return Err(HareadError::ValidationError(
+        return Err(YomiriError::ValidationError(
             "Kata sandi wajib diisi.".to_string(),
         ));
     }
@@ -258,10 +258,10 @@ pub async fn register_koreader_account_entry(
     })
 }
 
-pub async fn test_koreader_connection_entry(storage: &StorageEngine) -> HareadResult<()> {
+pub async fn test_koreader_connection_entry(storage: &StorageEngine) -> YomiriResult<()> {
     let cfg = storage.get_koreader_config()?;
     let auth_key = keyring_vault::load_kosync_auth_key().ok_or_else(|| {
-        HareadError::Unauthorized("Masukkan kata sandi KOReader terlebih dahulu.".to_string())
+        YomiriError::Unauthorized("Masukkan kata sandi KOReader terlebih dahulu.".to_string())
     })?;
     koreader::kosync_verify_auth(&cfg.server_url, &cfg.username, &auth_key).await
 }
@@ -270,19 +270,19 @@ pub async fn sync_koreader_books(
     storage: &StorageEngine,
     pool: &BookSessionPool,
     book_id: Option<&str>,
-) -> HareadResult<KoreaderSyncReport> {
+) -> YomiriResult<KoreaderSyncReport> {
     let mut cfg = storage.get_koreader_config()?;
     let auth_key = keyring_vault::load_kosync_auth_key().ok_or_else(|| {
-        HareadError::Unauthorized("Masukkan kata sandi KOReader terlebih dahulu.".to_string())
+        YomiriError::Unauthorized("Masukkan kata sandi KOReader terlebih dahulu.".to_string())
     })?;
     if cfg.username.trim().is_empty() {
-        return Err(HareadError::ValidationError(
+        return Err(YomiriError::ValidationError(
             "Nama pengguna KOReader belum diisi.".to_string(),
         ));
     }
 
     let device_id = storage.get_or_create_device_id()?;
-    let device_name = format!("haread Desktop ({})", std::env::consts::OS);
+    let device_name = format!("Yomiri Desktop ({})", std::env::consts::OS);
 
     let books: Vec<Book> = match book_id {
         Some(bid) => storage.get_book(bid)?.into_iter().collect(),
@@ -331,7 +331,7 @@ pub async fn sync_koreader_books(
                 if local.percentage > 0.0 || local.page > 1 || local.chapter_index > 0 {
                     let payload = koreader::KosyncProgress {
                         document: partial_md5,
-                        percentage: koreader::haread_pct_to_kosync(local.percentage),
+                        percentage: koreader::yomiri_pct_to_kosync(local.percentage),
                         progress: koreader::format_kosync_progress_pointer(
                             book.layout,
                             local.chapter_index,
@@ -359,7 +359,7 @@ pub async fn sync_koreader_books(
             }
             (None, Some(remote)) => {
                 // Pull remote progress onto an unread book!
-                let pct = koreader::kosync_pct_to_haread(remote.percentage);
+                let pct = koreader::kosync_pct_to_yomiri(remote.percentage);
                 let total_sections = pool
                     .get_or_open(storage, &book.id)
                     .map(|d| d.sections().len())
@@ -391,7 +391,7 @@ pub async fn sync_koreader_books(
             }
             (Some(mut local), Some(remote)) => {
                 let local_ts = local.updated_at.timestamp();
-                let remote_pct = koreader::kosync_pct_to_haread(remote.percentage);
+                let remote_pct = koreader::kosync_pct_to_yomiri(remote.percentage);
                 if (local.percentage - remote_pct).abs() < 0.05
                     && (local_ts - remote.timestamp).abs() <= 2
                 {
@@ -418,7 +418,7 @@ pub async fn sync_koreader_books(
                 } else if local_ts > remote.timestamp + 1 {
                     let payload = koreader::KosyncProgress {
                         document: partial_md5,
-                        percentage: koreader::haread_pct_to_kosync(local.percentage),
+                        percentage: koreader::yomiri_pct_to_kosync(local.percentage),
                         progress: koreader::format_kosync_progress_pointer(
                             book.layout,
                             local.chapter_index,
@@ -460,7 +460,7 @@ pub async fn sync_koreader_books(
 
 pub fn get_integrations_config_view(
     storage: &StorageEngine,
-) -> HareadResult<IntegrationsConfigView> {
+) -> YomiriResult<IntegrationsConfigView> {
     let config = storage.get_integrations_config()?;
     Ok(IntegrationsConfigView {
         config,
@@ -472,7 +472,7 @@ pub fn save_integrations_config_entry(
     storage: &StorageEngine,
     config: IntegrationsConfig,
     anki_api_key: Option<String>,
-) -> HareadResult<IntegrationsConfigView> {
+) -> YomiriResult<IntegrationsConfigView> {
     storage.save_integrations_config(&config)?;
     if let Some(key) = anki_api_key {
         let trimmed = key.trim();
@@ -491,11 +491,11 @@ pub fn save_integrations_config_entry(
 pub fn sync_obsidian_folder_now(
     storage: &StorageEngine,
     book_id: Option<&str>,
-) -> HareadResult<ObsidianExportReport> {
+) -> YomiriResult<ObsidianExportReport> {
     let cfg = storage.get_integrations_config()?;
     let folder = cfg.obsidian_folder.trim();
     if folder.is_empty() {
-        return Err(HareadError::ValidationError(
+        return Err(YomiriError::ValidationError(
             "Pilih folder catatan Markdown / Obsidian terlebih dahulu.".to_string(),
         ));
     }
@@ -521,7 +521,7 @@ pub fn maybe_auto_sync_obsidian_book(storage: &StorageEngine, book_id: &str) {
     }
 }
 
-pub async fn test_anki_connection_entry(storage: &StorageEngine) -> HareadResult<Vec<String>> {
+pub async fn test_anki_connection_entry(storage: &StorageEngine) -> YomiriResult<Vec<String>> {
     let cfg = storage.get_integrations_config()?;
     let key = keyring_vault::load_anki_api_key();
     anki::test_anki_connection(&cfg.anki_url, key.as_deref()).await
@@ -531,7 +531,7 @@ pub async fn export_notes_to_anki_entry(
     storage: &StorageEngine,
     book_id: Option<&str>,
     note_id: Option<&str>,
-) -> HareadResult<AnkiExportReport> {
+) -> YomiriResult<AnkiExportReport> {
     let cfg = storage.get_integrations_config()?;
     let key = keyring_vault::load_anki_api_key();
     let books = storage.list_books(false)?;
@@ -568,7 +568,7 @@ pub async fn export_notes_to_anki_entry(
 pub async fn export_vocab_to_anki_entry(
     storage: &StorageEngine,
     book_id: Option<&str>,
-) -> HareadResult<AnkiExportReport> {
+) -> YomiriResult<AnkiExportReport> {
     let cfg = storage.get_integrations_config()?;
     let key = keyring_vault::load_anki_api_key();
     let rows = storage.list_vocab_words(&VocabQuery {
@@ -589,7 +589,7 @@ pub async fn export_vocab_to_anki_entry(
 // App Lock (Argon2id in OS Keyring) & GitHub Releases Update Checker
 // ============================================================================
 
-pub fn get_app_lock_status_entry(storage: &StorageEngine) -> HareadResult<AppLockStatus> {
+pub fn get_app_lock_status_entry(storage: &StorageEngine) -> YomiriResult<AppLockStatus> {
     let config = storage.get_app_lock_config()?;
     Ok(AppLockStatus {
         config,
@@ -604,7 +604,7 @@ pub fn configure_app_lock_entry(
     current_secret: Option<String>,
     lock_on_startup: bool,
     idle_timeout_minutes: u32,
-) -> HareadResult<AppLockStatus> {
+) -> YomiriResult<AppLockStatus> {
     let existing_cfg = storage.get_app_lock_config()?;
     let existing_hash = keyring_vault::load_app_lock_hash();
 
@@ -614,7 +614,7 @@ pub fn configure_app_lock_entry(
     {
         let provided = current_secret.as_deref().unwrap_or("");
         if !app_lock::verify_app_lock_secret(provided, stored) {
-            return Err(HareadError::Unauthorized(
+            return Err(YomiriError::Unauthorized(
                 "Kode kunci saat ini tidak cocok.".to_string(),
             ));
         }
@@ -624,7 +624,7 @@ pub fn configure_app_lock_entry(
         let hash = app_lock::hash_app_lock_secret(mode, secret)?;
         keyring_vault::save_app_lock_hash(Some(&hash))?;
     } else if existing_hash.is_none() {
-        return Err(HareadError::ValidationError(
+        return Err(YomiriError::ValidationError(
             "Buat PIN atau kata sandi baru untuk mengaktifkan kunci aplikasi.".to_string(),
         ));
     }
@@ -652,11 +652,11 @@ pub fn verify_app_lock_entry(secret: &str) -> bool {
 pub fn disable_app_lock_entry(
     storage: &StorageEngine,
     current_secret: &str,
-) -> HareadResult<AppLockStatus> {
+) -> YomiriResult<AppLockStatus> {
     if let Some(hash) = keyring_vault::load_app_lock_hash()
         && !app_lock::verify_app_lock_secret(current_secret, &hash)
     {
-        return Err(HareadError::Unauthorized(
+        return Err(YomiriError::Unauthorized(
             "Kode kunci yang dimasukkan salah.".to_string(),
         ));
     }
@@ -675,7 +675,7 @@ pub fn disable_app_lock_entry(
 pub async fn check_updates_entry(
     storage: &StorageEngine,
     include_prerelease_override: Option<bool>,
-) -> HareadResult<UpdateCheckResult> {
+) -> YomiriResult<UpdateCheckResult> {
     let settings = storage.get_settings()?;
     let include_pre = include_prerelease_override
         .unwrap_or_else(|| settings.update_channel.eq_ignore_ascii_case("prerelease"));

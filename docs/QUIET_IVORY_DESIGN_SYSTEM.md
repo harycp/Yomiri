@@ -1,6 +1,6 @@
-# Quiet Ivory — Design System Specification (`haread`)
+# Quiet Ivory — Design System Specification (`Yomiri`)
 
-**Quiet Ivory** adalah pakem desain resmi untuk seluruh antarmuka **haread** (Desktop & Mobile). Dokumen ini menjadi acuan tunggal (_single source of truth_) bagi seluruh pengembangan UI agar setiap layar, panel, menu, popover, modal, dan kontrol pembaca memiliki rasa visual yang utuh, tenang, editorial, dan konsisten.
+**Quiet Ivory** adalah pakem desain resmi untuk seluruh antarmuka **Yomiri** (*Yomi* + *Shiori* — *"Your books. Your quiet place."*, Desktop & Mobile). Dokumen ini menjadi acuan tunggal (_single source of truth_) bagi seluruh pengembangan UI agar setiap layar, panel, menu, popover, modal, dan kontrol pembaca memiliki rasa visual yang utuh, tenang, editorial, dan konsisten.
 
 ---
 
@@ -27,13 +27,13 @@
    - Jangan pernah mengekspos istilah implementasi internal (`SQLite`, `FTS5`, `LocalVault`, `WAL-Safe`, `Mencari di Rust`, `Tabs: 0`, path direktori OS) pada header, placeholder pencarian, footer, atau toast status. Informasi diagnostik vault hanya berada di **Pengaturan**.
 
 6. **Strict Brand Hygiene**
-   - Semua CSS custom properties menggunakan prefiks `--hr-*`, primitif UI menggunakan prefiks `.hr-*`, atribut CSS kustom memakai `data-haread-app-css`, dan font kode menggunakan `.font-mono-hr`. Tidak boleh ada penamaan merek pihak ketiga di kode maupun teks UI.
+   - Semua CSS custom properties menggunakan prefiks `--hr-*`, primitif UI menggunakan prefiks `.hr-*`, atribut CSS kustom memakai `data-yomiri-app-css`, dan font kode menggunakan `.font-mono-hr`. Tidak boleh ada penamaan merek pihak ketiga di kode maupun teks UI.
 
 ---
 
 ## 2. Sistem Token Warna & Tiga Tema Resmi
 
-Sumber implementasi: [haread-theme.css](file:///C:/Users/Hary%20Capri/OneDrive/Desktop/haread/haread/apps/ui/src/styles/haread-theme.css)
+Sumber implementasi: [yomiri-theme.css](../apps/ui/src/styles/yomiri-theme.css)
 
 Aplikasi menyediakan tiga tema global melalui atribut `data-theme` pada root dokumen (`obsidian_dark` sebagai nilai `:root` default):
 
@@ -94,7 +94,7 @@ Bila membutuhkan variasi opasitas dari warna tema aktif, gunakan `color-mix(in s
 | Peran                           | Font Stack                                                                                             | Aturan Pemakaian                                                                                                                                                                                                                                            |
 | :------------------------------ | :----------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **UI Sans (Default)**           | `"Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif`                                   | Seluruh teks antarmuka, tombol, tab, menu, badge, form, statistik, dan readout angka.                                                                                                                                                                       |
-| **Brand Wordmark**              | `"Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif` (italic, `letter-spacing: -0.02em`) | Wordmark `haread` di header (`26px`) dan tanda tangan editorial pada kartu kutipan (`QuoteCardModal`).                                                                                                                                                      |
+| **Brand Wordmark**              | `"Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif` (italic, `letter-spacing: -0.02em`) | Wordmark `Yomiri` di header (`25px`) dan tanda tangan editorial pada kartu kutipan (`QuoteCardModal`).                                                                                                                                                      |
 | **Editorial Empty Cover**       | `Georgia, "Times New Roman", serif`                                                                    | Judul buku pada `EmptyCover` saat buku tidak memiliki gambar sampul.                                                                                                                                                                                        |
 | **Monospace (`.font-mono-hr`)** | `"JetBrains Mono", "Cascadia Code", "Fira Code", Consolas, monospace`                                  | **KHUSUS** `<textarea>` CSS Kustom (di `SettingsPanel` & `TypographyInspector`) dan blok `pre`/`code` di dalam `.hr-reader-prose`. **DILARANG** dipakai untuk badge pintasan (`Ctrl+F`), angka halaman, persentase, kode OTP/kredensial, atau statistik UI. |
 
@@ -107,7 +107,7 @@ Bila membutuhkan variasi opasitas dari warna tema aktif, gunakan `color-mix(in s
   - `12px–12.5px`: Tombol toolbar (`.hr-btn-ghost`, `.hr-pill-btn`, `.hr-segment-btn`), subjudul kartu, meta buku di grid.
   - `13px–14px`: Input, menu item, item navigasi sidebar (`.hr-nav-item`), judul kartu buku (`.hr-cover` caption), teks body pengaturan & cloud sync.
   - `15px–20px`: Judul modal & section heading (`font-semibold`).
-  - `22px–26px`: Angka KPI utama (`tabular-nums font-semibold`) & wordmark `haread`.
+  - `22px–26px`: Angka KPI utama (`tabular-nums font-semibold`) & wordmark `Yomiri`.
 
 ### 3.3 Tipografi Isi Buku (`.hr-reader-prose`)
 
@@ -179,7 +179,7 @@ Konsistensi bentuk di **Quiet Ivory** mengikuti tingkat kedekatan dan ukuran ele
 ### 5.2 Navigasi, Segmented Control & Prinsip Anti-Rumit (_Progressive Disclosure_)
 
 - **Rail Kiri (`.hr-nav-item`)**: Tinggi `40px`, `font-size: 13.5px`, `line-height: 1.45` (menjaga ekor huruf `p`, `g`, `y` tetap utuh), `white-space: nowrap`, ikon `flex-shrink: 0`, radius kapsul hanya di sisi kanan (`0 999px 999px 0`). Item aktif memakai latar `var(--hr-selected)` dan `font-weight: 600` (tanpa garis aksen vertikal warna-warni di kiri). Kelompok utama, **Rak Buku**, dan grup bawah (**Statistik Baca · Sinkronisasi · Pengaturan**) dipisahkan garis halus `var(--hr-border-subtle)` agar hierarki langsung terbaca.
-- **Segmented Control (`.hr-segment` & `.hr-segment-full`)**: Jalur luar berlatar `var(--hr-bg)` (`padding: 3px`, `radius: 10px`), tombol dalam `h: 28px`, `radius: 7px`. Wajib gunakan **`.hr-segment-full`** (`display: flex; width: 100%` dengan tombol `flex: 1; white-space: nowrap`) untuk seluruh kontrol tab/mode selebar penuh agar setiap opsi simetris tanpa ruang kosong maupun label patah 2 baris (`Tampilan | Halaman | Bantu`, `Umum | Baca | Data | Integrasi`, `Ringkasan | Akun | Otomasi`, `Tunggal | Dua | Gulir`, `Gulung | Geser | Mati`, `Isi | Cari | Bookmark | Catatan`, `Masuk | Daftar | Kode Email | Reset Sandi`, `haread Cloud | Email Pribadi`).
+- **Segmented Control (`.hr-segment` & `.hr-segment-full`)**: Jalur luar berlatar `var(--hr-bg)` (`padding: 3px`, `radius: 10px`), tombol dalam `h: 28px`, `radius: 7px`. Wajib gunakan **`.hr-segment-full`** (`display: flex; width: 100%` dengan tombol `flex: 1; white-space: nowrap`) untuk seluruh kontrol tab/mode selebar penuh agar setiap opsi simetris tanpa ruang kosong maupun label patah 2 baris (`Tampilan | Halaman | Bantu`, `Umum | Baca | Data | Integrasi`, `Ringkasan | Akun | Otomasi`, `Tunggal | Dua | Gulir`, `Gulung | Geser | Mati`, `Isi | Cari | Bookmark | Catatan`, `Masuk | Daftar | Kode Email | Reset Sandi`, `Yomiri Cloud | Email Pribadi`).
 - **Prinsip Progressive Disclosure (Anti-Rumit)**:
   1. **Tab 1-Kata & Maksimal 3–4 Tab**: Hindari halaman gulir panjang yang menumpuk semua pengaturan sekaligus; kelompokkan secara tematis dengan label 1 kata yang tidak pernah terpotong.
   2. **Preset 1-Klik Sebelum Slider Detail**: Sediakan pilihan cepat yang langsung pas (mis. *Kenyamanan baca*: `Ringkas | Nyaman | Lega`; *Target baca*: `15 | 30 | 45 | 60 mnt`; 6 warna kertas favorit) sebelum menyodorkan slider halus atau 20 opsi lengkap.
@@ -211,12 +211,12 @@ Konsistensi bentuk di **Quiet Ivory** mengikuti tingkat kedekatan dan ukuran ele
 
 ### 6.1 Identitas Logo & Pustaka Utama (`BrandMark.tsx` + `App.tsx` + `BookCard.tsx` + `EmptyCover.tsx`)
 
-- **Identitas Logo Resmi (Pixel Ant Mark)**:
-  - Sumber aset resmi tersimpan di `apps/ui/src/assets/brand/` (`ant-mark-light.svg/png`, `ant-mark-dark.svg/png`, `ant-mark-small-light.svg`, `ant-mark-small-dark.svg`) dan favicon adaptif di `apps/ui/public/`.
-  - Komponen **`<BrandMark />`** (`apps/ui/src/components/brand/BrandMark.tsx`) otomatis memilih varian **Light (`#242424`)** pada *Paper Light* & *Warm Sepia*, varian **Dark (`#F8F8F6`)** pada *Obsidian Dark*, serta otomatis beralih ke grid `16×16` (`small`) untuk ukuran `≤ 20px` dan grid `32×32` penuh untuk ukuran `> 20px` dengan `imageRendering: pixelated`.
-  - **Ikon Aplikasi OS (Desktop, macOS, iOS, Android)**: Squircle Obsidian (`#18181A`) dengan garis tepi tipis gading dan Pixel Ant Mark (`#F8F8F6`) terpusat agar tetap kontras di taskbar terang maupun gelap.
-  - **Titik Tampil**: Layar Intro Pembuka (`SplashIntro.tsx`, lencana `96×96px` + `<BrandMark />` `56px` + wordmark `32px` + tagline *"Ruang baca tenang untuk setiap halaman"* + bar progres tipis `2px`, tampil `~1.15s` sambil memuat pustaka lalu memudar halus), Header Desktop (`24px` + wordmark `haread` serif italic), Header & Drawer Mobile (`22px` + wordmark), Layar Kunci Aplikasi (`34px` dalam lencana `rounded-2xl`), serta tanda tangan Kartu Kutipan (`16×16` monokrom mengikuti aksen template).
-- **Header**: Toggle sidebar (`38px`), `<BrandMark />` + wordmark `haread` serif italic (`25px`), pil tab buku terbuka (`Pustaka` + judul buku ringkas), search pill di tengah (`max-w-[420px]`), tombol status & pemicu **Sinkronisasi** (`RefreshCw`/`Cloud` dengan titik status semantik `--hr-green` / `--hr-amber` bila perlu masuk ulang), tombol cepat **Kunci Aplikasi** (saat kunci aktif), dan ikon `Urutkan`, `Palet Perintah`, `Tema` + tombol split-pill `Impor` di kanan.
+- **Identitas Logo Resmi (Quiet Ivory Emblem)**:
+  - Sumber aset resmi tersimpan di `apps/ui/src/assets/brand/` (`yomiri-mark-light.svg`, `yomiri-mark-dark.svg`, `yomiri-mark.png`) dan favicon adaptif di `apps/ui/public/`.
+  - Komponen **`<BrandMark />`** (`apps/ui/src/components/brand/BrandMark.tsx`) otomatis memilih varian **Light** (`#151312` + `#F2E2C0`) pada *Paper Light* & *Warm Sepia*, dan varian **Dark** (dengan kontur luar `#F2E2C0`) pada *Obsidian Dark*.
+  - **Ikon Aplikasi OS (Desktop, macOS, iOS, Android)**: Squircle gading hangat (`#F6F1E6`) dengan garis tepi lembut `#D9D0BE` dan emblem terpusat agar tampil tenang dan kontras di taskbar maupun launcher terang maupun gelap.
+  - **Titik Tampil**: Layar Intro Pembuka (`SplashIntro.tsx`, `<BrandMark />` polos berukuran besar `136px` langsung di atas kanvas tanpa kotak/latar + wordmark `Yomiri` `34px` + tagline *"Your books. Your quiet place."* + bar progres tipis `2px`, tampil `~1.15s` sambil memuat pustaka lalu memudar halus), Header Desktop (`28px` + wordmark `Yomiri` serif italic), Header & Drawer Mobile (`26px` + wordmark), Layar Kunci Aplikasi (`56px` polos), serta tanda tangan Kartu Kutipan.
+- **Header**: Toggle sidebar (`38px`), `<BrandMark />` + wordmark `Yomiri` serif italic (`25px`), pil tab buku terbuka (`Pustaka` + judul buku ringkas), search pill di tengah (`max-w-[420px]`), tombol status & pemicu **Sinkronisasi** (`RefreshCw`/`Cloud` dengan titik status semantik `--hr-green` / `--hr-amber` bila perlu masuk ulang), tombol cepat **Kunci Aplikasi** (saat kunci aktif), dan ikon `Urutkan`, `Palet Perintah`, `Tema` + tombol split-pill `Impor` di kanan.
 - **Cover Grid (Default)**:
   - Grid responsif `repeat(auto-fill, minmax(coverSize, 1fr))` dengan `coverSize` `110px`–`230px` dan `gap: 30px 26px`.
   - Sampul `aspect-[2/3.05]` diletakkan langsung di atas `--hr-bg` tanpa kotak kartu. Memiliki guratan punggung kiri halus (`.hr-cover::after`) dan efek terangkat `translateY(-3px)` saat hover.
@@ -232,7 +232,7 @@ Konsistensi bentuk di **Quiet Ivory** mengikuti tingkat kedekatan dan ukuran ele
 - **Single-Active TOC (`TocTree.tsx`)**: Hanya boleh ada **satu** node TOC aktif pada satu waktu. Node aktif memakai latar `--hr-selected`, teks `--hr-text`, dan `font-weight: 600` (tanpa garis aksen mencolok).
 - **Kanvas Baca Utama & Animasi Balik Halaman (`ReaderWorkspace.tsx`, `PaperTurnOverlay.tsx`, `paperAudio.ts`)**:
   - **Saat Diam (Resting State)**: Kanvas bacaan **wajib 100% bersih, rata, dan full-bleed** menggunakan satu warna kertas seragam (`effectivePaperColors.bg`) tanpa bingkai kartu mengambang, tanpa latar meja yang digelapkan, tanpa garis bayangan tepi kiri, dan tanpa pola bintik tekstur.
-  - **Standar Tipografi Default (Editorial Book Measure)**: `Literata Serif 19px`, spasi baris `1.80`, jarak paragraf `16px`, margin samping `72px` (~66–74 karakter/baris pada layar desktop), margin atas/bawah `44px`, jarak dua halaman `56px`, perataan `Rata kanan-kiri` (dengan pemenggalan kata otomatis). Stylesheet prioritas pengguna (`data-haread-user-typo`) disisipkan tepat setelah CSS penerbit EPUB agar seluruh kontrol di panel `Aa` selalu langsung bekerja pada setiap buku.
+  - **Standar Tipografi Default (Editorial Book Measure)**: `Literata Serif 19px`, spasi baris `1.80`, jarak paragraf `16px`, margin samping `72px` (~66–74 karakter/baris pada layar desktop), margin atas/bawah `44px`, jarak dua halaman `56px`, perataan `Rata kanan-kiri` (dengan pemenggalan kata otomatis). Stylesheet prioritas pengguna (`data-yomiri-user-typo`) disisipkan tepat setelah CSS penerbit EPUB agar seluruh kontrol di panel `Aa` selalu langsung bekerja pada setiap buku.
   - **Saat Membalik Halaman (Desktop)**: Animasi gulung kertas silinder penuh tepi-ke-tepi (`Single`, dengan tembus tinta tipis cerminan teks yang mengikuti lipatan) dan balik punggung buku 3D poros tengah (`Double`) **hanya muncul selama transisi halaman atau drag dari tepi luar 16%**, dilengkapi suara membalik kertas prosedural offline via Web Audio API.
   - **Panel Tipografi (`TypographyInspector.tsx`)**: 3 tab ringkas (`Tampilan | Halaman | Bantu`), kontrol ukuran huruf `A− / A+` di posisi paling atas, 6 warna kertas cepat + lipatan 20 warna lengkap, preset 1-klik (`Ringkas | Nyaman | Lega`), toggle switch `.hr-switch` dengan keterangan 1 baris, dan seluruh opsi lanjutan (detail jarak, aturan ganti teks, konversi aksara, gaya lanjutan buku) terlipat rapi.
 - **Stage & Overlays**:
@@ -253,20 +253,20 @@ Konsistensi bentuk di **Quiet Ivory** mengikuti tingkat kedekatan dan ukuran ele
   - `Baca`: font kustom, kamus offline (`.hr-switch`), pintasan keyboard terlipat, dan gaya tampilan lanjutan terlipat (tanpa istilah *"CSS"*).
   - `Data`: cadangan perpustakaan & paket buku, ekspor/impor catatan, titik pulih otomatis, dan lokasi penyimpanan.
   - `Integrasi`: Obsidian, Anki, dan KOReader — masing-masing bergantung pada sakelar `.hr-switch` di header sehingga form hanya muncul saat fitur diaktifkan.
-- **Studio Kartu Kutipan (`QuoteCardModal.tsx`)**: Modal `.hr-popover` dengan 5 palet editorial tenang (`Obsidian`, `Editorial`, `Sepia`, `Graphite`, `Sage` — nol gradien neon), `.hr-segment-full` rasio aspek (`1:1 | 4:5 | 16:9 | Auto`), sakelar `.hr-switch` untuk visibilitas catatan/sampul/progres, dan tanda tangan `haread` serif italic.
+- **Studio Kartu Kutipan (`QuoteCardModal.tsx`)**: Modal `.hr-popover` dengan 5 palet editorial tenang (`Obsidian`, `Editorial`, `Sepia`, `Graphite`, `Sage` — nol gradien neon), `.hr-segment-full` rasio aspek (`1:1 | 4:5 | 16:9 | Auto`), sakelar `.hr-switch` untuk visibilitas catatan/sampul/progres, dan tanda tangan `Yomiri` serif italic.
 
 ### 6.4 Sinkronisasi, Metadata & Pengiriman (`CloudSyncWorkspace`, `BookMetadataModal`, `SendToKindleModal`)
 
 - **Sinkronisasi (`CloudSyncWorkspace.tsx`)**:
   - Ditata menjadi **3 tab 1-kata** (`.hr-segment-full`: **`Ringkasan | Akun | Otomasi`**) di atas kartu `.hr-card rounded-2xl` tanpa border berat dan nol aksen biru.
-  - **`Ringkasan`**: Kartu status sinkronisasi + tombol **Uji Koneksi** & **Sinkronkan Sekarang**, banner non-destruktif `--hr-amber` saat perlu masuk ulang, laporan angka `tabular-nums`, serta pemilih 5 **Metode Penyimpanan** (`Lokal Saja | haread Cloud | WebDAV | S3 / R2 | Folder Lokal`) yang hanya menampilkan isian kontekstual sesuai metode aktif.
+  - **`Ringkasan`**: Kartu status sinkronisasi + tombol **Uji Koneksi** & **Sinkronkan Sekarang**, banner non-destruktif `--hr-amber` saat perlu masuk ulang, laporan angka `tabular-nums`, serta pemilih 5 **Metode Penyimpanan** (`Lokal Saja | Yomiri Cloud | WebDAV | S3 / R2 | Folder Lokal`) yang hanya menampilkan isian kontekstual sesuai metode aktif.
   - **`Akun`**: `.hr-segment-full` (`Masuk | Daftar | Kode Email | Reset Sandi`), profil ringkas + daftar perangkat aktif `.hr-card-inset` dengan tombol cabut sesi (`data-danger="true"`), dan **Alamat server pribadi** dilipat rapi secara opsional.
   - **`Otomasi`**: Pilihan penyelesaian perbedaan data, jadwal otomatis, 5 sakelar `.hr-switch` Quiet Ivory, dan lipatan opsional **Email Pribadi untuk Kirim ke Kindle**.
 - **Edit & Cari Metadata (`BookMetadataModal.tsx`)**:
   - Modal `.hr-popover rounded-2xl` dua kolom berisi form edit detail buku (`.hr-input`) + pratinjau sampul dan panel pencarian online berdasarkan ISBN, judul, atau penulis.
   - Daftar kandidat disajikan dalam `.hr-card-inset rounded-xl` dengan sampul mini, badge sumber editorial netral, dan tombol `Terapkan` yang langsung memperbarui metadata serta mengunduh sampul tervalidasi secara lokal.
 - **Kirim ke Kindle (`SendToKindleModal.tsx`)**:
-  - Modal `.hr-popover rounded-2xl` berisi pratinjau buku + indikator ukuran terhadap batas `50 MB`, input alamat `@kindle.com` + sakelar `.hr-switch` simpan sebagai bawaan, `.hr-segment-full` jalur pengiriman (`haread Cloud | Email Pribadi`), dan umpan balik status semantik `--hr-green` / `--hr-red`.
+  - Modal `.hr-popover rounded-2xl` berisi pratinjau buku + indikator ukuran terhadap batas `50 MB`, input alamat `@kindle.com` + sakelar `.hr-switch` simpan sebagai bawaan, `.hr-segment-full` jalur pengiriman (`Yomiri Cloud | Email Pribadi`), dan umpan balik status semantik `--hr-green` / `--hr-red`.
 
 ### 6.5 Ekosistem Lokal & Keamanan (`VocabWorkspace`, `OpdsCatalogWorkspace`, `Phase5SettingsSections`, `AppLockOverlay`)
 
@@ -278,7 +278,7 @@ Konsistensi bentuk di **Quiet Ivory** mengikuti tingkat kedekatan dan ukuran ele
 ### 6.6 Antarmuka Mobile Android (`useIsMobile.ts`, `App.tsx`, `ReaderWorkspace.tsx`)
 
 - **Safe-Area & Edge-to-Edge**: Memakai `viewport-fit=cover` serta utilitas `.hr-safe-top`, `.hr-safe-bottom`, dan `.hr-safe-x` agar status bar, *notch*, dan bilah gestur Android tidak pernah menumpuk di atas header, navigasi, atau scrubber baca.
-- **Header Ringkas & Pocket Bookshelf**: Header `h-14` menampilkan wordmark `haread` / judul halaman aktif, tombol pencarian yang meluas menjadi pil penuh, indikator sinkron, tema, dan tombol pil **`+ Impor`**. Grid sampul ponsel otomatis menampilkan **3 sampul buku per baris** (`minmax(102px, 1fr)`) dengan sub-bar filter ringkas tanpa slider berdesakan.
+- **Header Ringkas & Pocket Bookshelf**: Header `h-14` menampilkan wordmark `Yomiri` / judul halaman aktif, tombol pencarian yang meluas menjadi pil penuh, indikator sinkron, tema, dan tombol pil **`+ Impor`**. Grid sampul ponsel otomatis menampilkan **3 sampul buku per baris** (`minmax(102px, 1fr)`) dengan sub-bar filter ringkas tanpa slider berdesakan.
 - **Navigasi Bawah 5 Tab & Slide-Over Drawer**: Bilah bawah monokrom `var(--hr-tab-bar)` berisi **`Buku` | `Catatan` | `Kosakata` | `Katalog` | `Menu`** dengan kapsul aktif halus `var(--hr-selected)` (tanpa biru aksen). Tab `Menu` membuka drawer samping (`.hr-drawer-left`) berisi *Terakhir Dibaca*, *Favorit*, *Rak Buku*, *Statistik Baca*, *Cloud & Sinkronisasi*, *Pengaturan*, *Sampah*, dan *Kunci Aplikasi*.
 - **Ruang Baca Imersif & Bottom Sheet**: Saat membuka buku di ponsel, bilah bawah disembunyikan, margin halaman disesuaikan (`16–26px`), mode dua kolom otomatis menjadi satu kolom, dan header/scrubber disembunyikan otomatis (ketuk zona tengah untuk tampil/sembunyi, ketuk tepi kiri/kanan atau geser horizontal untuk pindah halaman). Panel *Isi/Cari/Bookmark/Catatan* tampil sebagai slide-over drawer, sedangkan `TypographyInspector` (`Aa`) dan `NoteEditorDrawer` tampil sebagai *bottom sheet* `rounded-t-2xl` (`.hr-sheet-up`).
 
@@ -298,7 +298,7 @@ Konsistensi bentuk di **Quiet Ivory** mengikuti tingkat kedekatan dan ukuran ele
 
 ## 8. Anti-Patterns & Daftar Periksa (Quality Gate)
 
-Setiap perubahan UI di **haread** wajib lolos pemeriksaan berikut sebelum dianggap selesai:
+Setiap perubahan UI di **Yomiri** wajib lolos pemeriksaan berikut sebelum dianggap selesai:
 
 1. **Zero Synthetic Blue Check**: Tidak ada `#74ade8`, `#5c78e2`, `#38bdf8`, `accent-[...]`, atau warna biru aksen di chrome UI.
 2. **Zero Boxy Wireframe Cards**: Tidak ada `rounded border` kaku untuk membungkus sampul buku, halaman bacaan diam, atau item navigasi/list.

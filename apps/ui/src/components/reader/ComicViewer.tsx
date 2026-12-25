@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import {
   type OcrPageResult,
-  buildHareadUrl,
+  buildYomiriUrl,
   getOcrPage,
   ocrBookPage,
 } from "../../lib/tauri";
@@ -147,7 +147,7 @@ export function ComicViewer({
 
   const pageUrl = useCallback(
     (idx: number) =>
-      buildHareadUrl(protocolOrigin, `book/${bookId}/page/${idx}`),
+      buildYomiriUrl(protocolOrigin, `book/${bookId}/page/${idx}`),
     [bookId, protocolOrigin],
   );
 

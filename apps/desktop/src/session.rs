@@ -8,16 +8,16 @@ use std::{
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use chrono::Utc;
-use haread_formats::{
+use yomiri_formats::{
     BookDocument, BookSearchMatch, FixedTextSpan, SectionPayload, compute_file_fingerprint,
     guess_image_extension, md5_bytes_hex, open_book, rewrite_html_asset_urls,
     sanitize_and_scope_book_css, search_document,
 };
-use haread_models::{
-    Book, BookMetadata, HareadError, HareadResult, LayoutMode, ReadingProgress, SectionInfo,
+use yomiri_models::{
+    Book, BookMetadata, YomiriError, YomiriResult, LayoutMode, ReadingProgress, SectionInfo,
     TocNode,
 };
-use haread_storage::StorageEngine;
+use yomiri_storage::StorageEngine;
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -46,7 +46,7 @@ pub struct FixedPageMeta {
     pub text_overlay: Vec<FixedTextSpan>,
 }
 
-/// Thread-safe in-memory cache of opened `BookDocument` handles for instant `haread://` streaming.
+/// Thread-safe in-memory cache of opened `BookDocument` handles for instant `yomiri://` streaming.
 #[derive(Default)]
 pub struct BookSessionPool {
     open_docs: Mutex<HashMap<String, Arc<dyn BookDocument>>>,
@@ -82,16 +82,16 @@ impl BookSessionPool {
         &self,
         storage: &StorageEngine,
         book_id: &str,
-    ) -> HareadResult<Arc<dyn BookDocument>> {
+    ) -> YomiriResult<Arc<dyn BookDocument>> {
         if let Some(existing) = self.get(book_id) {
             return Ok(existing);
         }
 
         let book = storage
             .get_book(book_id)?
-            .ok_or_else(|| HareadError::NotFound(format!("Buku tidak ditemukan: {book_id}")))?;
+            .ok_or_else(|| YomiriError::NotFound(format!("Buku tidak ditemukan: {book_id}")))?;
         let local_path = book.local_path.as_deref().ok_or_else(|| {
-            HareadError::NotFound("Berkas lokal buku tidak tersedia di vault".to_string())
+            YomiriError::NotFound("Berkas lokal buku tidak tersedia di vault".to_string())
         })?;
         let safe_path = storage.vault().validate_child_path(Path::new(local_path))?;
         let doc: Arc<dyn BookDocument> = Arc::from(open_book(&safe_path, Some(book.format))?);
@@ -101,10 +101,10 @@ impl BookSessionPool {
 }
 
 /// Imports a book file into `LocalVault`, computes MD5/partial-MD5 deduplication hashes,
-/// parses metadata + cover via `haread-formats`, and persists it to SQLite FTS5.
-pub fn import_book_into_vault(storage: &StorageEngine, source_path: &Path) -> HareadResult<Book> {
+/// parses metadata + cover via `yomiri-formats`, and persists it to SQLite FTS5.
+pub fn import_book_into_vault(storage: &StorageEngine, source_path: &Path) -> YomiriResult<Book> {
     if !source_path.is_file() {
-        return Err(HareadError::NotFound(format!(
+        return Err(YomiriError::NotFound(format!(
             "Berkas tidak ditemukan: {}",
             source_path.display()
         )));
@@ -184,12 +184,12 @@ pub fn open_book_session(
     storage: &StorageEngine,
     pool: &BookSessionPool,
     book_id: &str,
-) -> HareadResult<OpenedBookSession> {
+) -> YomiriResult<OpenedBookSession> {
     let doc = pool.get_or_open(storage, book_id)?;
     storage.touch_book_opened(book_id)?;
     let book = storage
         .get_book(book_id)?
-        .ok_or_else(|| HareadError::NotFound(format!("Buku tidak ditemukan: {book_id}")))?;
+        .ok_or_else(|| YomiriError::NotFound(format!("Buku tidak ditemukan: {book_id}")))?;
     let progress = storage.get_reading_progress(book_id)?;
 
     let mut metadata = doc.metadata().clone();
@@ -229,7 +229,7 @@ pub fn get_fixed_page_meta(
     pool: &BookSessionPool,
     book_id: &str,
     page_index: usize,
-) -> HareadResult<FixedPageMeta> {
+) -> YomiriResult<FixedPageMeta> {
     let doc = pool.get_or_open(storage, book_id)?;
     let dims = doc.page_dimensions().get(page_index).copied();
     let notes = doc.section_notes(page_index);
@@ -243,7 +243,7 @@ pub fn get_fixed_page_meta(
     })
 }
 
-/// Loads a reflowable section, rewrites relative image/SVG asset paths to `haread://` URLs,
+/// Loads a reflowable section, rewrites relative image/SVG asset paths to `yomiri://` URLs,
 /// and produces `.hr-book-scope`-isolated stylesheets with rewritten font/image `url(...)`.
 pub fn load_rewritten_section(
     storage: &StorageEngine,
@@ -251,7 +251,7 @@ pub fn load_rewritten_section(
     book_id: &str,
     section_index: usize,
     protocol_origin: &str,
-) -> HareadResult<SectionPayload> {
+) -> YomiriResult<SectionPayload> {
     let doc = pool.get_or_open(storage, book_id)?;
     let mut payload = doc.load_section_html(section_index)?;
     let asset_prefix = format!(
@@ -285,7 +285,7 @@ pub fn search_open_book(
     book_id: &str,
     query: &str,
     max_results: usize,
-) -> HareadResult<Vec<BookSearchMatch>> {
+) -> YomiriResult<Vec<BookSearchMatch>> {
     let limit = max_results.clamp(1, 200);
     let doc = pool.get_or_open(storage, book_id)?;
     let mut matches = search_document(&*doc, query, limit);
@@ -328,10 +328,10 @@ pub fn save_book_cover_from_data_url(
     storage: &StorageEngine,
     book_id: &str,
     data_url: &str,
-) -> HareadResult<String> {
+) -> YomiriResult<String> {
     let (mime, b64_part) = if let Some(rest) = data_url.strip_prefix("data:") {
         let Some((header, payload)) = rest.split_once(',') else {
-            return Err(HareadError::ParseError(
+            return Err(YomiriError::ParseError(
                 "Format data URL cover tidak valid".to_string(),
             ));
         };
@@ -343,10 +343,10 @@ pub fn save_book_cover_from_data_url(
 
     let bytes = BASE64_STANDARD
         .decode(b64_part.trim())
-        .map_err(|e| HareadError::ParseError(format!("Base64 cover tidak valid: {e}")))?;
+        .map_err(|e| YomiriError::ParseError(format!("Base64 cover tidak valid: {e}")))?;
 
     if bytes.is_empty() || bytes.len() > MAX_COVER_BYTES {
-        return Err(HareadError::ParseError(
+        return Err(YomiriError::ParseError(
             "Ukuran gambar cover melebihi batas 2 MiB atau kosong".to_string(),
         ));
     }
@@ -359,16 +359,16 @@ pub fn save_book_cover_from_data_url(
 }
 
 /// Resolves the canonical protocol origin used by WebView
-/// (`http://haread.localhost` on Windows WebView2 & Android WebView).
+/// (`http://yomiri.localhost` on Windows WebView2 & Android WebView).
 #[must_use]
 pub fn default_protocol_origin() -> &'static str {
     #[cfg(any(target_os = "windows", target_os = "android"))]
     {
-        "http://haread.localhost"
+        "http://yomiri.localhost"
     }
     #[cfg(not(any(target_os = "windows", target_os = "android")))]
     {
-        "haread://localhost"
+        "yomiri://localhost"
     }
 }
 
@@ -461,12 +461,12 @@ pub fn sniff_book_extension(path: &Path) -> Option<&'static str> {
 }
 
 /// Resolves the validated local file path for a book inside the vault.
-pub fn resolve_book_vault_path(storage: &StorageEngine, book_id: &str) -> HareadResult<PathBuf> {
+pub fn resolve_book_vault_path(storage: &StorageEngine, book_id: &str) -> YomiriResult<PathBuf> {
     let book = storage
         .get_book(book_id)?
-        .ok_or_else(|| HareadError::NotFound(format!("Buku tidak ditemukan: {book_id}")))?;
+        .ok_or_else(|| YomiriError::NotFound(format!("Buku tidak ditemukan: {book_id}")))?;
     let raw = book.local_path.as_deref().ok_or_else(|| {
-        HareadError::NotFound("Berkas lokal buku tidak ditemukan di vault".to_string())
+        YomiriError::NotFound("Berkas lokal buku tidak ditemukan di vault".to_string())
     })?;
     storage.vault().validate_child_path(Path::new(raw))
 }

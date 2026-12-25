@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    haread_desktop_lib::run();
+    yomiri_desktop_lib::run();
 }

@@ -52,7 +52,7 @@ import { useIsMobile } from "./lib/useIsMobile";
 import {
   type AppLockStatus,
   type HdzInspectReport,
-  buildHareadUrl,
+  buildYomiriUrl,
   checkAppUpdates,
   getAppLockStatus,
   importBookHdzPath,
@@ -66,8 +66,8 @@ import {
   type LibrarySort,
   type LibraryStatusFilter,
   type NavSection,
-  useHareadStore,
-} from "./store/useHareadStore";
+  useYomiriStore,
+} from "./store/useYomiriStore";
 
 const SUPPORTED_DROP_EXTENSIONS = new Set([
   "epub",
@@ -202,71 +202,71 @@ function useOutsideClose(
 }
 
 export function App() {
-  const theme = useHareadStore((s) => s.theme);
-  const settings = useHareadStore((s) => s.settings);
-  const customFonts = useHareadStore((s) => s.customFonts);
-  const activeNav = useHareadStore((s) => s.activeNav);
-  const activeShelfId = useHareadStore((s) => s.activeShelfId);
-  const sidebarOpen = useHareadStore((s) => s.sidebarOpen);
-  const viewMode = useHareadStore((s) => s.viewMode);
-  const coverSize = useHareadStore((s) => s.coverSize);
-  const sortBy = useHareadStore((s) => s.sortBy);
-  const statusFilter = useHareadStore((s) => s.statusFilter);
-  const searchQuery = useHareadStore((s) => s.searchQuery);
-  const appInfo = useHareadStore((s) => s.appInfo);
-  const books = useHareadStore((s) => s.books);
-  const deletedBooks = useHareadStore((s) => s.deletedBooks);
-  const shelfBooks = useHareadStore((s) => s.shelfBooks);
-  const shelves = useHareadStore((s) => s.shelves);
-  const progressByBookId = useHareadStore((s) => s.progressByBookId);
-  const openTabs = useHareadStore((s) => s.openTabs);
-  const activeTabId = useHareadStore((s) => s.activeTabId);
-  const importing = useHareadStore((s) => s.importing);
-  const statusMessage = useHareadStore((s) => s.statusMessage);
-  const syncConfigView = useHareadStore((s) => s.syncConfigView);
-  const syncing = useHareadStore((s) => s.syncing);
-  const metadataModalBook = useHareadStore((s) => s.metadataModalBook);
-  const kindleModalBook = useHareadStore((s) => s.kindleModalBook);
+  const theme = useYomiriStore((s) => s.theme);
+  const settings = useYomiriStore((s) => s.settings);
+  const customFonts = useYomiriStore((s) => s.customFonts);
+  const activeNav = useYomiriStore((s) => s.activeNav);
+  const activeShelfId = useYomiriStore((s) => s.activeShelfId);
+  const sidebarOpen = useYomiriStore((s) => s.sidebarOpen);
+  const viewMode = useYomiriStore((s) => s.viewMode);
+  const coverSize = useYomiriStore((s) => s.coverSize);
+  const sortBy = useYomiriStore((s) => s.sortBy);
+  const statusFilter = useYomiriStore((s) => s.statusFilter);
+  const searchQuery = useYomiriStore((s) => s.searchQuery);
+  const appInfo = useYomiriStore((s) => s.appInfo);
+  const books = useYomiriStore((s) => s.books);
+  const deletedBooks = useYomiriStore((s) => s.deletedBooks);
+  const shelfBooks = useYomiriStore((s) => s.shelfBooks);
+  const shelves = useYomiriStore((s) => s.shelves);
+  const progressByBookId = useYomiriStore((s) => s.progressByBookId);
+  const openTabs = useYomiriStore((s) => s.openTabs);
+  const activeTabId = useYomiriStore((s) => s.activeTabId);
+  const importing = useYomiriStore((s) => s.importing);
+  const statusMessage = useYomiriStore((s) => s.statusMessage);
+  const syncConfigView = useYomiriStore((s) => s.syncConfigView);
+  const syncing = useYomiriStore((s) => s.syncing);
+  const metadataModalBook = useYomiriStore((s) => s.metadataModalBook);
+  const kindleModalBook = useYomiriStore((s) => s.kindleModalBook);
 
-  const bootstrap = useHareadStore((s) => s.bootstrap);
-  const cycleTheme = useHareadStore((s) => s.cycleTheme);
-  const setTheme = useHareadStore((s) => s.setTheme);
-  const updateSettings = useHareadStore((s) => s.updateSettings);
-  const addGlobalNoteTag = useHareadStore((s) => s.addGlobalNoteTag);
-  const refreshCustomFonts = useHareadStore((s) => s.refreshCustomFonts);
-  const refreshLibrary = useHareadStore((s) => s.refreshLibrary);
-  const setActiveNav = useHareadStore((s) => s.setActiveNav);
-  const selectShelf = useHareadStore((s) => s.selectShelf);
-  const toggleSidebar = useHareadStore((s) => s.toggleSidebar);
-  const setViewMode = useHareadStore((s) => s.setViewMode);
-  const setCoverSize = useHareadStore((s) => s.setCoverSize);
-  const setSortBy = useHareadStore((s) => s.setSortBy);
-  const setStatusFilter = useHareadStore((s) => s.setStatusFilter);
-  const setCommandPaletteOpen = useHareadStore((s) => s.setCommandPaletteOpen);
-  const setSearchQuery = useHareadStore((s) => s.setSearchQuery);
-  const setActiveTab = useHareadStore((s) => s.setActiveTab);
-  const setStatusMessage = useHareadStore((s) => s.setStatusMessage);
-  const setAuthStatus = useHareadStore((s) => s.setAuthStatus);
-  const handleSyncEvent = useHareadStore((s) => s.handleSyncEvent);
-  const runSyncNow = useHareadStore((s) => s.runSyncNow);
-  const setMetadataModalBook = useHareadStore((s) => s.setMetadataModalBook);
-  const setKindleModalBook = useHareadStore((s) => s.setKindleModalBook);
-  const applyUpdatedBook = useHareadStore((s) => s.applyUpdatedBook);
-  const importViaDialog = useHareadStore((s) => s.importViaDialog);
-  const importPaths = useHareadStore((s) => s.importPaths);
-  const openBookInTab = useHareadStore((s) => s.openBookInTab);
-  const openBookAtLocation = useHareadStore((s) => s.openBookAtLocation);
-  const closeBookTab = useHareadStore((s) => s.closeBookTab);
-  const toggleFavorite = useHareadStore((s) => s.toggleFavorite);
-  const togglePinned = useHareadStore((s) => s.togglePinned);
-  const setBookReadStatus = useHareadStore((s) => s.setBookReadStatus);
-  const exportHdzPackage = useHareadStore((s) => s.exportHdzPackage);
-  const moveToTrash = useHareadStore((s) => s.moveToTrash);
-  const restoreFromTrash = useHareadStore((s) => s.restoreFromTrash);
-  const deletePermanently = useHareadStore((s) => s.deletePermanently);
-  const addShelf = useHareadStore((s) => s.addShelf);
-  const removeShelf = useHareadStore((s) => s.removeShelf);
-  const addBookToShelf = useHareadStore((s) => s.addBookToShelf);
+  const bootstrap = useYomiriStore((s) => s.bootstrap);
+  const cycleTheme = useYomiriStore((s) => s.cycleTheme);
+  const setTheme = useYomiriStore((s) => s.setTheme);
+  const updateSettings = useYomiriStore((s) => s.updateSettings);
+  const addGlobalNoteTag = useYomiriStore((s) => s.addGlobalNoteTag);
+  const refreshCustomFonts = useYomiriStore((s) => s.refreshCustomFonts);
+  const refreshLibrary = useYomiriStore((s) => s.refreshLibrary);
+  const setActiveNav = useYomiriStore((s) => s.setActiveNav);
+  const selectShelf = useYomiriStore((s) => s.selectShelf);
+  const toggleSidebar = useYomiriStore((s) => s.toggleSidebar);
+  const setViewMode = useYomiriStore((s) => s.setViewMode);
+  const setCoverSize = useYomiriStore((s) => s.setCoverSize);
+  const setSortBy = useYomiriStore((s) => s.setSortBy);
+  const setStatusFilter = useYomiriStore((s) => s.setStatusFilter);
+  const setCommandPaletteOpen = useYomiriStore((s) => s.setCommandPaletteOpen);
+  const setSearchQuery = useYomiriStore((s) => s.setSearchQuery);
+  const setActiveTab = useYomiriStore((s) => s.setActiveTab);
+  const setStatusMessage = useYomiriStore((s) => s.setStatusMessage);
+  const setAuthStatus = useYomiriStore((s) => s.setAuthStatus);
+  const handleSyncEvent = useYomiriStore((s) => s.handleSyncEvent);
+  const runSyncNow = useYomiriStore((s) => s.runSyncNow);
+  const setMetadataModalBook = useYomiriStore((s) => s.setMetadataModalBook);
+  const setKindleModalBook = useYomiriStore((s) => s.setKindleModalBook);
+  const applyUpdatedBook = useYomiriStore((s) => s.applyUpdatedBook);
+  const importViaDialog = useYomiriStore((s) => s.importViaDialog);
+  const importPaths = useYomiriStore((s) => s.importPaths);
+  const openBookInTab = useYomiriStore((s) => s.openBookInTab);
+  const openBookAtLocation = useYomiriStore((s) => s.openBookAtLocation);
+  const closeBookTab = useYomiriStore((s) => s.closeBookTab);
+  const toggleFavorite = useYomiriStore((s) => s.toggleFavorite);
+  const togglePinned = useYomiriStore((s) => s.togglePinned);
+  const setBookReadStatus = useYomiriStore((s) => s.setBookReadStatus);
+  const exportHdzPackage = useYomiriStore((s) => s.exportHdzPackage);
+  const moveToTrash = useYomiriStore((s) => s.moveToTrash);
+  const restoreFromTrash = useYomiriStore((s) => s.restoreFromTrash);
+  const deletePermanently = useYomiriStore((s) => s.deletePermanently);
+  const addShelf = useYomiriStore((s) => s.addShelf);
+  const removeShelf = useYomiriStore((s) => s.removeShelf);
+  const addBookToShelf = useYomiriStore((s) => s.addBookToShelf);
 
   const [creatingShelf, setCreatingShelf] = useState(false);
   const [shelvesOpen, setShelvesOpen] = useState(true);
@@ -431,7 +431,7 @@ export function App() {
             res.latest_version !== settings.skipped_update_version
           ) {
             setStatusMessage(
-              `Versi baru haread ${res.latest_version} tersedia. Buka Pengaturan → Pembaruan Aplikasi untuk mengunduh.`,
+              `Versi baru Yomiri ${res.latest_version} tersedia. Buka Pengaturan → Pembaruan Aplikasi untuk mengunduh.`,
             );
           }
         })
@@ -462,7 +462,7 @@ export function App() {
     void onAuthUpdated((status) => {
       if (!disposed) {
         setAuthStatus(status);
-        setStatusMessage("Sesi akun haread Cloud berhasil diperbarui.");
+        setStatusMessage("Sesi akun Yomiri Cloud berhasil diperbarui.");
       }
     }).then((fn) => {
       if (disposed) fn();
@@ -569,7 +569,7 @@ export function App() {
   useEffect(() => {
     if (!isMobile) return;
     if (hasBackLayer && !pushedBackSentinelRef.current) {
-      window.history.pushState({ hareadBack: true }, "");
+      window.history.pushState({ yomiriBack: true }, "");
       pushedBackSentinelRef.current = true;
     } else if (!hasBackLayer) {
       pushedBackSentinelRef.current = false;
@@ -678,7 +678,7 @@ export function App() {
     progressByBookId,
   ]);
 
-  const protocolOrigin = appInfo?.protocol_origin ?? "http://haread.localhost";
+  const protocolOrigin = appInfo?.protocol_origin ?? "http://yomiri.localhost";
 
   // PDFs imported without an embedded cover get their first page rendered once.
   useEffect(() => {
@@ -705,7 +705,7 @@ export function App() {
     if (customFonts.length === 0) return "";
     return customFonts
       .map((f) => {
-        const url = buildHareadUrl(
+        const url = buildYomiriUrl(
           protocolOrigin,
           `font/${encodeURIComponent(f.file_name)}`,
         );
@@ -809,7 +809,7 @@ export function App() {
                     ? "Favorit"
                     : activeNav === "recent"
                       ? "Terakhir Dibaca"
-                      : "haread";
+                      : "Yomiri";
 
   const MOBILE_BOTTOM_NAV: {
     id: NavSection | "menu";
@@ -891,13 +891,13 @@ export function App() {
     >
       {/* Dynamic Custom Local Fonts & Global User CSS Injection */}
       {customFontsCss && (
-        <style data-haread-custom-fonts="true">{customFontsCss}</style>
+        <style data-yomiri-custom-fonts="true">{customFontsCss}</style>
       )}
       {settings.custom_app_css && (
-        <style data-haread-app-css="true">{settings.custom_app_css}</style>
+        <style data-yomiri-app-css="true">{settings.custom_app_css}</style>
       )}
       {settings.custom_book_css && (
-        <style data-haread-global-book-css="true">
+        <style data-yomiri-global-book-css="true">
           {settings.custom_book_css}
         </style>
       )}
@@ -991,12 +991,12 @@ export function App() {
                   setActiveNav("all");
                 }}
                 className={
-                  activeMobileTitle === "haread"
+                  activeMobileTitle === "Yomiri"
                     ? "inline-flex min-w-0 items-center gap-2 truncate text-[23px] leading-none italic"
                     : "min-w-0 truncate text-[19px] font-semibold leading-none"
                 }
                 style={
-                  activeMobileTitle === "haread"
+                  activeMobileTitle === "Yomiri"
                     ? {
                         fontFamily:
                           '"Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif',
@@ -1006,8 +1006,8 @@ export function App() {
                     : { color: "var(--hr-text)" }
                 }
               >
-                {activeMobileTitle === "haread" && (
-                  <BrandMark theme={theme} size={22} />
+                {activeMobileTitle === "Yomiri" && (
+                  <BrandMark theme={theme} size={26} />
                 )}
                 <span className="truncate">{activeMobileTitle}</span>
               </button>
@@ -1134,8 +1134,8 @@ export function App() {
           }}
           title="Ke Pustaka"
         >
-          <BrandMark theme={theme} size={24} />
-          <span>haread</span>
+          <BrandMark theme={theme} size={28} />
+          <span>Yomiri</span>
         </button>
 
         {openTabs.length > 0 && (
@@ -1888,8 +1888,8 @@ export function App() {
                   letterSpacing: "-0.02em",
                 }}
               >
-                <BrandMark theme={theme} size={22} />
-                <span>haread</span>
+                <BrandMark theme={theme} size={26} />
+                <span>Yomiri</span>
               </span>
               <button
                 type="button"

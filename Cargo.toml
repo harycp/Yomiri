@@ -1,12 +1,12 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/haread-models",
-    "crates/haread-formats",
-    "crates/haread-storage",
-    "crates/haread-sync",
-    "crates/haread-services",
-    "crates/haread-server",
+    "crates/yomiri-models",
+    "crates/yomiri-formats",
+    "crates/yomiri-storage",
+    "crates/yomiri-sync",
+    "crates/yomiri-services",
+    "crates/yomiri-server",
     "apps/desktop",
 ]
 
@@ -16,11 +16,11 @@ edition = "2024"
 license = "AGPL-3.0-or-later"
 
 [workspace.dependencies]
-haread-models = { path = "crates/haread-models" }
-haread-formats = { path = "crates/haread-formats" }
-haread-storage = { path = "crates/haread-storage" }
-haread-services = { path = "crates/haread-services" }
-haread-sync = { path = "crates/haread-sync" }
+yomiri-models = { path = "crates/yomiri-models" }
+yomiri-formats = { path = "crates/yomiri-formats" }
+yomiri-storage = { path = "crates/yomiri-storage" }
+yomiri-services = { path = "crates/yomiri-services" }
+yomiri-sync = { path = "crates/yomiri-sync" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

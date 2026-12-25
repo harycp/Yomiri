@@ -23,7 +23,7 @@ import {
   renderNotePreview,
 } from "../../lib/tauri";
 
-const DRAWER_WIDTH_STORAGE_KEY = "haread_note_drawer_width";
+const DRAWER_WIDTH_STORAGE_KEY = "yomiri_note_drawer_width";
 
 interface NoteEditorDrawerProps {
   note: Note;
