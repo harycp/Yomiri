@@ -74,7 +74,7 @@ const fn default_brightness() -> f32 {
 }
 
 const fn default_page_gap() -> f32 {
-    40.0
+    56.0
 }
 
 const fn default_ruler_opacity() -> f32 {
@@ -183,7 +183,7 @@ pub struct ReaderTypography {
     /// `"curl"` | `"slide"` | `"none"`.
     #[serde(default = "default_page_turn_mode")]
     pub page_turn_mode: String,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub paper_texture: bool,
     #[serde(default = "default_true")]
     pub page_turn_sound: bool,
@@ -194,16 +194,16 @@ pub struct ReaderTypography {
 impl Default for ReaderTypography {
     fn default() -> Self {
         Self {
-            font_family: "Literata, Georgia, serif".to_string(),
+            font_family: "Literata, Georgia, Cambria, serif".to_string(),
             sub_font_family: String::new(),
-            font_size_px: 18.0,
-            line_height: 1.75,
+            font_size_px: 19.0,
+            line_height: 1.8,
             letter_spacing_px: 0.0,
-            paragraph_spacing_px: 12.0,
-            margin_horizontal_px: 48.0,
-            margin_vertical_px: 32.0,
-            page_gap_px: 40.0,
-            text_align: "left".to_string(),
+            paragraph_spacing_px: 16.0,
+            margin_horizontal_px: 72.0,
+            margin_vertical_px: 44.0,
+            page_gap_px: 56.0,
+            text_align: "justify".to_string(),
             view_mode: ReaderViewMode::Single,
             direction: WritingDirection::Ltr,
             paragraph_indent: false,
@@ -225,7 +225,7 @@ impl Default for ReaderTypography {
             text_color: TextColorConfig::default(),
             select_action: "popover".to_string(),
             page_turn_mode: "curl".to_string(),
-            paper_texture: true,
+            paper_texture: false,
             page_turn_sound: true,
             page_turn_sound_volume: 0.55,
         }

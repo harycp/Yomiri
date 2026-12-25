@@ -219,6 +219,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   const [mobileChromeVisible, setMobileChromeVisible] = useState(true);
   const touchStartRef = useRef<{ x: number; y: number; t: number } | null>(null);
   const [paperTurn, setPaperTurn] = useState<PaperTurnSnapshot | null>(null);
+  const paginatedHostRef = useRef<HTMLDivElement | null>(null);
   const paperTurnIdRef = useRef(0);
   const dragProgressRef = useRef(0);
   const pointerDragRef = useRef<{
@@ -434,7 +435,6 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   ]);
 
   const pageTurnMode = typography.page_turn_mode ?? "curl";
-  const paperTextureEnabled = typography.paper_texture ?? true;
   const pageTurnSoundEnabled = typography.page_turn_sound ?? true;
   const pageTurnSoundVolume = typography.page_turn_sound_volume ?? 0.55;
 
@@ -534,11 +534,33 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
       }
 
       const pm = pageMetricsRef.current;
+      const host = paginatedHostRef.current;
+      const hostRect = host?.getBoundingClientRect();
+      const scrollerRect = scroller.getBoundingClientRect();
+      const stageWidth = Math.max(
+        pm.viewportWidth,
+        Math.round(hostRect?.width ?? pm.viewportWidth),
+      );
+      const stageHeight = Math.max(
+        pm.viewportHeight,
+        Math.round(hostRect?.height ?? pm.viewportHeight),
+      );
+      const contentOffsetX = hostRect
+        ? scrollerRect.left - hostRect.left
+        : 0;
+      const contentOffsetY = hostRect
+        ? scrollerRect.top - hostRect.top
+        : 0;
+
       setPaperTurn({
         id,
         direction: opts.direction,
         isDouble,
         isRtl,
+        stageWidth,
+        stageHeight,
+        contentOffsetX,
+        contentOffsetY,
         viewportWidth: pm.viewportWidth,
         viewportHeight: pm.viewportHeight,
         colWidth: pm.colWidth,
@@ -675,28 +697,28 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     trackerRef.current?.setKeepAlive(autoScrollActive || Boolean(rsvpState));
   }, [autoScrollActive, rsvpState]);
 
-  // Compute pixel-exact multi-column pagination geometry
+  // Compute pixel-exact multi-column pagination geometry with responsive margins
+  // and optimal editorial book measure (~66-74 chars/line at default settings).
   const pageMetrics = useMemo(() => {
     const compact = isMobile || stageSize.width < 640;
-    const padX = compact
-      ? Math.min(Math.max(16, typography.margin_horizontal_px), 26)
-      : Math.min(
-          Math.max(16, typography.margin_horizontal_px),
-          Math.floor(stageSize.width * 0.22),
-        );
     const padY = compact
-      ? Math.min(Math.max(14, typography.margin_vertical_px), 24)
+      ? Math.min(Math.max(16, typography.margin_vertical_px), 28)
       : Math.min(
-          Math.max(12, typography.margin_vertical_px),
-          Math.floor(stageSize.height * 0.14),
+          Math.max(16, typography.margin_vertical_px),
+          Math.floor(stageSize.height * 0.18),
         );
-    const availW = Math.max(240, stageSize.width - padX * 2);
     const availH = Math.max(200, stageSize.height - padY * 2);
 
     if (isDouble) {
+      const doubleCanvas = Math.min(stageSize.width, 1360);
+      const padX = Math.min(
+        Math.max(16, typography.margin_horizontal_px),
+        Math.floor(doubleCanvas * 0.16),
+      );
+      const availW = Math.max(380, doubleCanvas - padX * 2);
       const colGap = Math.max(
         24,
-        Math.min(80, typography.page_gap_px || Math.floor(availW * 0.06)),
+        Math.min(96, typography.page_gap_px || 56),
       );
       const colWidth = Math.max(160, Math.floor((availW - colGap) / 2));
       const viewportWidth = colWidth * 2 + colGap;
@@ -713,8 +735,15 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
       };
     }
 
+    const singleCanvas = Math.min(stageSize.width, 860);
+    const padX = compact
+      ? Math.min(Math.max(18, typography.margin_horizontal_px), 28)
+      : Math.min(
+          Math.max(16, typography.margin_horizontal_px),
+          Math.floor(singleCanvas * 0.28),
+        );
     const colGap = 48;
-    const colWidth = Math.min(availW, 860);
+    const colWidth = Math.max(280, singleCanvas - padX * 2);
     const colStep = colWidth + colGap;
     return {
       padY,
@@ -2500,14 +2529,16 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
       const target = e.target as HTMLElement | null;
       if (target?.closest("a, button, input, textarea, select")) return;
       const scroller = scrollerRef.current;
-      if (!scroller) return;
-      const rect = scroller.getBoundingClientRect();
+      const host = paginatedHostRef.current ?? scroller;
+      if (!scroller || !host) return;
+      const rect = host.getBoundingClientRect();
       const relX = (e.clientX - rect.left) / Math.max(rect.width, 1);
 
-      // Interactive drag-to-curl zone along right and left edges (like Apple Books / Play Books)
+      // Interactive drag-to-curl zone strictly along outer left/right page edges
+      // so text selection inside the prose column is never hijacked.
       let direction: "next" | "prev" | null = null;
-      if (relX >= 0.72) direction = isRtl ? "prev" : "next";
-      else if (relX <= 0.28) direction = isRtl ? "next" : "prev";
+      if (relX >= 0.84) direction = isRtl ? "prev" : "next";
+      else if (relX <= 0.16) direction = isRtl ? "next" : "prev";
       if (!direction) return;
 
       const targetPage = direction === "next" ? currentPage + 1 : currentPage - 1;
@@ -2579,9 +2610,13 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
         } catch {
           /* ignore */
         }
+        const dragWidth = Math.max(
+          paginatedHostRef.current?.clientWidth ?? pageMetrics.viewportWidth,
+          1,
+        );
         const initFrac = Math.max(
           0.02,
-          Math.min(0.98, Math.abs(dx) / Math.max(pageMetrics.viewportWidth, 1)),
+          Math.min(0.98, Math.abs(dx) / dragWidth),
         );
         dragProgressRef.current = initFrac;
         launchPaperCurl({
@@ -2598,6 +2633,10 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
         return;
       }
 
+      const dragWidth = Math.max(
+        paginatedHostRef.current?.clientWidth ?? pageMetrics.viewportWidth,
+        1,
+      );
       const frac = Math.max(
         0,
         Math.min(
@@ -2605,7 +2644,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
           (((drag.direction === "next" && !isRtl) ||
             (drag.direction === "prev" && isRtl))
             ? -dx
-            : dx) / Math.max(pageMetrics.viewportWidth, 1),
+            : dx) / dragWidth,
         ),
       );
       dragProgressRef.current = frac;
@@ -2998,6 +3037,79 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     return sheets.join("\n");
   }, [sectionPayload?.scoped_css]);
 
+  // High-priority user typography stylesheet injected AFTER publisher EPUB CSS
+  // (and BEFORE per-book custom CSS) so every Layout control (line-height, font,
+  // size, letter-spacing, paragraph gap, indent, alignment, bold/italic, theme fg)
+  // works reliably even when an EPUB hardcodes cramped publisher rules on `p`/`div`.
+  const userTypographyCss = useMemo(() => {
+    const rawFamily = typography.sub_font_family
+      ? `${typography.font_family}, ${typography.sub_font_family}`
+      : typography.font_family;
+    const safeFamily = rawFamily.replace(/[;{}]/g, "");
+    const fs = Math.max(12, Math.min(36, typography.font_size_px || 19));
+    const lh = Math.max(1.2, Math.min(2.6, typography.line_height || 1.8));
+    const ls = Math.max(-1, Math.min(4, typography.letter_spacing_px || 0));
+    const pGap = Math.max(0, Math.min(40, typography.paragraph_spacing_px ?? 16));
+    const align = typography.text_align === "justify" ? "justify" : "left";
+    const fg = effectivePaperColors.fg;
+    const s = ".hr-book-scope.hr-reader-prose";
+
+    const rules: string[] = [
+      `${s} { font-family: ${safeFamily} !important; font-size: ${fs}px !important; line-height: ${lh} !important; letter-spacing: ${ls}px !important; color: ${fg} !important; background-color: transparent !important; ${typography.direction === "verticalrl" ? "writing-mode: vertical-rl !important; text-orientation: mixed !important;" : "writing-mode: horizontal-tb !important;"} }`,
+      `${s} p, ${s} div, ${s} li, ${s} dd, ${s} dt, ${s} blockquote, ${s} a, ${s} td, ${s} th, ${s} span:not(.hr-text-rule-delete):not(.hr-text-rule-replace):not(.hr-bionic-bold):not(.hr-text-color) { font-family: ${safeFamily} !important; line-height: ${lh} !important; letter-spacing: ${ls}px !important; }`,
+      `${s} p, ${s} div, ${s} li, ${s} dd, ${s} dt, ${s} blockquote, ${s} a, ${s} td, ${s} th, ${s} span:not(.hr-text-rule-delete):not(.hr-text-rule-replace):not(sub):not(sup):not(small):not(rt) { font-size: ${fs}px !important; }`,
+      `${s} p, ${s} div, ${s} section, ${s} article, ${s} li, ${s} dd, ${s} dt, ${s} blockquote, ${s} h1, ${s} h2, ${s} h3, ${s} h4, ${s} h5, ${s} h6, ${s} span:not(.hr-text-color) { color: ${fg} !important; }`,
+      `${s} p, ${s} div, ${s} section, ${s} article, ${s} li, ${s} span:not(.hr-text-rule-highlight) { background-color: transparent !important; }`,
+      `${s} h1, ${s} h2, ${s} h3, ${s} h4, ${s} h5, ${s} h6 { font-family: ${safeFamily} !important; letter-spacing: ${ls}px !important; margin-top: 1.35em !important; margin-bottom: 0.65em !important; }`,
+      `${s} h1 { font-size: ${Math.round(fs * 1.48)}px !important; line-height: 1.32 !important; }`,
+      `${s} h2 { font-size: ${Math.round(fs * 1.28)}px !important; line-height: 1.36 !important; }`,
+      `${s} h3 { font-size: ${Math.round(fs * 1.14)}px !important; line-height: 1.4 !important; }`,
+      `${s} h4, ${s} h5, ${s} h6 { font-size: ${Math.round(fs * 1.04)}px !important; line-height: 1.44 !important; }`,
+      `${s} h1 *, ${s} h2 *, ${s} h3 *, ${s} h4 *, ${s} h5 *, ${s} h6 * { font-size: inherit !important; line-height: inherit !important; }`,
+      `${s} p { margin-top: 0 !important; margin-bottom: ${pGap}px !important; }`,
+      `${s} p:last-child { margin-bottom: 0 !important; }`,
+      `${s} > p, ${s} > div > p, ${s} > section > p { margin-left: 0 !important; margin-right: 0 !important; padding-left: 0 !important; padding-right: 0 !important; }`,
+      `${s} li { margin-bottom: ${Math.max(4, Math.round(pGap * 0.5))}px !important; }`,
+      `${s} p:not([align="center"]):not([class*="center"]):not([class*="title"]):not([class*="judul"]):not([class*="bab"]):not([class*="chap"]):not([class*="head"]):not([class*="epigraph"]), ${s} li, ${s} dd, ${s} blockquote { text-align: ${align} !important; ${align === "justify" ? "text-justify: inter-word; hyphens: auto; -webkit-hyphens: auto;" : "hyphens: none; -webkit-hyphens: none;"} }`,
+      typography.paragraph_indent
+        ? `${s} p { text-indent: 1.75em !important; } ${s} h1 + p, ${s} h2 + p, ${s} h3 + p, ${s} h4 + p, ${s} hr + p, ${s} blockquote p, ${s} li p, ${s} figcaption, ${s} p[align="center"], ${s} p[class*="center"], ${s} p[class*="title"], ${s} p[class*="judul"], ${s} p[class*="bab"], ${s} p[class*="chap"], ${s} p[class*="head"] { text-indent: 0 !important; }`
+        : `${s} p, ${s} div { text-indent: 0 !important; }`,
+      `${s} code, ${s} pre, ${s} kbd, ${s} samp { font-family: "JetBrains Mono", "Cascadia Code", Consolas, monospace !important; font-size: ${Math.max(12, Math.round(fs * 0.88))}px !important; }`,
+      `${s} code *, ${s} pre * { font-family: inherit !important; font-size: inherit !important; }`,
+      `${s} sub, ${s} sup { font-size: 0.76em !important; line-height: 0 !important; }`,
+      `${s} .hr-bionic-bold { font-weight: 700 !important; }`,
+      `${s} .hr-text-rule-delete { font-size: 0 !important; line-height: 0 !important; letter-spacing: 0 !important; }`,
+      `${s} .hr-text-rule-replace { font-size: 0 !important; letter-spacing: 0 !important; }`,
+      `${s} .hr-text-rule-replace::after { font-size: ${fs}px !important; line-height: ${lh} !important; letter-spacing: ${ls}px !important; }`,
+    ];
+
+    if (typography.bold_text) {
+      rules.push(
+        `${s} p, ${s} div, ${s} li, ${s} dd, ${s} dt, ${s} blockquote, ${s} span:not(.hr-bionic-bold) { font-weight: 600 !important; }`,
+      );
+    }
+    if (typography.italic_text) {
+      rules.push(
+        `${s} p, ${s} div, ${s} li, ${s} dd, ${s} dt, ${s} blockquote, ${s} span { font-style: italic !important; }`,
+      );
+    }
+
+    return rules.join("\n");
+  }, [
+    effectivePaperColors.fg,
+    typography.bold_text,
+    typography.direction,
+    typography.font_family,
+    typography.font_size_px,
+    typography.italic_text,
+    typography.letter_spacing_px,
+    typography.line_height,
+    typography.paragraph_indent,
+    typography.paragraph_spacing_px,
+    typography.sub_font_family,
+    typography.text_align,
+  ]);
+
   const writingModeStyle: React.CSSProperties =
     typography.direction === "verticalrl"
       ? { writingMode: "vertical-rl", textOrientation: "mixed" }
@@ -3294,7 +3406,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
           >
             {/* 4-Tab Left Sidebar: Isi | Cari | Bookmark | Catatan */}
             <div className="px-3 pt-3 pb-2">
-              <div className="hr-segment grid w-full grid-cols-4">
+              <div className="hr-segment-full">
                 {(
                   [
                     {
@@ -3692,12 +3804,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
             onWheel={isPaginated ? handlePaginatedWheel : undefined}
             className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
             style={{
-              backgroundColor:
-                isPaginated && paperTextureEnabled && !isMobile
-                  ? isDarkPaper
-                    ? `color-mix(in srgb, ${effectivePaperColors.bg} 86%, #000000)`
-                    : `color-mix(in srgb, ${effectivePaperColors.bg} 93%, #2b2116)`
-                  : effectivePaperColors.bg,
+              backgroundColor: effectivePaperColors.bg,
               filter:
                 typography.brightness && typography.brightness !== 1
                   ? `brightness(${typography.brightness})`
@@ -3764,10 +3871,11 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                 </div>
               </div>
             )}
-            {/* Scoped book stylesheet + Per-Book Custom CSS injection */}
+            {/* Scoped book stylesheet -> User Typography Override -> Per-Book Custom CSS */}
             {scopedCssText && (
               <style data-haread-book-css="true">{scopedCssText}</style>
             )}
+            <style data-haread-user-typo="true">{userTypographyCss}</style>
             {bookStyleOverride?.custom_css && (
               <style data-haread-per-book-css="true">
                 {bookStyleOverride.custom_css}
@@ -3968,9 +4076,10 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                 </div>
               </div>
             ) : isPaginated ? (
-              /* True Horizontal Multi-Column Paginated Stage (Single / Double) */
+              /* True Horizontal Multi-Column Paginated Stage (Single / Double) — Clean Full-Bleed Paper */
               <div
-                className="flex flex-1 items-center justify-center overflow-hidden"
+                ref={paginatedHostRef}
+                className="relative flex flex-1 items-center justify-center overflow-hidden"
                 style={{
                   paddingTop: `${pageMetrics.padY}px`,
                   paddingBottom: `${pageMetrics.padY}px`,
@@ -3985,84 +4094,53 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                 onTouchEnd={handleStageTouchEnd}
               >
                 <div
-                  className={
-                    paperTextureEnabled && !isMobile
-                      ? "hr-paper-book-frame relative overflow-hidden"
-                      : "relative overflow-hidden"
-                  }
+                  ref={scrollerRef}
+                  className="hr-paginated-viewport overflow-hidden"
                   style={{
                     width: `${pageMetrics.viewportWidth}px`,
                     height: `${pageMetrics.viewportHeight}px`,
-                    backgroundColor: effectivePaperColors.bg,
+                    direction: isRtl ? "rtl" : "ltr",
                   }}
                 >
                   <div
-                    ref={scrollerRef}
-                    className="hr-paginated-viewport overflow-hidden"
                     style={{
                       width: `${pageMetrics.viewportWidth}px`,
                       height: `${pageMetrics.viewportHeight}px`,
-                      direction: isRtl ? "rtl" : "ltr",
+                      columnWidth: `${pageMetrics.colWidth}px`,
+                      columnGap: `${pageMetrics.colGap}px`,
+                      columnFill: "auto",
                     }}
                   >
-                    <div
-                      style={{
-                        width: `${pageMetrics.viewportWidth}px`,
-                        height: `${pageMetrics.viewportHeight}px`,
-                        columnWidth: `${pageMetrics.colWidth}px`,
-                        columnGap: `${pageMetrics.colGap}px`,
-                        columnFill: "auto",
+                    <article
+                      id="haread-prose-root"
+                      ref={proseRef}
+                      className={`hr-book-scope hr-reader-prose ${typography.paragraph_focus ? "hr-focus-mode" : ""}`}
+                      style={proseInlineStyle}
+                      dangerouslySetInnerHTML={{
+                        __html: sectionPayload?.html ?? "",
                       }}
-                    >
-                      <article
-                        id="haread-prose-root"
-                        ref={proseRef}
-                        className={`hr-book-scope hr-reader-prose ${typography.paragraph_focus ? "hr-focus-mode" : ""}`}
-                        style={proseInlineStyle}
-                        dangerouslySetInnerHTML={{
-                          __html: sectionPayload?.html ?? "",
+                    />
+                    {isDouble && needsTailSpacer && (
+                      <div
+                        aria-hidden="true"
+                        style={{
+                          breakBefore: "column",
+                          height: "1px",
+                          width: "1px",
                         }}
                       />
-                      {isDouble && needsTailSpacer && (
-                        <div
-                          aria-hidden="true"
-                          style={{
-                            breakBefore: "column",
-                            height: "1px",
-                            width: "1px",
-                          }}
-                        />
-                      )}
-                    </div>
+                    )}
                   </div>
-
-                  {/* Subtle matte paper fiber grain & book spine crease (zero DOM mutation) */}
-                  {paperTextureEnabled && !isMobile && (
-                    <>
-                      <div
-                        aria-hidden="true"
-                        className="hr-paper-grain pointer-events-none absolute inset-0 z-[2]"
-                      />
-                      <div
-                        aria-hidden="true"
-                        className={
-                          isDouble
-                            ? "hr-paper-spine-double pointer-events-none absolute inset-y-0 left-1/2 z-[3] w-24 -translate-x-1/2"
-                            : "hr-paper-spine-single pointer-events-none absolute inset-y-0 left-0 z-[3] w-10"
-                        }
-                      />
-                    </>
-                  )}
-
-                  {/* Tactile 3D Spine Flip / Cylindrical Paper Curl Overlay */}
-                  {paperTurn && (
-                    <PaperTurnOverlay
-                      key={paperTurn.id}
-                      snapshot={paperTurn}
-                      dragProgressRef={dragProgressRef}
-                    />
-                  )}
                 </div>
+
+                {/* Full-bleed Tactile Paper Curl / 3D Spine Flip Overlay (ONLY active during page turn) */}
+                {paperTurn && (
+                  <PaperTurnOverlay
+                    key={paperTurn.id}
+                    snapshot={paperTurn}
+                    dragProgressRef={dragProgressRef}
+                  />
+                )}
               </div>
             ) : (
               /* Continuous Vertical Scroll (or Vertical-RL) Stage */
@@ -4078,7 +4156,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                   ref={proseRef}
                   className={`hr-book-scope hr-reader-prose mx-auto ${typography.paragraph_focus ? "hr-focus-mode" : ""}`}
                   style={{
-                    maxWidth: "820px",
+                    maxWidth: "860px",
                     paddingLeft: `${typography.margin_horizontal_px}px`,
                     paddingRight: `${typography.margin_horizontal_px}px`,
                     paddingTop: `${typography.margin_vertical_px}px`,

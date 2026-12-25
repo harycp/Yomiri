@@ -41,6 +41,19 @@ const HEATMAP_COLORS = [
   "var(--hr-text)",
 ];
 
+function formatGranularityId(raw: string): string {
+  switch (raw.toLowerCase()) {
+    case "daily":
+      return "Harian";
+    case "weekly":
+      return "Mingguan";
+    case "monthly":
+      return "Bulanan";
+    default:
+      return raw;
+  }
+}
+
 function offsetLocalYmd(daysDelta: number): string {
   const d = new Date();
   d.setDate(d.getDate() + daysDelta);
@@ -139,31 +152,40 @@ export function StatsDashboard({
   }, [stats, maxChartSecs]);
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6 pb-8">
-      {/* Header & Controls */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-semibold">Statistik Membaca</h1>
-          <p className="mt-1 text-sm" style={{ color: "var(--hr-text-muted)" }}>
-            Ringkasan waktu dan kebiasaan membaca Anda.
-          </p>
-        </div>
+    <div className="mx-auto max-w-5xl space-y-5 pb-10">
+      {/* Header & Clean Filter Bar */}
+      <div className="space-y-3.5">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-semibold">Statistik Baca</h1>
+            <p
+              className="mt-1 text-sm"
+              style={{ color: "var(--hr-text-muted)" }}
+            >
+              Pantau ritme, target harian, dan perjalanan membaca Anda.
+            </p>
+          </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-xs">
           <select
             value={bookId}
             onChange={(e) => setBookId(e.target.value)}
-            className="hr-select h-9 max-w-52 rounded-full px-3.5 text-xs"
+            aria-label="Filter buku"
+            className="hr-select h-9 max-w-56 rounded-full px-3.5 text-xs"
           >
-            <option value="">Semua Buku</option>
+            <option value="">Semua Buku ({books.length})</option>
             {books.map((b) => (
               <option key={b.id} value={b.id}>
                 {b.title}
               </option>
             ))}
           </select>
+        </div>
 
-          <div className="hr-segment flex-wrap">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div
+            className="hr-segment flex-wrap"
+            style={{ backgroundColor: "var(--hr-surface)" }}
+          >
             {RANGE_PRESETS.map((p) => {
               const active = rangeMode === "preset" && rangeDays === p.days;
               return (
@@ -174,7 +196,7 @@ export function StatsDashboard({
                     setRangeMode("preset");
                     setRangeDays(p.days);
                   }}
-                  className="hr-segment-btn"
+                  className="hr-segment-btn whitespace-nowrap"
                   data-active={active}
                 >
                   {p.label}
@@ -184,41 +206,34 @@ export function StatsDashboard({
             <button
               type="button"
               onClick={() => setRangeMode("custom")}
-              className="hr-segment-btn"
+              className="hr-segment-btn whitespace-nowrap"
               data-active={rangeMode === "custom"}
             >
-              Kustom
+              Pilih Tanggal
             </button>
           </div>
+
+          {rangeMode === "custom" && (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <input
+                type="date"
+                value={customStart}
+                max={customEnd}
+                onChange={(e) => setCustomStart(e.target.value)}
+                className="hr-input h-8 px-3 text-xs tabular-nums"
+              />
+              <span style={{ color: "var(--hr-text-faint)" }}>–</span>
+              <input
+                type="date"
+                value={customEnd}
+                min={customStart}
+                onChange={(e) => setCustomEnd(e.target.value)}
+                className="hr-input h-8 px-3 text-xs tabular-nums"
+              />
+            </div>
+          )}
         </div>
       </div>
-
-      {/* Custom Date Range Bar */}
-      {rangeMode === "custom" && (
-        <div className="hr-card flex flex-wrap items-center gap-3 rounded-2xl px-4 py-3 text-xs">
-          <span
-            className="font-medium"
-            style={{ color: "var(--hr-text-muted)" }}
-          >
-            Rentang waktu
-          </span>
-          <input
-            type="date"
-            value={customStart}
-            max={customEnd}
-            onChange={(e) => setCustomStart(e.target.value)}
-            className="hr-input px-3 py-1.5 text-xs tabular-nums"
-          />
-          <span style={{ color: "var(--hr-text-faint)" }}>hingga</span>
-          <input
-            type="date"
-            value={customEnd}
-            min={customStart}
-            onChange={(e) => setCustomEnd(e.target.value)}
-            className="hr-input px-3 py-1.5 text-xs tabular-nums"
-          />
-        </div>
-      )}
 
       {loading || !stats ? (
         <div
@@ -229,8 +244,8 @@ export function StatsDashboard({
         </div>
       ) : (
         <>
-          {/* 5 KPI Cards */}
-          <div className="grid grid-cols-2 gap-3.5 lg:grid-cols-5">
+          {/* 5 Balanced Summary Cards */}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
             <div className="hr-card rounded-2xl p-4">
               <div
                 className="flex items-center justify-between text-xs"
@@ -245,13 +260,13 @@ export function StatsDashboard({
               <div className="mt-2.5 text-xl font-semibold tabular-nums">
                 {formatDurationCompact(stats.today_seconds)}
               </div>
-              <div className="mt-2.5 flex items-center gap-2">
+              <div className="mt-2 flex items-center gap-2">
                 <div
                   className="h-1.5 flex-1 overflow-hidden rounded-full"
                   style={{ backgroundColor: "var(--hr-bg)" }}
                 >
                   <div
-                    className="h-full rounded-full"
+                    className="h-full rounded-full transition-all"
                     style={{
                       width: `${goalPct}%`,
                       backgroundColor:
@@ -265,6 +280,12 @@ export function StatsDashboard({
                 >
                   {goalPct}%
                 </span>
+              </div>
+              <div
+                className="mt-1 text-[10.5px] tabular-nums"
+                style={{ color: "var(--hr-text-faint)" }}
+              >
+                Target {dailyGoalMinutes} mnt/hari
               </div>
             </div>
 
@@ -324,7 +345,7 @@ export function StatsDashboard({
                 className="flex items-center justify-between text-xs"
                 style={{ color: "var(--hr-text-muted)" }}
               >
-                <span>Streak Aktif</span>
+                <span>Hari Beruntun</span>
                 <Flame className="h-4 w-4" style={{ color: "var(--hr-red)" }} />
               </div>
               <div className="mt-2.5 text-xl font-semibold tabular-nums">
@@ -343,7 +364,7 @@ export function StatsDashboard({
                 className="flex items-center justify-between text-xs"
                 style={{ color: "var(--hr-text-muted)" }}
               >
-                <span>Catatan & Sorotan</span>
+                <span>Catatan &amp; Sorotan</span>
                 <Highlighter
                   className="h-4 w-4"
                   style={{ color: "var(--hr-purple)" }}
@@ -356,18 +377,24 @@ export function StatsDashboard({
                 className="mt-1.5 text-[11px] tabular-nums"
                 style={{ color: "var(--hr-text-faint)" }}
               >
-                {stats.total_notes} catatan • {stats.total_bookmarks} bookmark
+                {stats.total_notes} catatan • {stats.total_bookmarks} penanda
               </div>
             </div>
           </div>
 
-          {/* Native SVG Reading Trend Chart */}
+          {/* Reading Trend Chart */}
           <div className="hr-card rounded-2xl p-5">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="flex items-center gap-3">
-                <span className="text-sm font-semibold">
-                  Durasi Membaca ({stats.bucket_granularity})
-                </span>
+              <div className="flex flex-wrap items-center gap-3">
+                <div>
+                  <span className="text-sm font-semibold">Durasi Membaca</span>
+                  <span
+                    className="ml-2 text-xs"
+                    style={{ color: "var(--hr-text-faint)" }}
+                  >
+                    {formatGranularityId(stats.bucket_granularity)}
+                  </span>
+                </div>
                 <div className="hr-segment">
                   <button
                     type="button"
@@ -385,7 +412,7 @@ export function StatsDashboard({
                     data-active={chartType === "area"}
                   >
                     <Activity className="h-3.5 w-3.5" />
-                    <span>Area</span>
+                    <span>Garis</span>
                   </button>
                 </div>
               </div>
@@ -394,16 +421,18 @@ export function StatsDashboard({
                 style={{ color: "var(--hr-text-muted)" }}
               >
                 7 hari terakhir:{" "}
-                {formatDurationCompact(stats.last_7_days_seconds)}
+                <strong>
+                  {formatDurationCompact(stats.last_7_days_seconds)}
+                </strong>
               </span>
             </div>
 
             {stats.chart_points.length === 0 ? (
               <div
-                className="py-10 text-center text-xs"
+                className="hr-card-inset rounded-xl py-10 text-center text-xs"
                 style={{ color: "var(--hr-text-faint)" }}
               >
-                Belum ada sesi membaca pada rentang ini.
+                Belum ada sesi membaca pada rentang waktu ini.
               </div>
             ) : (
               <div className="w-full overflow-x-auto">
@@ -547,11 +576,11 @@ export function StatsDashboard({
             )}
           </div>
 
-          {/* 52-Week Activity Heatmap */}
+          {/* 52-Week Activity Calendar + Subtle Intensity Legend */}
           <div className="hr-card rounded-2xl p-5">
-            <div className="mb-4 flex items-center justify-between">
+            <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
               <span className="text-sm font-semibold">
-                Aktivitas Membaca (52 Minggu Terakhir)
+                Kalender Membaca (1 Tahun Terakhir)
               </span>
               <span
                 className="text-xs tabular-nums"
@@ -584,9 +613,24 @@ export function StatsDashboard({
                 </div>
               ))}
             </div>
+
+            <div
+              className="mt-2.5 flex items-center justify-end gap-1.5 text-[10.5px]"
+              style={{ color: "var(--hr-text-faint)" }}
+            >
+              <span>Sedikit</span>
+              {HEATMAP_COLORS.map((color, idx) => (
+                <span
+                  key={idx}
+                  className="h-2.5 w-2.5 rounded-[3px]"
+                  style={{ backgroundColor: color }}
+                />
+              ))}
+              <span>Banyak</span>
+            </div>
           </div>
 
-          {/* Top 10 Books Leaderboard */}
+          {/* Top Books Leaderboard */}
           <div className="hr-card rounded-2xl p-5">
             <div className="mb-3.5 flex items-center gap-2 text-sm font-semibold">
               <Award className="h-4 w-4" style={{ color: "var(--hr-amber)" }} />
@@ -595,7 +639,7 @@ export function StatsDashboard({
 
             {stats.top_books.length === 0 ? (
               <div
-                className="py-4 text-xs"
+                className="hr-card-inset rounded-xl p-4 text-xs"
                 style={{ color: "var(--hr-text-faint)" }}
               >
                 Mulai membaca buku untuk melihat peringkat waktu baca Anda.
@@ -607,26 +651,44 @@ export function StatsDashboard({
                     key={item.book_id}
                     type="button"
                     onClick={() => onOpenBook(item.book_id)}
-                    className="flex w-full items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-left text-xs transition-colors hover:bg-[var(--hr-hover)]"
-                    style={{ backgroundColor: "var(--hr-bg)" }}
+                    className="hr-card-inset flex w-full items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-left text-xs transition-colors hover:bg-[var(--hr-hover)]"
                   >
-                    <div className="flex min-w-0 items-center gap-3">
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
                       <span
-                        className="w-6 text-center text-xs font-semibold tabular-nums"
+                        className="w-6 shrink-0 text-center text-xs font-semibold tabular-nums"
                         style={{ color: "var(--hr-text-muted)" }}
                       >
                         #{idx + 1}
                       </span>
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <div className="truncate text-[13px] font-medium">
                           {item.title}
                         </div>
-                        <div
-                          className="mt-0.5 truncate text-[11px] tabular-nums"
-                          style={{ color: "var(--hr-text-faint)" }}
-                        >
-                          {item.author || "Unknown Author"} •{" "}
-                          {item.percentage.toFixed(1)}%
+                        <div className="mt-1 flex items-center gap-2.5">
+                          <span
+                            className="truncate text-[11px]"
+                            style={{ color: "var(--hr-text-faint)" }}
+                          >
+                            {item.author || "Penulis tidak diketahui"}
+                          </span>
+                          <div
+                            className="hidden h-1 w-20 overflow-hidden rounded-full sm:block"
+                            style={{ backgroundColor: "var(--hr-surface)" }}
+                          >
+                            <div
+                              className="h-full rounded-full"
+                              style={{
+                                width: `${Math.min(100, Math.max(0, item.percentage))}%`,
+                                backgroundColor: "var(--hr-text-muted)",
+                              }}
+                            />
+                          </div>
+                          <span
+                            className="shrink-0 text-[11px] tabular-nums"
+                            style={{ color: "var(--hr-text-faint)" }}
+                          >
+                            {item.percentage.toFixed(0)}%
+                          </span>
                         </div>
                       </div>
                     </div>

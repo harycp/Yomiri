@@ -618,16 +618,21 @@ export function OpdsCatalogWorkspace({
               </label>
             </div>
 
-            <label className="flex cursor-pointer items-center gap-2.5 text-[12px]">
-              <input
-                type="checkbox"
-                checked={formLocal}
-                onChange={(e) => setFormLocal(e.target.checked)}
-              />
+            <div className="flex items-center justify-between gap-3 text-[12px]">
               <span style={{ color: "var(--hr-text-muted)" }}>
-                Izinkan alamat jaringan lokal (untuk server Calibre / NAS)
+                Izinkan jaringan lokal (untuk server Calibre / NAS)
               </span>
-            </label>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={formLocal}
+                aria-label="Izinkan jaringan lokal"
+                onClick={() => setFormLocal((v) => !v)}
+                className="hr-switch"
+              >
+                <span className="hr-switch-thumb" />
+              </button>
+            </div>
 
             <div className="flex justify-end gap-2 pt-2">
               <button

@@ -2,6 +2,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Copy, Download, X } from "lucide-react";
 import { saveBinaryExport } from "../../lib/tauri";
 
+const SMALL_ANT_MARK_PATH =
+  "M3 0L3 1L4 1L4 0ZM5 2L5 1L4 1L4 2ZM5 4L11 4L11 2L5 2ZM1 6L3 6L3 5L1 5ZM7 6L7 9L6 9L6 8L5 8L5 5L4 5L4 6L3 6L3 7L4 7L4 9L2 9L2 10L4 10L4 11L12 11L12 10L14 10L14 9L12 9L12 7L13 7L13 6L12 6L12 5L11 5L11 8L10 8L10 9L9 9L9 6L10 6L10 5L6 5L6 6ZM2 11L2 10L1 10L1 11ZM1 12L1 11L0 11L0 12ZM5 12L5 13L11 13L11 12ZM6 15L10 15L10 14L6 14ZM12 1L13 1L13 0L12 0ZM11 2L12 2L12 1L11 1ZM15 5L13 5L13 6L15 6ZM14 11L15 11L15 10L14 10ZM15 12L16 12L16 11L15 11Z";
+
 export interface QuoteCardData {
   quote: string;
   noteContent?: string;
@@ -314,19 +317,25 @@ export function QuoteCardModal({
 
     ctx.fillStyle = tpl.muted;
     ctx.font = "400 18px Inter, 'Segoe UI', sans-serif";
-    const metaParts = [data.bookAuthor || "Unknown Author"];
+    const metaParts = [data.bookAuthor || "Penulis tidak diketahui"];
     if (data.chapterTitle) metaParts.push(data.chapterTitle.slice(0, 28));
     if (showProgress && typeof data.percentage === "number") {
       metaParts.push(`${data.percentage.toFixed(1)}%`);
     }
     ctx.fillText(metaParts.join(" · "), textStartX, footY + 40);
 
-    // Brand signature
+    // Brand signature (Pixel Ant mark + haread)
     ctx.fillStyle = tpl.accent;
     ctx.font = "italic 600 18px Georgia, serif";
     const sig = "haread";
     const sigW = ctx.measureText(sig).width;
-    ctx.fillText(sig, pad + cw - 48 - sigW, footY + 40);
+    const sigX = pad + cw - 48 - sigW;
+    ctx.fillText(sig, sigX, footY + 40);
+    ctx.save();
+    ctx.translate(sigX - 24, footY + 25);
+    ctx.scale(1.12, 1.12);
+    ctx.fill(new Path2D(SMALL_ANT_MARK_PATH), "evenodd");
+    ctx.restore();
 
     return canvas;
   };
@@ -373,7 +382,7 @@ export function QuoteCardModal({
       noteSvg = `<rect x="${pad + 48}" y="${noteStartY - 10}" width="3" height="${barH}" fill="${tpl.accent}" />\n  ${noteTextEls}`;
     }
 
-    const metaParts = [data.bookAuthor || "Unknown Author"];
+    const metaParts = [data.bookAuthor || "Penulis tidak diketahui"];
     if (data.chapterTitle) metaParts.push(data.chapterTitle.slice(0, 28));
     if (showProgress && typeof data.percentage === "number") {
       metaParts.push(`${data.percentage.toFixed(1)}%`);
@@ -410,6 +419,9 @@ export function QuoteCardModal({
   ${coverSvg}
   <text x="${textStartX}" y="${footY + 12}" fill="${tpl.text}" font-family="Inter, sans-serif" font-weight="600" font-size="22">${escapeXml(data.bookTitle.slice(0, 48))}</text>
   <text x="${textStartX}" y="${footY + 40}" fill="${tpl.muted}" font-family="Inter, sans-serif" font-size="18">${escapeXml(metaParts.join(" · "))}</text>
+  <g transform="translate(${pad + cw - 126}, ${footY + 25}) scale(1.12)">
+    <path fill="${tpl.accent}" fill-rule="evenodd" d="${SMALL_ANT_MARK_PATH}" />
+  </g>
   <text x="${pad + cw - 48}" y="${footY + 40}" text-anchor="end" fill="${tpl.accent}" font-family="Georgia, serif" font-style="italic" font-weight="600" font-size="18">haread</text>
 </svg>`;
   };
@@ -585,7 +597,7 @@ export function QuoteCardModal({
                         className="truncate text-[10px] tabular-nums"
                         style={{ color: tpl.muted }}
                       >
-                        {data.bookAuthor || "Unknown Author"}
+                        {data.bookAuthor || "Penulis tidak diketahui"}
                         {showProgress && typeof data.percentage === "number"
                           ? ` · ${data.percentage.toFixed(1)}%`
                           : ""}
@@ -593,14 +605,27 @@ export function QuoteCardModal({
                     </div>
                   </div>
                   <span
-                    className="ml-2 shrink-0 text-xs font-semibold italic"
+                    className="ml-2 inline-flex shrink-0 items-center gap-1.5 text-xs font-semibold italic"
                     style={{
                       fontFamily:
                         '"Iowan Old Style", "Palatino Linotype", Georgia, serif',
                       color: tpl.accent,
                     }}
                   >
-                    haread
+                    <svg
+                      viewBox="0 0 16 16"
+                      width="13"
+                      height="13"
+                      aria-hidden="true"
+                      style={{ shapeRendering: "crispEdges" }}
+                    >
+                      <path
+                        fill="currentColor"
+                        fillRule="evenodd"
+                        d={SMALL_ANT_MARK_PATH}
+                      />
+                    </svg>
+                    <span>haread</span>
                   </span>
                 </div>
               </div>
@@ -654,7 +679,7 @@ export function QuoteCardModal({
                 >
                   Rasio aspek
                 </div>
-                <div className="hr-segment grid w-full grid-cols-4">
+                <div className="hr-segment-full">
                   {(["1:1", "4:5", "16:9", "auto"] as AspectRatioId[]).map(
                     (r) => (
                       <button
@@ -673,33 +698,48 @@ export function QuoteCardModal({
 
               <div className="space-y-2.5">
                 {data.noteContent?.trim() && (
-                  <label className="flex cursor-pointer items-center justify-between text-xs">
+                  <div className="flex items-center justify-between gap-3 text-xs">
                     <span>Sertakan catatan pribadi</span>
-                    <input
-                      type="checkbox"
-                      checked={showNote}
-                      onChange={(e) => setShowNote(e.target.checked)}
-                    />
-                  </label>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={showNote}
+                      aria-label="Sertakan catatan pribadi"
+                      onClick={() => setShowNote((v) => !v)}
+                      className="hr-switch"
+                    >
+                      <span className="hr-switch-thumb" />
+                    </button>
+                  </div>
                 )}
                 {coverAsset && (
-                  <label className="flex cursor-pointer items-center justify-between text-xs">
+                  <div className="flex items-center justify-between gap-3 text-xs">
                     <span>Tampilkan sampul buku</span>
-                    <input
-                      type="checkbox"
-                      checked={showCover}
-                      onChange={(e) => setShowCover(e.target.checked)}
-                    />
-                  </label>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={showCover}
+                      aria-label="Tampilkan sampul buku"
+                      onClick={() => setShowCover((v) => !v)}
+                      className="hr-switch"
+                    >
+                      <span className="hr-switch-thumb" />
+                    </button>
+                  </div>
                 )}
-                <label className="flex cursor-pointer items-center justify-between text-xs">
+                <div className="flex items-center justify-between gap-3 text-xs">
                   <span>Tampilkan progres (%)</span>
-                  <input
-                    type="checkbox"
-                    checked={showProgress}
-                    onChange={(e) => setShowProgress(e.target.checked)}
-                  />
-                </label>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={showProgress}
+                    aria-label="Tampilkan progres"
+                    onClick={() => setShowProgress((v) => !v)}
+                    className="hr-switch"
+                  >
+                    <span className="hr-switch-thumb" />
+                  </button>
+                </div>
                 <div className="flex items-center justify-between pt-1">
                   <span style={{ color: "var(--hr-text-muted)" }}>
                     Resolusi PNG

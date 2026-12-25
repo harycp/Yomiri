@@ -351,25 +351,35 @@ export function OcrPopoverControl({
               </div>
 
               {/* Layer toggles */}
-              <div className="hr-card-inset space-y-2 p-3">
-                <label className="flex cursor-pointer items-center justify-between gap-3 text-[12px]">
+              <div className="hr-card-inset space-y-2.5 p-3">
+                <div className="flex items-center justify-between gap-3 text-[12px]">
                   <span>Aktifkan teks yang bisa dipilih</span>
-                  <input
-                    type="checkbox"
-                    checked={showTextLayer}
-                    onChange={(e) => onToggleTextLayer(e.target.checked)}
-                  />
-                </label>
-                <label className="flex cursor-pointer items-center justify-between gap-3 text-[12px]">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={showTextLayer}
+                    aria-label="Aktifkan teks yang bisa dipilih"
+                    onClick={() => onToggleTextLayer(!showTextLayer)}
+                    className="hr-switch"
+                  >
+                    <span className="hr-switch-thumb" />
+                  </button>
+                </div>
+                <div className="flex items-center justify-between gap-3 text-[12px]">
                   <span style={{ color: "var(--hr-text-muted)" }}>
                     Tampilkan garis bantu kata
                   </span>
-                  <input
-                    type="checkbox"
-                    checked={showBoxes}
-                    onChange={(e) => onToggleBoxes(e.target.checked)}
-                  />
-                </label>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={showBoxes}
+                    aria-label="Tampilkan garis bantu kata"
+                    onClick={() => onToggleBoxes(!showBoxes)}
+                    className="hr-switch"
+                  >
+                    <span className="hr-switch-thumb" />
+                  </button>
+                </div>
               </div>
 
               {/* Batch progress */}

@@ -358,9 +358,9 @@ export function NoteEditorDrawer({
           <div className="hr-segment">
             {(
               [
-                { id: "text", label: "Teks" },
-                { id: "markdown", label: "Markdown" },
-                { id: "html", label: "HTML" },
+                { id: "text", label: "Biasa" },
+                { id: "markdown", label: "Format rapi" },
+                { id: "html", label: "Lanjutan" },
               ] as { id: NoteContentFormat; label: string }[]
             ).map((opt) => (
               <button
@@ -407,9 +407,9 @@ export function NoteEditorDrawer({
             rows={7}
             placeholder={
               format === "markdown"
-                ? "Tulis catatan dalam Markdown…"
+                ? "Tulis catatan dengan format rapi (tebal, miring, daftar)…"
                 : format === "html"
-                  ? "Tulis catatan HTML…"
+                  ? "Tulis catatan dengan format lanjutan…"
                   : "Tulis catatan Anda… (Ctrl+Enter simpan)"
             }
             className="hr-input w-full resize-y p-3 text-[13px] leading-relaxed"

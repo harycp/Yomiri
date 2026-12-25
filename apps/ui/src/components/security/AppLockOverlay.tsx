@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
-import { Delete, Lock } from "lucide-react";
+import { Delete } from "lucide-react";
 import { type AppLockMode, verifyAppLockSecret } from "../../lib/tauri";
+import { useHareadStore } from "../../store/useHareadStore";
+import { BrandMark } from "../brand/BrandMark";
 
 interface AppLockOverlayProps {
   mode: AppLockMode;
@@ -8,6 +10,7 @@ interface AppLockOverlayProps {
 }
 
 export function AppLockOverlay({ mode, onUnlocked }: AppLockOverlayProps) {
+  const theme = useHareadStore((s) => s.theme);
   const [input, setInput] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
@@ -72,13 +75,12 @@ export function AppLockOverlay({ mode, onUnlocked }: AppLockOverlayProps) {
     >
       <div className="hr-card flex w-full max-w-sm flex-col items-center rounded-2xl p-7 text-center">
         <div
-          className="mb-3 flex h-11 w-11 items-center justify-center rounded-full"
+          className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl"
           style={{
             backgroundColor: "var(--hr-bg)",
-            color: "var(--hr-text-muted)",
           }}
         >
-          <Lock className="h-5 w-5" />
+          <BrandMark theme={theme} size={34} />
         </div>
 
         <div

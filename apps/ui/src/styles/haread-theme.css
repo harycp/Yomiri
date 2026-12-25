@@ -187,88 +187,77 @@ body,
 }
 
 /* ============================================================================
-   Tactile Matte Paper Book Framing & Subtle Spine Crease (Quiet Ivory)
+   Quiet Ivory Startup Intro Screen (SplashIntro)
    ============================================================================ */
 
-.hr-paper-book-frame {
-    position: relative;
-    border-radius: 3px;
-    box-shadow:
-        -1px 0 0 rgba(0, 0, 0, 0.06),
-        -4px 0 0 -1px color-mix(in srgb, var(--hr-reader-bg, var(--hr-bg)) 92%, var(--hr-text)),
-        -5px 0 0 -1px rgba(0, 0, 0, 0.08),
-        1px 0 0 rgba(0, 0, 0, 0.06),
-        4px 0 0 -1px color-mix(in srgb, var(--hr-reader-bg, var(--hr-bg)) 92%, var(--hr-text)),
-        5px 0 0 -1px rgba(0, 0, 0, 0.08),
-        0 10px 28px rgba(0, 0, 0, 0.12);
+@keyframes hr-splash-rise {
+    from {
+        opacity: 0;
+        transform: translateY(10px) scale(0.92);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
 }
 
-[data-theme="obsidian_dark"] .hr-paper-book-frame {
-    box-shadow:
-        -1px 0 0 rgba(255, 255, 255, 0.05),
-        -4px 0 0 -1px rgba(255, 255, 255, 0.025),
-        -5px 0 0 -1px rgba(0, 0, 0, 0.45),
-        1px 0 0 rgba(255, 255, 255, 0.05),
-        4px 0 0 -1px rgba(255, 255, 255, 0.025),
-        5px 0 0 -1px rgba(0, 0, 0, 0.45),
-        0 16px 38px rgba(0, 0, 0, 0.45);
+@keyframes hr-splash-text {
+    from {
+        opacity: 0;
+        transform: translateY(6px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
 }
 
-.hr-paper-grain {
-    pointer-events: none;
-    background-image: radial-gradient(
-            rgba(120, 100, 75, 0.06) 0.5px,
-            transparent 0.5px
-        ),
-        radial-gradient(rgba(90, 75, 55, 0.04) 0.5px, transparent 0.5px);
-    background-size: 5px 5px, 7px 7px;
-    background-position: 0 0, 2px 3px;
+@keyframes hr-splash-sweep {
+    0% {
+        width: 0%;
+        opacity: 0.45;
+    }
+    70% {
+        width: 84%;
+        opacity: 0.9;
+    }
+    100% {
+        width: 100%;
+        opacity: 1;
+    }
 }
 
-.hr-paper-spine-double {
-    pointer-events: none;
-    background: linear-gradient(
-        to right,
-        transparent 0%,
-        rgba(38, 30, 20, 0.045) 36%,
-        rgba(38, 30, 20, 0.13) 49%,
-        rgba(255, 255, 255, 0.22) 50%,
-        rgba(38, 30, 20, 0.13) 51%,
-        rgba(38, 30, 20, 0.045) 64%,
-        transparent 100%
-    );
+.hr-splash-mark {
+    animation: hr-splash-rise 460ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-[data-theme="obsidian_dark"] .hr-paper-spine-double {
-    background: linear-gradient(
-        to right,
-        transparent 0%,
-        rgba(0, 0, 0, 0.14) 36%,
-        rgba(0, 0, 0, 0.48) 49%,
-        rgba(255, 255, 255, 0.05) 50%,
-        rgba(0, 0, 0, 0.48) 51%,
-        rgba(0, 0, 0, 0.14) 64%,
-        transparent 100%
-    );
+.hr-splash-wordmark {
+    animation: hr-splash-text 420ms cubic-bezier(0.22, 1, 0.36, 1) 110ms both;
 }
 
-.hr-paper-spine-single {
-    pointer-events: none;
-    background: linear-gradient(
-        to right,
-        rgba(38, 30, 20, 0.09) 0%,
-        rgba(38, 30, 20, 0.025) 14px,
-        transparent 40px
-    );
+.hr-splash-tagline {
+    animation: hr-splash-text 420ms cubic-bezier(0.22, 1, 0.36, 1) 200ms both;
 }
 
-[data-theme="obsidian_dark"] .hr-paper-spine-single {
-    background: linear-gradient(
-        to right,
-        rgba(0, 0, 0, 0.36) 0%,
-        rgba(0, 0, 0, 0.1) 16px,
-        transparent 42px
-    );
+.hr-splash-bar-wrap {
+    animation: hr-fade-in 320ms ease 240ms both;
+}
+
+.hr-splash-bar-fill {
+    animation: hr-splash-sweep 1100ms cubic-bezier(0.4, 0, 0.2, 1) 180ms both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .hr-splash-mark,
+    .hr-splash-wordmark,
+    .hr-splash-tagline,
+    .hr-splash-bar-wrap,
+    .hr-splash-bar-fill {
+        animation: none;
+    }
+    .hr-splash-bar-fill {
+        width: 100%;
+    }
 }
 
 .font-mono-hr {
@@ -649,17 +638,24 @@ body,
     gap: 12px;
     width: 100%;
     height: 40px;
-    padding: 0 16px;
+    padding: 0 14px 0 18px;
     border: 0;
     border-radius: 0 999px 999px 0;
     background: transparent;
     color: var(--hr-text-muted);
-    font-size: 14px;
+    font-size: 13.5px;
+    line-height: 1.45;
+    white-space: nowrap;
+    overflow: hidden;
     text-align: left;
     cursor: pointer;
     transition:
         background-color 120ms ease,
         color 120ms ease;
+}
+
+.hr-nav-item > svg {
+    flex-shrink: 0;
 }
 
 .hr-nav-item:hover {
@@ -816,6 +812,58 @@ input[type="checkbox"]:checked::after {
     padding: 3px;
     border-radius: 10px;
     background: var(--hr-bg);
+}
+
+.hr-segment-full {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 10px;
+    background: var(--hr-bg);
+}
+
+.hr-segment-full > .hr-segment-btn {
+    flex: 1 1 0%;
+    min-width: 0;
+    padding: 0 6px;
+    white-space: nowrap;
+}
+
+/* Quiet Ivory tactile toggle switch */
+.hr-switch {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    width: 34px;
+    height: 20px;
+    padding: 2px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--hr-border);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 150ms ease;
+}
+
+.hr-switch[aria-checked="true"] {
+    background: var(--hr-accent);
+}
+
+.hr-switch-thumb {
+    width: 16px;
+    height: 16px;
+    border-radius: 999px;
+    background: var(--hr-elevated);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+    transform: translateX(0);
+    transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hr-switch[aria-checked="true"] .hr-switch-thumb {
+    background: var(--hr-accent-fg);
+    transform: translateX(14px);
 }
 
 .hr-segment-btn {

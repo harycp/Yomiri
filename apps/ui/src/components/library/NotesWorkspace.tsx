@@ -306,16 +306,16 @@ export function NotesWorkspace({
                 void syncObsidianNow(selectedBookId || null)
                   .then((rep) =>
                     onStatus(
-                      `Disimpan ke folder Markdown: ${rep.files_written} berkas (${rep.notes_exported} catatan).`,
+                      `Disimpan ke folder catatan: ${rep.files_written} berkas (${rep.notes_exported} catatan).`,
                     ),
                   )
                   .catch((err) => onStatus(String(err)));
               }}
               className="hr-pill-btn"
-              title="Ekspor catatan ke folder Markdown / Obsidian"
+              title="Simpan catatan ke folder catatan lokal (Obsidian)"
             >
               <FolderSync className="h-3.5 w-3.5" />
-              <span>Markdown</span>
+              <span>Obsidian</span>
             </button>
             <button
               type="button"
@@ -380,16 +380,21 @@ export function NotesWorkspace({
                 )}
               </div>
               {!selectedBookId && (
-                <label className="ml-1 flex cursor-pointer items-center gap-2 text-xs">
-                  <input
-                    type="checkbox"
-                    checked={bundleZip}
-                    onChange={(e) => setBundleZip(e.target.checked)}
-                  />
+                <div className="ml-1 flex items-center gap-2 text-xs">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={bundleZip}
+                    aria-label="Satukan ZIP per buku"
+                    onClick={() => setBundleZip((v) => !v)}
+                    className="hr-switch"
+                  >
+                    <span className="hr-switch-thumb" />
+                  </button>
                   <span style={{ color: "var(--hr-text-muted)" }}>
-                    Bundel ZIP per buku
+                    Satukan ZIP per buku
                   </span>
-                </label>
+                </div>
               )}
             </div>
             <button
@@ -720,9 +725,9 @@ export function NotesWorkspace({
                             void navigator.clipboard.writeText(
                               formatNoteAsMarkdown(note, book),
                             );
-                            onStatus("Catatan disalin sebagai Markdown.");
+                            onStatus("Catatan disalin.");
                           }}
-                          title="Salin sebagai Markdown"
+                          title="Salin catatan"
                           className="hr-icon-btn"
                           style={{ width: 28, height: 28 }}
                         >

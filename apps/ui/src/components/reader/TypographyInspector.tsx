@@ -1,24 +1,24 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   AlignJustify,
   AlignLeft,
-  Bold,
+  ChevronDown,
   ChevronRight,
   Columns2,
   FileText,
-  Italic,
   Minus,
   Plus,
   RotateCcw,
   ScrollText,
   Sparkles,
+  Sun,
   Trash2,
   Upload,
   Volume2,
   Zap,
 } from "lucide-react";
 import { paperSound } from "../../lib/paperAudio";
-import { PAPER_PRESET_THEMES } from "../../lib/readingAids";
+import { findPaperPreset, PAPER_PRESET_THEMES } from "../../lib/readingAids";
 import type {
   AppTheme,
   BookStyleOverride,
@@ -52,7 +52,7 @@ interface TypographyInspectorProps {
   onClose?: () => void;
 }
 
-type InspectorTab = "theme" | "layout" | "aids" | "rules";
+type InspectorTab = "appearance" | "page" | "aids";
 
 const BUILTIN_FONTS = [
   { label: "Literata Serif", value: "Literata, Georgia, Cambria, serif" },
@@ -65,6 +65,62 @@ const APP_THEMES: { id: AppTheme; label: string; bg: string; fg: string }[] = [
   { id: "obsidian_dark", label: "Obsidian", bg: "#18181a", fg: "#ececef" },
   { id: "paper_light", label: "Paper", bg: "#f6f6f4", fg: "#1c1c1e" },
   { id: "warm_sepia", label: "Sepia", bg: "#f3ede2", fg: "#2c241d" },
+];
+
+/** 6 most-loved paper presets shown up front; remaining presets expand on demand. */
+const QUICK_PRESET_IDS = [
+  "paper_soft",
+  "parchment",
+  "sage_eye",
+  "eink_warm",
+  "charcoal",
+  "midnight_ink",
+];
+
+interface ComfortPreset {
+  id: "compact" | "comfortable" | "airy";
+  label: string;
+  hint: string;
+  patch: Partial<ReaderTypography>;
+}
+
+const COMFORT_PRESETS: ComfortPreset[] = [
+  {
+    id: "compact",
+    label: "Ringkas",
+    hint: "Lebih padat",
+    patch: {
+      line_height: 1.55,
+      paragraph_spacing_px: 10,
+      margin_horizontal_px: 44,
+      margin_vertical_px: 28,
+      letter_spacing_px: 0,
+    },
+  },
+  {
+    id: "comfortable",
+    label: "Nyaman",
+    hint: "Standar buku",
+    patch: {
+      line_height: 1.8,
+      paragraph_spacing_px: 16,
+      margin_horizontal_px: 72,
+      margin_vertical_px: 44,
+      letter_spacing_px: 0,
+    },
+  },
+  {
+    id: "airy",
+    label: "Lega",
+    hint: "Ekstra lapang",
+    patch: {
+      line_height: 2.05,
+      paragraph_spacing_px: 22,
+      margin_horizontal_px: 104,
+      margin_vertical_px: 56,
+      letter_spacing_px: 0.2,
+    },
+  },
 ];
 
 const WORD_GROUP_PALETTE = [
@@ -89,6 +145,29 @@ const RULE_HIGHLIGHT_SWATCHES = [
   "#FDEBD0",
 ];
 
+function ToggleSwitch({
+  checked,
+  onChange,
+  label,
+}: {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  label: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      onClick={() => onChange(!checked)}
+      className="hr-switch"
+    >
+      <span className="hr-switch-thumb" />
+    </button>
+  );
+}
+
 export function TypographyInspector({
   bookId,
   theme,
@@ -110,7 +189,15 @@ export function TypographyInspector({
   mobileSheet = false,
   onClose,
 }: TypographyInspectorProps) {
-  const [tab, setTab] = useState<InspectorTab>("theme");
+  const [tab, setTab] = useState<InspectorTab>("appearance");
+  const [showAllPresets, setShowAllPresets] = useState(() =>
+    Boolean(
+      typography.preset_theme &&
+        !QUICK_PRESET_IDS.includes(typography.preset_theme),
+    ),
+  );
+  const [showFineLayout, setShowFineLayout] = useState(false);
+
   const [ruleName, setRuleName] = useState("");
   const [rulePattern, setRulePattern] = useState("");
   const [ruleReplacement, setRuleReplacement] = useState("");
@@ -136,6 +223,57 @@ export function TypographyInspector({
       value: `'${f.family_name}', serif`,
     })),
   ];
+
+  const quickPresets = useMemo(
+    () =>
+      QUICK_PRESET_IDS.map((id) =>
+        PAPER_PRESET_THEMES.find((p) => p.id === id),
+      ).filter((p): p is (typeof PAPER_PRESET_THEMES)[number] => Boolean(p)),
+    [],
+  );
+
+  // Resolve current visual paper bg/fg so color pickers match the active theme
+  const activeColorPreview = useMemo(() => {
+    if (typography.custom_bg_hex || typography.custom_fg_hex) {
+      return {
+        bg: typography.custom_bg_hex || "#f6f6f4",
+        fg: typography.custom_fg_hex || "#1c1c1e",
+      };
+    }
+    const preset = findPaperPreset(typography.preset_theme);
+    if (preset) return { bg: preset.bg, fg: preset.fg };
+    const base = APP_THEMES.find((t) => t.id === theme) ?? APP_THEMES[1];
+    return { bg: base.bg, fg: base.fg };
+  }, [
+    theme,
+    typography.custom_bg_hex,
+    typography.custom_fg_hex,
+    typography.preset_theme,
+  ]);
+
+  const activeComfortId = useMemo(() => {
+    for (const p of COMFORT_PRESETS) {
+      const lhMatch =
+        Math.abs((typography.line_height ?? 1.8) - (p.patch.line_height ?? 1.8)) <
+        0.04;
+      const gapMatch =
+        Math.abs(
+          (typography.paragraph_spacing_px ?? 16) -
+            (p.patch.paragraph_spacing_px ?? 16),
+        ) <= 2;
+      const mxMatch =
+        Math.abs(
+          (typography.margin_horizontal_px ?? 72) -
+            (p.patch.margin_horizontal_px ?? 72),
+        ) <= 6;
+      if (lhMatch && gapMatch && mxMatch) return p.id;
+    }
+    return null;
+  }, [
+    typography.line_height,
+    typography.margin_horizontal_px,
+    typography.paragraph_spacing_px,
+  ]);
 
   const handleAddWordGroup = () => {
     const parsedWords = wgWords
@@ -210,12 +348,14 @@ export function TypographyInspector({
     setRuleReplacement("");
   };
 
+  const isScrollMode = typography.view_mode === "scroll";
+
   return (
     <aside
       className={
         mobileSheet
-          ? "hr-sheet-up hr-safe-bottom flex max-h-[78vh] w-full flex-col overflow-hidden rounded-t-2xl border-t text-xs"
-          : "flex w-80 shrink-0 flex-col border-l text-xs"
+          ? "hr-sheet-up hr-safe-bottom flex max-h-[80vh] w-full flex-col overflow-hidden rounded-t-2xl border-t text-xs"
+          : "flex w-[328px] shrink-0 flex-col border-l text-xs"
       }
       style={{
         backgroundColor: mobileSheet ? "var(--hr-elevated)" : "var(--hr-surface)",
@@ -243,25 +383,26 @@ export function TypographyInspector({
           </div>
         </div>
       )}
-      {/* Per-Book Style Override Header */}
+
+      {/* Per-Book Scope Toggle Header */}
       <div
-        className="flex h-11 items-center justify-between border-b px-4"
+        className="flex h-11 shrink-0 items-center justify-between border-b px-4"
         style={{ borderColor: "var(--hr-border-subtle)" }}
       >
-        <label className="flex cursor-pointer items-center gap-2 text-xs font-medium">
-          <input
-            type="checkbox"
+        <div className="flex items-center gap-2.5">
+          <ToggleSwitch
             checked={perBookEnabled}
-            onChange={(e) => onTogglePerBookOverride(e.target.checked)}
+            onChange={onTogglePerBookOverride}
+            label="Gaya khusus buku ini"
           />
-          <span>Gaya khusus buku ini</span>
-        </label>
+          <span className="text-xs font-medium">Khusus buku ini</span>
+        </div>
         {perBookEnabled && (
           <button
             type="button"
             onClick={onResetBookOverride}
-            title="Kembalikan ke gaya global"
-            className="hr-btn-ghost h-7 px-2.5 text-[11px]"
+            title="Kembalikan ke pengaturan global"
+            className="hr-btn-ghost h-7 px-2 text-[11px]"
           >
             <RotateCcw className="h-3 w-3" />
             <span>Reset</span>
@@ -269,22 +410,21 @@ export function TypographyInspector({
         )}
       </div>
 
-      {/* 4 Segment Tabs */}
-      <div className="px-3.5 pt-3 pb-1">
-        <div className="hr-segment grid w-full grid-cols-4">
+      {/* 3 Crisp Single-Word Tabs — Never wraps */}
+      <div className="shrink-0 px-4 pt-3 pb-1">
+        <div className="hr-segment-full">
           {(
             [
-              { id: "theme", label: "Tema" },
-              { id: "layout", label: "Tata letak" },
+              { id: "appearance", label: "Tampilan" },
+              { id: "page", label: "Halaman" },
               { id: "aids", label: "Bantu" },
-              { id: "rules", label: "Aturan" },
             ] as { id: InspectorTab; label: string }[]
           ).map((t) => (
             <button
               key={t.id}
               type="button"
               onClick={() => setTab(t.id)}
-              className="hr-segment-btn px-1 text-[11px]"
+              className="hr-segment-btn text-[12px]"
               data-active={tab === t.id}
             >
               {t.label}
@@ -293,58 +433,80 @@ export function TypographyInspector({
         </div>
       </div>
 
-      <div className="flex flex-1 flex-col gap-5 overflow-y-auto p-4">
-        {tab === "theme" && (
+      <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
+        {/* ======================== TAB 1: TAMPILAN ======================== */}
+        {tab === "appearance" && (
           <>
-            {/* Workspace Theme */}
-            <div>
-              <div
-                className="mb-2 text-xs font-medium"
-                style={{ color: "var(--hr-text-muted)" }}
-              >
-                Tema ruang kerja
+            {/* Quick Font Size Stepper — #1 Most Frequent Reader Action */}
+            <div className="hr-card-inset space-y-2.5 rounded-2xl p-3">
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onPatchTypography({
+                      font_size_px: Math.max(12, typography.font_size_px - 1),
+                    })
+                  }
+                  disabled={typography.font_size_px <= 12}
+                  title="Perkecil huruf"
+                  className="flex h-9 flex-1 items-center justify-center gap-1 rounded-xl text-sm font-medium transition-colors hover:bg-[var(--hr-hover)] disabled:opacity-35"
+                  style={{ backgroundColor: "var(--hr-surface)" }}
+                >
+                  <Minus className="h-3.5 w-3.5" />
+                  <span className="text-xs">A</span>
+                </button>
+                <div className="min-w-[54px] text-center">
+                  <div className="text-[13px] font-semibold tabular-nums">
+                    {Math.round(typography.font_size_px)} px
+                  </div>
+                  <div
+                    className="text-[10px]"
+                    style={{ color: "var(--hr-text-faint)" }}
+                  >
+                    Ukuran
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onPatchTypography({
+                      font_size_px: Math.min(36, typography.font_size_px + 1),
+                    })
+                  }
+                  disabled={typography.font_size_px >= 36}
+                  title="Perbesar huruf"
+                  className="flex h-9 flex-1 items-center justify-center gap-1 rounded-xl text-sm font-medium transition-colors hover:bg-[var(--hr-hover)] disabled:opacity-35"
+                  style={{ backgroundColor: "var(--hr-surface)" }}
+                >
+                  <span className="text-[15px]">A</span>
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
               </div>
-              <div className="grid grid-cols-3 gap-2">
-                {APP_THEMES.map((t) => {
-                  const active = theme === t.id && !typography.preset_theme;
-                  return (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => {
-                        onChangeTheme(t.id);
-                        onPatchTypography({
-                          preset_theme: "",
-                          custom_bg_hex: "",
-                          custom_fg_hex: "",
-                        });
-                      }}
-                      className="rounded-xl py-2 text-xs font-medium transition-all"
-                      style={{
-                        backgroundColor: t.bg,
-                        color: t.fg,
-                        boxShadow: active
-                          ? "0 0 0 2px var(--hr-surface), 0 0 0 3.5px var(--hr-text)"
-                          : "inset 0 0 0 1px rgba(128,128,128,0.22)",
-                      }}
-                    >
-                      {t.label}
-                    </button>
-                  );
-                })}
-              </div>
+              <input
+                type="range"
+                min={12}
+                max={36}
+                step={1}
+                value={typography.font_size_px}
+                onChange={(e) =>
+                  onPatchTypography({ font_size_px: Number(e.target.value) })
+                }
+                className="w-full"
+              />
             </div>
 
-            {/* 20 Curated Eye-Care Paper Presets */}
-            <div>
-              <div className="mb-2 flex items-center justify-between">
+            {/* Primary Themes + Curated Quick Paper Swatches */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
                 <span
                   className="text-xs font-medium"
                   style={{ color: "var(--hr-text-muted)" }}
                 >
-                  Preset kertas baca
+                  Warna kertas
                 </span>
-                {typography.preset_theme && (
+                {(typography.preset_theme ||
+                  typography.custom_bg_hex ||
+                  typography.custom_fg_hex) && (
                   <button
                     type="button"
                     onClick={() =>
@@ -361,8 +523,43 @@ export function TypographyInspector({
                   </button>
                 )}
               </div>
-              <div className="grid grid-cols-4 gap-2">
-                {PAPER_PRESET_THEMES.map((preset) => {
+
+              <div className="grid grid-cols-3 gap-2">
+                {APP_THEMES.map((t) => {
+                  const active =
+                    theme === t.id &&
+                    !typography.preset_theme &&
+                    !typography.custom_bg_hex;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => {
+                        onChangeTheme(t.id);
+                        onPatchTypography({
+                          preset_theme: "",
+                          custom_bg_hex: "",
+                          custom_fg_hex: "",
+                        });
+                      }}
+                      className="rounded-xl py-2.5 text-xs font-medium transition-all"
+                      style={{
+                        backgroundColor: t.bg,
+                        color: t.fg,
+                        boxShadow: active
+                          ? "0 0 0 2px var(--hr-surface), 0 0 0 3.5px var(--hr-text)"
+                          : "inset 0 0 0 1px rgba(128,128,128,0.22)",
+                      }}
+                    >
+                      {t.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* 6 Curated Paper Swatches */}
+              <div className="flex items-center justify-between gap-1.5 pt-0.5">
+                {quickPresets.map((preset) => {
                   const active = typography.preset_theme === preset.id;
                   return (
                     <button
@@ -376,67 +573,120 @@ export function TypographyInspector({
                           custom_fg_hex: "",
                         })
                       }
-                      className="flex flex-col items-center justify-center rounded-xl py-2 text-[11px] font-semibold transition-all"
+                      className="flex h-8 flex-1 items-center justify-center rounded-full text-[11px] font-semibold transition-all"
                       style={{
                         backgroundColor: preset.bg,
                         color: preset.fg,
                         boxShadow: active
                           ? "0 0 0 2px var(--hr-surface), 0 0 0 3.5px var(--hr-text)"
-                          : "inset 0 0 0 1px rgba(128,128,128,0.22)",
+                          : "inset 0 0 0 1px rgba(128,128,128,0.25)",
                       }}
                     >
-                      <span>Aa</span>
+                      Aa
                     </button>
                   );
                 })}
               </div>
+
+              {/* Progressive disclosure for all 20 paper tones + custom hex */}
+              <button
+                type="button"
+                onClick={() => setShowAllPresets((v) => !v)}
+                className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-[11px] transition-colors hover:bg-[var(--hr-hover)]"
+                style={{ color: "var(--hr-text-muted)" }}
+              >
+                <span>
+                  {showAllPresets
+                    ? "Sembunyikan pilihan warna lain"
+                    : "Lihat semua 20 warna kertas & warna kustom"}
+                </span>
+                <ChevronDown
+                  className={`h-3.5 w-3.5 transition-transform ${showAllPresets ? "rotate-180" : ""}`}
+                />
+              </button>
+
+              {showAllPresets && (
+                <div className="hr-card-inset space-y-3 rounded-2xl p-3">
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {PAPER_PRESET_THEMES.map((preset) => {
+                      const active = typography.preset_theme === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          title={preset.name}
+                          onClick={() =>
+                            onPatchTypography({
+                              preset_theme: preset.id,
+                              custom_bg_hex: "",
+                              custom_fg_hex: "",
+                            })
+                          }
+                          className="flex items-center justify-center rounded-xl py-1.5 text-[11px] font-semibold transition-all"
+                          style={{
+                            backgroundColor: preset.bg,
+                            color: preset.fg,
+                            boxShadow: active
+                              ? "0 0 0 2px var(--hr-bg), 0 0 0 3.5px var(--hr-text)"
+                              : "inset 0 0 0 1px rgba(128,128,128,0.22)",
+                          }}
+                        >
+                          Aa
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <label
+                      className="flex cursor-pointer items-center justify-between rounded-xl px-2.5 py-1.5 text-xs"
+                      style={{ backgroundColor: "var(--hr-surface)" }}
+                    >
+                      <span style={{ color: "var(--hr-text-muted)" }}>
+                        Latar
+                      </span>
+                      <input
+                        type="color"
+                        value={activeColorPreview.bg}
+                        onChange={(e) =>
+                          onPatchTypography({
+                            custom_bg_hex: e.target.value,
+                            preset_theme: "",
+                          })
+                        }
+                        className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0"
+                      />
+                    </label>
+                    <label
+                      className="flex cursor-pointer items-center justify-between rounded-xl px-2.5 py-1.5 text-xs"
+                      style={{ backgroundColor: "var(--hr-surface)" }}
+                    >
+                      <span style={{ color: "var(--hr-text-muted)" }}>
+                        Teks
+                      </span>
+                      <input
+                        type="color"
+                        value={activeColorPreview.fg}
+                        onChange={(e) =>
+                          onPatchTypography({
+                            custom_fg_hex: e.target.value,
+                            preset_theme: "",
+                          })
+                        }
+                        className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0"
+                      />
+                    </label>
+                  </div>
+                </div>
+              )}
             </div>
 
-            {/* Custom Background & Text Colors */}
-            <div className="grid grid-cols-2 gap-2.5">
-              <label className="hr-card-inset flex cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-xs">
-                <span style={{ color: "var(--hr-text-muted)" }}>Latar</span>
-                <input
-                  type="color"
-                  value={typography.custom_bg_hex || "#18181a"}
-                  onChange={(e) =>
-                    onPatchTypography({
-                      custom_bg_hex: e.target.value,
-                      preset_theme: "",
-                    })
-                  }
-                  className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0"
-                />
-              </label>
-              <label className="hr-card-inset flex cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-xs">
-                <span style={{ color: "var(--hr-text-muted)" }}>Teks</span>
-                <input
-                  type="color"
-                  value={typography.custom_fg_hex || "#ececef"}
-                  onChange={(e) =>
-                    onPatchTypography({
-                      custom_fg_hex: e.target.value,
-                      preset_theme: "",
-                    })
-                  }
-                  className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0"
-                />
-              </label>
-            </div>
-
-            {/* Brightness Dimmer */}
-            <div>
-              <div className="mb-1.5 flex items-center justify-between">
-                <span
-                  className="text-xs font-medium"
-                  style={{ color: "var(--hr-text-muted)" }}
-                >
-                  Kecerahan halaman
-                </span>
-                <span className="text-xs font-medium tabular-nums">
-                  {Math.round((typography.brightness ?? 1) * 100)}%
-                </span>
-              </div>
+            {/* Brightness */}
+            <div className="hr-card-inset flex items-center gap-2.5 rounded-2xl px-3 py-2.5">
+              <Sun
+                className="h-3.5 w-3.5 shrink-0"
+                style={{ color: "var(--hr-text-muted)" }}
+              />
               <input
                 type="range"
                 min={0.35}
@@ -446,238 +696,55 @@ export function TypographyInspector({
                 onChange={(e) =>
                   onPatchTypography({ brightness: Number(e.target.value) })
                 }
-                className="w-full"
+                aria-label="Kecerahan halaman"
+                className="flex-1"
               />
-            </div>
-
-            {/* Per-Book Custom CSS (Collapsible) */}
-            <details
-              open={Boolean(bookOverride?.custom_css?.trim())}
-              className="hr-card-inset group rounded-xl p-3"
-            >
-              <summary className="flex cursor-pointer list-none items-center gap-1.5 text-xs font-medium">
-                <ChevronRight className="h-3.5 w-3.5 transition-transform group-open:rotate-90" />
-                <span style={{ color: "var(--hr-text-muted)" }}>
-                  CSS kustom buku ini
-                </span>
-              </summary>
-              <textarea
-                rows={4}
-                value={bookOverride?.custom_css ?? ""}
-                onChange={(e) => onUpdateBookCustomCss(e.target.value)}
-                placeholder=".hr-book-scope p { text-indent: 1.5em; }"
-                className="hr-input font-mono-hr mt-2.5 w-full p-2.5 text-[11px]"
-              />
-            </details>
-          </>
-        )}
-
-        {tab === "layout" && (
-          <>
-            {/* View Mode */}
-            <div>
-              <div
-                className="mb-2 text-xs font-medium"
+              <span
+                className="w-9 text-right text-[11px] font-medium tabular-nums"
                 style={{ color: "var(--hr-text-muted)" }}
               >
-                Mode tata letak
+                {Math.round((typography.brightness ?? 1) * 100)}%
+              </span>
+            </div>
+
+            {/* Font Family & Quick Text Style Pills */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span
+                  className="text-xs font-medium"
+                  style={{ color: "var(--hr-text-muted)" }}
+                >
+                  Jenis huruf
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void onImportCustomFont()}
+                  className="hr-btn-ghost h-6 px-2 text-[11px]"
+                >
+                  <Upload className="h-3 w-3" />
+                  <span>Impor</span>
+                </button>
               </div>
-              <div className="hr-segment grid w-full grid-cols-3">
-                {(
-                  [
-                    {
-                      id: "single",
-                      label: "Tunggal",
-                      icon: <FileText className="h-3.5 w-3.5" />,
-                    },
-                    {
-                      id: "double",
-                      label: "Dua",
-                      icon: <Columns2 className="h-3.5 w-3.5" />,
-                    },
-                    {
-                      id: "scroll",
-                      label: "Gulir",
-                      icon: <ScrollText className="h-3.5 w-3.5" />,
-                    },
-                  ] as {
-                    id: ReaderViewMode;
-                    label: string;
-                    icon: React.ReactNode;
-                  }[]
-                ).map((mode) => (
-                  <button
-                    key={mode.id}
-                    type="button"
-                    onClick={() => onPatchTypography({ view_mode: mode.id })}
-                    className="hr-segment-btn"
-                    data-active={typography.view_mode === mode.id}
-                  >
-                    {mode.icon}
-                    <span>{mode.label}</span>
-                  </button>
+              <select
+                value={
+                  allFonts.some((f) => f.value === typography.font_family)
+                    ? typography.font_family
+                    : BUILTIN_FONTS[0].value
+                }
+                onChange={(e) =>
+                  onPatchTypography({ font_family: e.target.value })
+                }
+                className="hr-select h-9 w-full px-3 text-xs"
+                style={{ backgroundColor: "var(--hr-bg)" }}
+              >
+                {allFonts.map((f) => (
+                  <option key={f.label} value={f.value}>
+                    {f.label}
+                  </option>
                 ))}
-              </div>
-            </div>
+              </select>
 
-            {/* Page Turn Animation & Tactile Paper Sound */}
-            <div className="space-y-3 border-t pt-3" style={{ borderColor: "var(--hr-border-subtle)" }}>
-              <div>
-                <div
-                  className="mb-2 text-xs font-medium"
-                  style={{ color: "var(--hr-text-muted)" }}
-                >
-                  Animasi balik halaman
-                </div>
-                <div className="hr-segment grid w-full grid-cols-3">
-                  {(
-                    [
-                      { id: "curl", label: "Gulung" },
-                      { id: "slide", label: "Geser" },
-                      { id: "none", label: "Mati" },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => onPatchTypography({ page_turn_mode: opt.id })}
-                      className="hr-segment-btn"
-                      data-active={(typography.page_turn_mode ?? "curl") === opt.id}
-                    >
-                      <span>{opt.label}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <label className="flex cursor-pointer items-center gap-2 text-xs">
-                <input
-                  type="checkbox"
-                  checked={typography.paper_texture ?? true}
-                  onChange={(e) =>
-                    onPatchTypography({ paper_texture: e.target.checked })
-                  }
-                />
-                <span>Nuansa kertas &amp; punggung buku</span>
-              </label>
-
-              <div className="space-y-2">
-                <label className="flex cursor-pointer items-center gap-2 text-xs">
-                  <input
-                    type="checkbox"
-                    checked={typography.page_turn_sound ?? true}
-                    onChange={(e) => {
-                      const next = e.target.checked;
-                      onPatchTypography({ page_turn_sound: next });
-                      if (next) {
-                        paperSound.playTurn({
-                          direction: "forward",
-                          volume: typography.page_turn_sound_volume ?? 0.55,
-                        });
-                      }
-                    }}
-                  />
-                  <Volume2
-                    className="h-3.5 w-3.5"
-                    style={{ color: "var(--hr-text-muted)" }}
-                  />
-                  <span>Suara membalik halaman</span>
-                </label>
-
-                {(typography.page_turn_sound ?? true) && (
-                  <div className="pl-6">
-                    <div className="mb-1 flex justify-between text-[11px]">
-                      <span style={{ color: "var(--hr-text-muted)" }}>
-                        Volume suara kertas
-                      </span>
-                      <span className="tabular-nums">
-                        {Math.round((typography.page_turn_sound_volume ?? 0.55) * 100)}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.1}
-                      max={1}
-                      step={0.05}
-                      value={typography.page_turn_sound_volume ?? 0.55}
-                      onChange={(e) =>
-                        onPatchTypography({
-                          page_turn_sound_volume: Number(e.target.value),
-                        })
-                      }
-                      onPointerUp={(e) =>
-                        paperSound.playTurn({
-                          direction: "forward",
-                          volume: Number((e.target as HTMLInputElement).value),
-                        })
-                      }
-                      className="w-full"
-                    />
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Font Family + Fallback + Local Custom Font Import */}
-            <div className="space-y-3">
-              <div>
-                <div className="mb-1.5 flex items-center justify-between">
-                  <span
-                    className="text-xs font-medium"
-                    style={{ color: "var(--hr-text-muted)" }}
-                  >
-                    Jenis huruf utama
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => void onImportCustomFont()}
-                    className="hr-btn-ghost h-6 px-2 text-[11px]"
-                  >
-                    <Upload className="h-3 w-3" />
-                    <span>Impor font</span>
-                  </button>
-                </div>
-                <select
-                  value={typography.font_family}
-                  onChange={(e) =>
-                    onPatchTypography({ font_family: e.target.value })
-                  }
-                  className="hr-select h-9 w-full px-3 text-xs"
-                  style={{ backgroundColor: "var(--hr-bg)" }}
-                >
-                  {allFonts.map((f) => (
-                    <option key={f.label} value={f.value}>
-                      {f.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <div
-                  className="mb-1.5 text-xs font-medium"
-                  style={{ color: "var(--hr-text-muted)" }}
-                >
-                  Font cadangan
-                </div>
-                <select
-                  value={typography.sub_font_family ?? ""}
-                  onChange={(e) =>
-                    onPatchTypography({ sub_font_family: e.target.value })
-                  }
-                  className="hr-select h-9 w-full px-3 text-xs"
-                  style={{ backgroundColor: "var(--hr-bg)" }}
-                >
-                  <option value="">Otomatis (Default Sistem)</option>
-                  {allFonts.map((f) => (
-                    <option key={`sub-${f.label}`} value={f.value}>
-                      {f.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="grid grid-cols-3 gap-1.5 pt-0.5">
+              <div className="grid grid-cols-3 gap-1.5">
                 <button
                   type="button"
                   onClick={() =>
@@ -691,7 +758,7 @@ export function TypographyInspector({
                       : "var(--hr-bg)",
                   }}
                 >
-                  <Bold className="h-3.5 w-3.5" />
+                  <span className="font-bold">B</span>
                   <span>Tebal</span>
                 </button>
                 <button
@@ -707,7 +774,7 @@ export function TypographyInspector({
                       : "var(--hr-bg)",
                   }}
                 >
-                  <Italic className="h-3.5 w-3.5" />
+                  <span className="font-serif text-[13px] italic">I</span>
                   <span>Miring</span>
                 </button>
                 <button
@@ -725,263 +792,523 @@ export function TypographyInspector({
                       : "var(--hr-bg)",
                   }}
                 >
-                  Indentasi
+                  <span>Indentasi</span>
                 </button>
-              </div>
-            </div>
-
-            {/* Font Size */}
-            <div>
-              <div className="mb-1.5 flex items-center justify-between">
-                <span
-                  className="text-xs font-medium"
-                  style={{ color: "var(--hr-text-muted)" }}
-                >
-                  Ukuran huruf
-                </span>
-                <span className="text-xs font-medium tabular-nums">
-                  {Math.round(typography.font_size_px)} px
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    onPatchTypography({
-                      font_size_px: Math.max(12, typography.font_size_px - 1),
-                    })
-                  }
-                  className="hr-icon-btn"
-                  style={{
-                    width: 28,
-                    height: 28,
-                    backgroundColor: "var(--hr-bg)",
-                  }}
-                >
-                  <Minus className="h-3.5 w-3.5" />
-                </button>
-                <input
-                  type="range"
-                  min={12}
-                  max={36}
-                  step={1}
-                  value={typography.font_size_px}
-                  onChange={(e) =>
-                    onPatchTypography({ font_size_px: Number(e.target.value) })
-                  }
-                  className="flex-1"
-                />
-                <button
-                  type="button"
-                  onClick={() =>
-                    onPatchTypography({
-                      font_size_px: Math.min(36, typography.font_size_px + 1),
-                    })
-                  }
-                  className="hr-icon-btn"
-                  style={{
-                    width: 28,
-                    height: 28,
-                    backgroundColor: "var(--hr-bg)",
-                  }}
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-
-            {/* Sliders */}
-            <div className="space-y-3">
-              <div>
-                <div className="mb-1 flex justify-between text-xs">
-                  <span style={{ color: "var(--hr-text-muted)" }}>
-                    Spasi baris
-                  </span>
-                  <span className="tabular-nums">
-                    {typography.line_height.toFixed(2)}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={1.2}
-                  max={2.4}
-                  step={0.05}
-                  value={typography.line_height}
-                  onChange={(e) =>
-                    onPatchTypography({ line_height: Number(e.target.value) })
-                  }
-                  className="w-full"
-                />
-              </div>
-
-              <div>
-                <div className="mb-1 flex justify-between text-xs">
-                  <span style={{ color: "var(--hr-text-muted)" }}>
-                    Spasi huruf
-                  </span>
-                  <span className="tabular-nums">
-                    {typography.letter_spacing_px.toFixed(1)} px
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={-1}
-                  max={4}
-                  step={0.2}
-                  value={typography.letter_spacing_px}
-                  onChange={(e) =>
-                    onPatchTypography({
-                      letter_spacing_px: Number(e.target.value),
-                    })
-                  }
-                  className="w-full"
-                />
-              </div>
-
-              <div>
-                <div className="mb-1 flex justify-between text-xs">
-                  <span style={{ color: "var(--hr-text-muted)" }}>
-                    Jarak paragraf
-                  </span>
-                  <span className="tabular-nums">
-                    {Math.round(typography.paragraph_spacing_px)} px
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={4}
-                  max={36}
-                  step={2}
-                  value={typography.paragraph_spacing_px}
-                  onChange={(e) =>
-                    onPatchTypography({
-                      paragraph_spacing_px: Number(e.target.value),
-                    })
-                  }
-                  className="w-full"
-                />
-              </div>
-
-              <div>
-                <div className="mb-1 flex justify-between text-xs">
-                  <span style={{ color: "var(--hr-text-muted)" }}>
-                    Margin samping
-                  </span>
-                  <span className="tabular-nums">
-                    {Math.round(typography.margin_horizontal_px)} px
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={16}
-                  max={140}
-                  step={4}
-                  value={typography.margin_horizontal_px}
-                  onChange={(e) =>
-                    onPatchTypography({
-                      margin_horizontal_px: Number(e.target.value),
-                    })
-                  }
-                  className="w-full"
-                />
-              </div>
-
-              <div>
-                <div className="mb-1 flex justify-between text-xs">
-                  <span style={{ color: "var(--hr-text-muted)" }}>
-                    Margin atas & bawah
-                  </span>
-                  <span className="tabular-nums">
-                    {Math.round(typography.margin_vertical_px)} px
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={12}
-                  max={100}
-                  step={4}
-                  value={typography.margin_vertical_px}
-                  onChange={(e) =>
-                    onPatchTypography({
-                      margin_vertical_px: Number(e.target.value),
-                    })
-                  }
-                  className="w-full"
-                />
-              </div>
-
-              {typography.view_mode === "double" && (
-                <div>
-                  <div className="mb-1 flex justify-between text-xs">
-                    <span style={{ color: "var(--hr-text-muted)" }}>
-                      Jarak antar kolom
-                    </span>
-                    <span className="tabular-nums">
-                      {Math.round(typography.page_gap_px)} px
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={24}
-                    max={80}
-                    step={4}
-                    value={typography.page_gap_px}
-                    onChange={(e) =>
-                      onPatchTypography({
-                        page_gap_px: Number(e.target.value),
-                      })
-                    }
-                    className="w-full"
-                  />
-                </div>
-              )}
-            </div>
-
-            {/* Alignment & Direction */}
-            <div className="space-y-2">
-              <div className="hr-segment grid w-full grid-cols-2">
-                <button
-                  type="button"
-                  onClick={() => onPatchTypography({ text_align: "left" })}
-                  className="hr-segment-btn"
-                  data-active={typography.text_align === "left"}
-                >
-                  <AlignLeft className="h-3.5 w-3.5" />
-                  <span>Rata kiri</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onPatchTypography({ text_align: "justify" })}
-                  className="hr-segment-btn"
-                  data-active={typography.text_align === "justify"}
-                >
-                  <AlignJustify className="h-3.5 w-3.5" />
-                  <span>Rata kanan-kiri</span>
-                </button>
-              </div>
-              <div className="hr-segment grid w-full grid-cols-3">
-                {(
-                  [
-                    { id: "ltr", label: "LTR" },
-                    { id: "rtl", label: "RTL" },
-                    { id: "verticalrl", label: "Vertikal" },
-                  ] as { id: WritingDirection; label: string }[]
-                ).map((dir) => (
-                  <button
-                    key={dir.id}
-                    type="button"
-                    onClick={() => onPatchTypography({ direction: dir.id })}
-                    className="hr-segment-btn"
-                    data-active={typography.direction === dir.id}
-                  >
-                    {dir.label}
-                  </button>
-                ))}
               </div>
             </div>
           </>
         )}
 
+        {/* ======================== TAB 2: HALAMAN ======================== */}
+        {tab === "page" && (
+          <>
+            {/* 1-Click Reading Comfort Presets (Replaces slider fatigue!) */}
+            <div>
+              <div
+                className="mb-2 text-xs font-medium"
+                style={{ color: "var(--hr-text-muted)" }}
+              >
+                Kenyamanan baca
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {COMFORT_PRESETS.map((preset) => {
+                  const active = activeComfortId === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => onPatchTypography(preset.patch)}
+                      className="flex flex-col items-center rounded-2xl px-2 py-2.5 text-center transition-all"
+                      style={{
+                        backgroundColor: active
+                          ? "var(--hr-selected)"
+                          : "var(--hr-bg)",
+                        boxShadow: active
+                          ? "inset 0 0 0 1.5px var(--hr-text)"
+                          : "inset 0 0 0 1px var(--hr-border-subtle)",
+                      }}
+                    >
+                      <span className="text-xs font-semibold">
+                        {preset.label}
+                      </span>
+                      <span
+                        className="mt-0.5 text-[10px]"
+                        style={{ color: "var(--hr-text-faint)" }}
+                      >
+                        {preset.hint}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Layout Mode, Alignment, Page Turn & Sound grouped cleanly */}
+            <div className="hr-card-inset space-y-3.5 rounded-2xl p-3.5">
+              <div>
+                <div
+                  className="mb-1.5 text-[11px] font-medium"
+                  style={{ color: "var(--hr-text-muted)" }}
+                >
+                  Mode halaman
+                </div>
+                <div
+                  className="hr-segment-full"
+                  style={{ backgroundColor: "var(--hr-surface)" }}
+                >
+                  {(
+                    [
+                      {
+                        id: "single",
+                        label: "Tunggal",
+                        icon: <FileText className="h-3.5 w-3.5" />,
+                      },
+                      {
+                        id: "double",
+                        label: "Dua",
+                        icon: <Columns2 className="h-3.5 w-3.5" />,
+                      },
+                      {
+                        id: "scroll",
+                        label: "Gulir",
+                        icon: <ScrollText className="h-3.5 w-3.5" />,
+                      },
+                    ] as {
+                      id: ReaderViewMode;
+                      label: string;
+                      icon: React.ReactNode;
+                    }[]
+                  ).map((mode) => (
+                    <button
+                      key={mode.id}
+                      type="button"
+                      onClick={() => onPatchTypography({ view_mode: mode.id })}
+                      className="hr-segment-btn text-[11px]"
+                      data-active={typography.view_mode === mode.id}
+                    >
+                      {mode.icon}
+                      <span>{mode.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div
+                  className="mb-1.5 text-[11px] font-medium"
+                  style={{ color: "var(--hr-text-muted)" }}
+                >
+                  Perataan teks
+                </div>
+                <div
+                  className="hr-segment-full"
+                  style={{ backgroundColor: "var(--hr-surface)" }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onPatchTypography({ text_align: "left" })}
+                    className="hr-segment-btn text-[11px]"
+                    data-active={typography.text_align === "left"}
+                  >
+                    <AlignLeft className="h-3.5 w-3.5" />
+                    <span>Rata kiri</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onPatchTypography({ text_align: "justify" })}
+                    className="hr-segment-btn text-[11px]"
+                    data-active={typography.text_align === "justify"}
+                  >
+                    <AlignJustify className="h-3.5 w-3.5" />
+                    <span>Rata kanan-kiri</span>
+                  </button>
+                </div>
+              </div>
+
+              {!isScrollMode && (
+                <>
+                  <div
+                    className="border-t pt-3"
+                    style={{ borderColor: "var(--hr-border-subtle)" }}
+                  >
+                    <div
+                      className="mb-1.5 text-[11px] font-medium"
+                      style={{ color: "var(--hr-text-muted)" }}
+                    >
+                      Animasi balik halaman
+                    </div>
+                    <div
+                      className="hr-segment-full"
+                      style={{ backgroundColor: "var(--hr-surface)" }}
+                    >
+                      {(
+                        [
+                          { id: "curl", label: "Gulung" },
+                          { id: "slide", label: "Geser" },
+                          { id: "none", label: "Mati" },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            onPatchTypography({ page_turn_mode: opt.id })
+                          }
+                          className="hr-segment-btn text-[11px]"
+                          data-active={
+                            (typography.page_turn_mode ?? "curl") === opt.id
+                          }
+                        >
+                          <span>{opt.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Volume2
+                          className="h-3.5 w-3.5"
+                          style={{ color: "var(--hr-text-muted)" }}
+                        />
+                        <span className="text-xs font-medium">
+                          Suara membalik kertas
+                        </span>
+                      </div>
+                      <ToggleSwitch
+                        checked={typography.page_turn_sound ?? true}
+                        onChange={(next) => {
+                          onPatchTypography({ page_turn_sound: next });
+                          if (next) {
+                            paperSound.playTurn({
+                              direction: "forward",
+                              volume: typography.page_turn_sound_volume ?? 0.55,
+                            });
+                          }
+                        }}
+                        label="Suara membalik kertas"
+                      />
+                    </div>
+
+                    {(typography.page_turn_sound ?? true) && (
+                      <div className="flex items-center gap-2.5 pt-0.5">
+                        <span
+                          className="text-[11px]"
+                          style={{ color: "var(--hr-text-muted)" }}
+                        >
+                          Volume
+                        </span>
+                        <input
+                          type="range"
+                          min={0.1}
+                          max={1}
+                          step={0.05}
+                          value={typography.page_turn_sound_volume ?? 0.55}
+                          onChange={(e) =>
+                            onPatchTypography({
+                              page_turn_sound_volume: Number(e.target.value),
+                            })
+                          }
+                          onPointerUp={(e) =>
+                            paperSound.playTurn({
+                              direction: "forward",
+                              volume: Number(
+                                (e.target as HTMLInputElement).value,
+                              ),
+                            })
+                          }
+                          className="flex-1"
+                        />
+                        <span
+                          className="w-8 text-right text-[11px] tabular-nums"
+                          style={{ color: "var(--hr-text-muted)" }}
+                        >
+                          {Math.round(
+                            (typography.page_turn_sound_volume ?? 0.55) * 100,
+                          )}
+                          %
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+
+            {/* Fine-tuning Sliders — Collapsible so page stays calm & uncluttered */}
+            <div className="hr-card-inset rounded-2xl">
+              <button
+                type="button"
+                onClick={() => setShowFineLayout((v) => !v)}
+                className="flex w-full items-center justify-between px-3.5 py-2.5 text-left"
+              >
+                <div>
+                  <div className="text-xs font-medium">
+                    Sesuaikan detail jarak &amp; margin
+                  </div>
+                  <div
+                    className="text-[10px] tabular-nums"
+                    style={{ color: "var(--hr-text-faint)" }}
+                  >
+                    Baris {typography.line_height.toFixed(2)} · Paragraf{" "}
+                    {Math.round(typography.paragraph_spacing_px)}px · Margin{" "}
+                    {Math.round(typography.margin_horizontal_px)}px
+                  </div>
+                </div>
+                <ChevronDown
+                  className={`h-4 w-4 shrink-0 transition-transform ${showFineLayout ? "rotate-180" : ""}`}
+                  style={{ color: "var(--hr-text-muted)" }}
+                />
+              </button>
+
+              {showFineLayout && (
+                <div
+                  className="space-y-3 border-t px-3.5 pt-3 pb-3.5"
+                  style={{ borderColor: "var(--hr-border-subtle)" }}
+                >
+                  <div>
+                    <div className="mb-1 flex justify-between text-[11px]">
+                      <span style={{ color: "var(--hr-text-muted)" }}>
+                        Spasi baris
+                      </span>
+                      <span className="tabular-nums">
+                        {typography.line_height.toFixed(2)}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={1.2}
+                      max={2.4}
+                      step={0.05}
+                      value={typography.line_height}
+                      onChange={(e) =>
+                        onPatchTypography({
+                          line_height: Number(e.target.value),
+                        })
+                      }
+                      className="w-full"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="mb-1 flex justify-between text-[11px]">
+                      <span style={{ color: "var(--hr-text-muted)" }}>
+                        Jarak paragraf
+                      </span>
+                      <span className="tabular-nums">
+                        {Math.round(typography.paragraph_spacing_px)} px
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={4}
+                      max={36}
+                      step={2}
+                      value={typography.paragraph_spacing_px}
+                      onChange={(e) =>
+                        onPatchTypography({
+                          paragraph_spacing_px: Number(e.target.value),
+                        })
+                      }
+                      className="w-full"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="mb-1 flex justify-between text-[11px]">
+                      <span style={{ color: "var(--hr-text-muted)" }}>
+                        Margin samping
+                      </span>
+                      <span className="tabular-nums">
+                        {Math.round(typography.margin_horizontal_px)} px
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={16}
+                      max={180}
+                      step={4}
+                      value={typography.margin_horizontal_px}
+                      onChange={(e) =>
+                        onPatchTypography({
+                          margin_horizontal_px: Number(e.target.value),
+                        })
+                      }
+                      className="w-full"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="mb-1 flex justify-between text-[11px]">
+                      <span style={{ color: "var(--hr-text-muted)" }}>
+                        Margin atas &amp; bawah
+                      </span>
+                      <span className="tabular-nums">
+                        {Math.round(typography.margin_vertical_px)} px
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={16}
+                      max={100}
+                      step={4}
+                      value={typography.margin_vertical_px}
+                      onChange={(e) =>
+                        onPatchTypography({
+                          margin_vertical_px: Number(e.target.value),
+                        })
+                      }
+                      className="w-full"
+                    />
+                  </div>
+
+                  <div>
+                    <div className="mb-1 flex justify-between text-[11px]">
+                      <span style={{ color: "var(--hr-text-muted)" }}>
+                        Spasi huruf
+                      </span>
+                      <span className="tabular-nums">
+                        {typography.letter_spacing_px.toFixed(1)} px
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-1}
+                      max={4}
+                      step={0.2}
+                      value={typography.letter_spacing_px}
+                      onChange={(e) =>
+                        onPatchTypography({
+                          letter_spacing_px: Number(e.target.value),
+                        })
+                      }
+                      className="w-full"
+                    />
+                  </div>
+
+                  {typography.view_mode === "double" && (
+                    <div>
+                      <div className="mb-1 flex justify-between text-[11px]">
+                        <span style={{ color: "var(--hr-text-muted)" }}>
+                          Jarak antar dua halaman
+                        </span>
+                        <span className="tabular-nums">
+                          {Math.round(typography.page_gap_px)} px
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={24}
+                        max={96}
+                        step={4}
+                        value={typography.page_gap_px}
+                        onChange={(e) =>
+                          onPatchTypography({
+                            page_gap_px: Number(e.target.value),
+                          })
+                        }
+                        className="w-full"
+                      />
+                    </div>
+                  )}
+
+                  <div
+                    className="space-y-2.5 border-t pt-3"
+                    style={{ borderColor: "var(--hr-border-subtle)" }}
+                  >
+                    <div>
+                      <div
+                        className="mb-1 text-[11px] font-medium"
+                        style={{ color: "var(--hr-text-muted)" }}
+                      >
+                        Arah baca
+                      </div>
+                      <div
+                        className="hr-segment-full"
+                        style={{ backgroundColor: "var(--hr-surface)" }}
+                      >
+                        {(
+                          [
+                            { id: "ltr", label: "Kiri → Kanan" },
+                            { id: "rtl", label: "Kanan → Kiri" },
+                            { id: "verticalrl", label: "Vertikal" },
+                          ] as { id: WritingDirection; label: string }[]
+                        ).map((dir) => (
+                          <button
+                            key={dir.id}
+                            type="button"
+                            onClick={() =>
+                              onPatchTypography({ direction: dir.id })
+                            }
+                            className="hr-segment-btn text-[10.5px]"
+                            data-active={typography.direction === dir.id}
+                          >
+                            {dir.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div
+                        className="mb-1 text-[11px] font-medium"
+                        style={{ color: "var(--hr-text-muted)" }}
+                      >
+                        Huruf cadangan
+                      </div>
+                      <select
+                        value={typography.sub_font_family ?? ""}
+                        onChange={(e) =>
+                          onPatchTypography({
+                            sub_font_family: e.target.value,
+                          })
+                        }
+                        className="hr-select h-8 w-full px-2.5 text-xs"
+                        style={{ backgroundColor: "var(--hr-surface)" }}
+                      >
+                        <option value="">Otomatis (Sistem)</option>
+                        {allFonts.map((f) => (
+                          <option key={`sub-${f.label}`} value={f.value}>
+                            {f.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() =>
+                onPatchTypography({
+                  font_family: "Literata, Georgia, Cambria, serif",
+                  sub_font_family: "",
+                  font_size_px: 19,
+                  line_height: 1.8,
+                  letter_spacing_px: 0,
+                  paragraph_spacing_px: 16,
+                  margin_horizontal_px: 72,
+                  margin_vertical_px: 44,
+                  page_gap_px: 56,
+                  text_align: "justify",
+                  direction: "ltr",
+                  paragraph_indent: false,
+                  bold_text: false,
+                  italic_text: false,
+                })
+              }
+              className="hr-btn-ghost w-full justify-center text-[11px]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>Kembalikan standar baca nyaman</span>
+            </button>
+          </>
+        )}
+
+        {/* ======================== TAB 3: BANTU ======================== */}
         {tab === "aids" && (
           <>
             {/* Quick Speed Reading & Auto-Scroll Launchers */}
@@ -1011,8 +1338,8 @@ export function TypographyInspector({
             </div>
 
             {autoScrollActive && (
-              <div>
-                <div className="mb-1 flex justify-between text-xs">
+              <div className="hr-card-inset rounded-2xl p-3">
+                <div className="mb-1 flex justify-between text-[11px]">
                   <span style={{ color: "var(--hr-text-muted)" }}>
                     Kecepatan gulir
                   </span>
@@ -1036,129 +1363,166 @@ export function TypographyInspector({
               </div>
             )}
 
-            {/* Toggle Controls */}
-            <div className="hr-card-inset space-y-3 rounded-xl p-3.5">
-              <label className="flex cursor-pointer items-center justify-between">
-                <span>Bionic Reading</span>
-                <input
-                  type="checkbox"
-                  checked={typography.bionic_reading}
-                  onChange={(e) =>
-                    onPatchTypography({ bionic_reading: e.target.checked })
-                  }
-                />
-              </label>
-
-              <label className="flex cursor-pointer items-center justify-between">
-                <span>Fokus paragraf</span>
-                <input
-                  type="checkbox"
-                  checked={typography.paragraph_focus}
-                  onChange={(e) =>
-                    onPatchTypography({
-                      paragraph_focus: e.target.checked,
-                      ...(e.target.checked
-                        ? {}
-                        : { paragraph_focus_zen_card: false }),
-                    })
-                  }
-                />
-              </label>
-
-              {typography.paragraph_focus && (
-                <label
-                  className="flex cursor-pointer items-center justify-between border-t pt-2.5 pl-2"
-                  style={{
-                    borderColor: "var(--hr-border-subtle)",
-                    color: "var(--hr-text-muted)",
-                  }}
-                >
-                  <span>Mode Kartu Zen</span>
-                  <input
-                    type="checkbox"
-                    checked={Boolean(typography.paragraph_focus_zen_card)}
-                    onChange={(e) =>
-                      onPatchTypography({
-                        paragraph_focus_zen_card: e.target.checked,
-                      })
-                    }
-                  />
-                </label>
-              )}
-
-              <label className="flex cursor-pointer items-center justify-between">
-                <span>Penggaris baca</span>
-                <input
-                  type="checkbox"
-                  checked={typography.reading_ruler}
-                  onChange={(e) =>
-                    onPatchTypography({ reading_ruler: e.target.checked })
-                  }
-                />
-              </label>
-
-              {typography.reading_ruler && (
-                <div
-                  className="space-y-2.5 border-t pt-2.5"
-                  style={{ borderColor: "var(--hr-border-subtle)" }}
-                >
+            {/* Focus Reading Toggles with Plain-Language Descriptions */}
+            <div className="hr-card-inset space-y-3 rounded-2xl p-3.5">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-xs font-medium">Fokus awal kata</div>
                   <div
-                    className="hr-segment grid w-full grid-cols-2"
-                    style={{ backgroundColor: "var(--hr-surface)" }}
+                    className="text-[10.5px]"
+                    style={{ color: "var(--hr-text-faint)" }}
                   >
-                    {(["stepped", "pointer"] as const).map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() =>
-                          onPatchTypography({ reading_ruler_mode: m })
-                        }
-                        className="hr-segment-btn text-[11px]"
-                        data-active={typography.reading_ruler_mode === m}
-                      >
-                        {m === "stepped" ? "Per baris" : "Ikuti kursor"}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="flex items-center gap-2.5 text-[11px]">
-                    <span style={{ color: "var(--hr-text-muted)" }}>
-                      Kegelapan
-                    </span>
-                    <input
-                      type="range"
-                      min={0.15}
-                      max={0.8}
-                      step={0.05}
-                      value={typography.reading_ruler_opacity}
-                      onChange={(e) =>
-                        onPatchTypography({
-                          reading_ruler_opacity: Number(e.target.value),
-                        })
-                      }
-                      className="flex-1"
-                    />
+                    Menebalkan awal kata agar lebih cepat dipindai
                   </div>
                 </div>
-              )}
+                <ToggleSwitch
+                  checked={typography.bionic_reading}
+                  onChange={(next) =>
+                    onPatchTypography({ bionic_reading: next })
+                  }
+                  label="Fokus awal kata"
+                />
+              </div>
+
+              <div
+                className="border-t pt-3"
+                style={{ borderColor: "var(--hr-border-subtle)" }}
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium">Fokus paragraf</div>
+                    <div
+                      className="text-[10.5px]"
+                      style={{ color: "var(--hr-text-faint)" }}
+                    >
+                      Meredupkan paragraf lain di sekitar bacaan
+                    </div>
+                  </div>
+                  <ToggleSwitch
+                    checked={typography.paragraph_focus}
+                    onChange={(next) =>
+                      onPatchTypography({
+                        paragraph_focus: next,
+                        ...(next ? {} : { paragraph_focus_zen_card: false }),
+                      })
+                    }
+                    label="Fokus paragraf"
+                  />
+                </div>
+
+                {typography.paragraph_focus && (
+                  <div
+                    className="mt-2.5 flex items-center justify-between gap-3 rounded-xl px-2.5 py-2"
+                    style={{ backgroundColor: "var(--hr-surface)" }}
+                  >
+                    <span
+                      className="text-[11px]"
+                      style={{ color: "var(--hr-text-muted)" }}
+                    >
+                      Tampilkan sebagai kartu fokus
+                    </span>
+                    <ToggleSwitch
+                      checked={Boolean(typography.paragraph_focus_zen_card)}
+                      onChange={(next) =>
+                        onPatchTypography({ paragraph_focus_zen_card: next })
+                      }
+                      label="Tampilkan sebagai kartu fokus"
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div
+                className="border-t pt-3"
+                style={{ borderColor: "var(--hr-border-subtle)" }}
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium">Penggaris baca</div>
+                    <div
+                      className="text-[10.5px]"
+                      style={{ color: "var(--hr-text-faint)" }}
+                    >
+                      Garis pandu mengikuti baris yang dibaca
+                    </div>
+                  </div>
+                  <ToggleSwitch
+                    checked={typography.reading_ruler}
+                    onChange={(next) =>
+                      onPatchTypography({ reading_ruler: next })
+                    }
+                    label="Penggaris baca"
+                  />
+                </div>
+
+                {typography.reading_ruler && (
+                  <div className="mt-2.5 space-y-2">
+                    <div
+                      className="hr-segment-full"
+                      style={{ backgroundColor: "var(--hr-surface)" }}
+                    >
+                      {(["stepped", "pointer"] as const).map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() =>
+                            onPatchTypography({ reading_ruler_mode: m })
+                          }
+                          className="hr-segment-btn text-[11px]"
+                          data-active={typography.reading_ruler_mode === m}
+                        >
+                          {m === "stepped" ? "Per baris" : "Ikuti kursor"}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-2.5 text-[11px]">
+                      <span style={{ color: "var(--hr-text-muted)" }}>
+                        Kegelapan
+                      </span>
+                      <input
+                        type="range"
+                        min={0.15}
+                        max={0.8}
+                        step={0.05}
+                        value={typography.reading_ruler_opacity}
+                        onChange={(e) =>
+                          onPatchTypography({
+                            reading_ruler_opacity: Number(e.target.value),
+                          })
+                        }
+                        className="flex-1"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
 
-            {/* Semantic Text Coloring */}
-            <div className="hr-card-inset space-y-3 rounded-xl p-3.5">
-              <label className="flex cursor-pointer items-center justify-between font-medium">
-                <span>Pewarnaan semantik teks</span>
-                <input
-                  type="checkbox"
+            {/* Text Category Highlighting */}
+            <div className="hr-card-inset space-y-3 rounded-2xl p-3.5">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-xs font-medium">Sorot jenis teks</div>
+                  <div
+                    className="text-[10.5px]"
+                    style={{ color: "var(--hr-text-faint)" }}
+                  >
+                    Beri warna pada kutipan, angka, atau nama tokoh
+                  </div>
+                </div>
+                <ToggleSwitch
                   checked={typography.text_color.enabled}
-                  onChange={(e) =>
+                  onChange={(next) =>
                     onPatchTypography({
                       text_color: {
                         ...typography.text_color,
-                        enabled: e.target.checked,
+                        enabled: next,
                       },
                     })
                   }
+                  label="Sorot jenis teks"
                 />
-              </label>
+              </div>
 
               {typography.text_color.enabled && (
                 <>
@@ -1168,7 +1532,7 @@ export function TypographyInspector({
                         ["quoted", "Kutipan"],
                         ["bracketed", "Dalam kurung"],
                         ["number", "Angka"],
-                        ["latin", "Kata Latin"],
+                        ["latin", "Kata asing"],
                         ["punctuation", "Tanda baca"],
                         ["symbol", "Simbol"],
                       ] as const
@@ -1203,19 +1567,19 @@ export function TypographyInspector({
                       className="text-[11px] font-medium"
                       style={{ color: "var(--hr-text-muted)" }}
                     >
-                      Grup kata kustom
+                      Kelompok kata khusus
                     </div>
                     <input
                       value={wgLabel}
                       onChange={(e) => setWgLabel(e.target.value)}
-                      placeholder="Label grup (mis. Tokoh)"
+                      placeholder="Label (mis. Nama tokoh)"
                       className="hr-input w-full px-2.5 py-1.5 text-xs"
                       style={{ backgroundColor: "var(--hr-surface)" }}
                     />
                     <input
                       value={wgWords}
                       onChange={(e) => setWgWords(e.target.value)}
-                      placeholder="Kata dipisah koma (Sherlock, Watson)"
+                      placeholder="Pisahkan dengan koma (Laut, Sunu)"
                       className="hr-input w-full px-2.5 py-1.5 text-xs"
                       style={{ backgroundColor: "var(--hr-surface)" }}
                     />
@@ -1300,7 +1664,7 @@ export function TypographyInspector({
                                 height: 24,
                                 color: "var(--hr-red)",
                               }}
-                              title="Hapus grup"
+                              title="Hapus kelompok"
                             >
                               <Trash2 className="h-3 w-3" />
                             </button>
@@ -1313,260 +1677,287 @@ export function TypographyInspector({
               )}
             </div>
 
-            {/* Chinese S2T / T2S Converter & Selection Action */}
-            <div className="space-y-3">
-              <div>
-                <div
-                  className="mb-1.5 text-xs font-medium"
-                  style={{ color: "var(--hr-text-muted)" }}
-                >
-                  Konversi aksara Tionghoa
-                </div>
-                <select
-                  value={typography.zh_convert}
-                  onChange={(e) =>
-                    onPatchTypography({
-                      zh_convert: e.target
-                        .value as ReaderTypography["zh_convert"],
-                    })
-                  }
-                  className="hr-select h-9 w-full px-3 text-xs"
-                  style={{ backgroundColor: "var(--hr-bg)" }}
-                >
-                  <option value="none">Nonaktif</option>
-                  <option value="s2t">Sederhana → Tradisional</option>
-                  <option value="t2s">Tradisional → Sederhana</option>
-                  <option value="s2tw">Sederhana → Taiwan</option>
-                  <option value="s2twp">Sederhana → Taiwan (Frasa)</option>
-                  <option value="s2hk">Sederhana → Hong Kong</option>
-                </select>
-              </div>
-
-              <div>
-                <div
-                  className="mb-1.5 text-xs font-medium"
-                  style={{ color: "var(--hr-text-muted)" }}
-                >
-                  Aksi saat memilih teks
-                </div>
-                <select
-                  value={typography.select_action}
-                  onChange={(e) =>
-                    onPatchTypography({
-                      select_action: e.target
-                        .value as ReaderTypography["select_action"],
-                    })
-                  }
-                  className="hr-select h-9 w-full px-3 text-xs"
-                  style={{ backgroundColor: "var(--hr-bg)" }}
-                >
-                  <option value="popover">Tampilkan menu aksi</option>
-                  <option value="highlight">Langsung sorot kuning</option>
-                  <option value="note">Langsung tulis catatan</option>
-                  <option value="copy">Langsung salin</option>
-                  <option value="search">Langsung cari di web</option>
-                </select>
-              </div>
-            </div>
-          </>
-        )}
-
-        {tab === "rules" && (
-          <>
-            <form
-              onSubmit={(e) => void handleAddRule(e)}
-              className="hr-card-inset space-y-2.5 rounded-xl p-3.5"
-            >
+            {/* Selection Action */}
+            <div>
               <div
-                className="text-xs font-medium"
+                className="mb-1.5 text-xs font-medium"
                 style={{ color: "var(--hr-text-muted)" }}
               >
-                Tambah aturan teks
+                Aksi saat memilih teks
               </div>
-              <input
-                value={ruleName}
-                onChange={(e) => setRuleName(e.target.value)}
-                placeholder="Nama aturan (opsional)"
-                className="hr-input w-full px-2.5 py-1.5 text-xs"
-                style={{ backgroundColor: "var(--hr-surface)" }}
-              />
-              <input
-                value={rulePattern}
-                onChange={(e) => setRulePattern(e.target.value)}
-                placeholder="Kata atau pola Regex…"
-                className="hr-input w-full px-2.5 py-1.5 text-xs"
-                style={{ backgroundColor: "var(--hr-surface)" }}
-              />
-              <div
-                className="hr-segment grid w-full grid-cols-3"
-                style={{ backgroundColor: "var(--hr-surface)" }}
+              <select
+                value={typography.select_action}
+                onChange={(e) =>
+                  onPatchTypography({
+                    select_action: e.target
+                      .value as ReaderTypography["select_action"],
+                  })
+                }
+                className="hr-select h-9 w-full px-3 text-xs"
+                style={{ backgroundColor: "var(--hr-bg)" }}
               >
-                {(["replace", "delete", "highlight"] as const).map((act) => (
-                  <button
-                    key={act}
-                    type="button"
-                    onClick={() => setRuleAction(act)}
-                    className="hr-segment-btn text-[11px]"
-                    data-active={ruleAction === act}
-                  >
-                    {act === "replace"
-                      ? "Ganti"
-                      : act === "delete"
-                        ? "Sembunyi"
-                        : "Sorot"}
-                  </button>
-                ))}
-              </div>
-              {ruleAction === "replace" && (
-                <input
-                  value={ruleReplacement}
-                  onChange={(e) => setRuleReplacement(e.target.value)}
-                  placeholder="Teks pengganti…"
-                  className="hr-input w-full px-2.5 py-1.5 text-xs"
-                  style={{ backgroundColor: "var(--hr-surface)" }}
-                />
-              )}
-              {ruleAction === "highlight" && (
-                <div className="flex items-center justify-between gap-2 pt-0.5">
-                  <div className="flex items-center gap-1.5">
-                    {RULE_HIGHLIGHT_SWATCHES.map((hex) => {
-                      const active = ruleHighlightColor === hex;
-                      return (
-                        <button
-                          key={hex}
-                          type="button"
-                          onClick={() => setRuleHighlightColor(hex)}
-                          title={hex}
-                          className="h-4 w-4 rounded-full transition-transform hover:scale-110"
-                          style={{
-                            backgroundColor: hex,
-                            boxShadow: active
-                              ? "0 0 0 2px var(--hr-bg), 0 0 0 3.5px var(--hr-text)"
-                              : "inset 0 0 0 1px var(--hr-border)",
-                          }}
-                        />
-                      );
-                    })}
-                  </div>
-                  <input
-                    type="color"
-                    value={ruleHighlightColor}
-                    onChange={(e) => setRuleHighlightColor(e.target.value)}
-                    title="Pilih warna kustom"
-                    className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0"
-                  />
-                </div>
-              )}
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px]">
-                <label className="flex cursor-pointer items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    checked={ruleRegex}
-                    onChange={(e) => setRuleRegex(e.target.checked)}
-                  />
-                  <span>Regex</span>
-                </label>
-                <label className="flex cursor-pointer items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    checked={ruleCaseSensitive}
-                    onChange={(e) => setRuleCaseSensitive(e.target.checked)}
-                  />
-                  <span>Peka kapital</span>
-                </label>
-                <label className="flex cursor-pointer items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    checked={ruleBookOnly}
-                    onChange={(e) => setRuleBookOnly(e.target.checked)}
-                  />
-                  <span>Buku ini</span>
-                </label>
-              </div>
-              <button type="submit" className="hr-btn-primary-sm w-full">
-                Simpan Aturan
-              </button>
-            </form>
-
-            <div className="space-y-2">
-              {textRules.length === 0 ? (
-                <div
-                  className="py-6 text-center text-xs"
-                  style={{ color: "var(--hr-text-faint)" }}
-                >
-                  Belum ada aturan teks aktif.
-                </div>
-              ) : (
-                textRules.map((rule) => (
-                  <div
-                    key={rule.id}
-                    className="hr-card-inset flex items-center justify-between gap-2 rounded-xl p-2.5 text-xs"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="checkbox"
-                          checked={rule.enabled}
-                          onChange={(e) =>
-                            void onUpsertTextRule({
-                              ...rule,
-                              enabled: e.target.checked,
-                              updated_at: new Date().toISOString(),
-                            })
-                          }
-                        />
-                        {rule.action === "highlight" && (
-                          <span
-                            className="h-2.5 w-2.5 shrink-0 rounded-full"
-                            style={{
-                              backgroundColor:
-                                rule.highlight_color || "#FEF3CD",
-                              boxShadow: "inset 0 0 0 1px var(--hr-border)",
-                            }}
-                          />
-                        )}
-                        <span className="truncate font-medium">
-                          {rule.name}
-                        </span>
-                        {rule.case_sensitive && (
-                          <span
-                            className="shrink-0 rounded-full px-1.5 py-0.5 text-[10px]"
-                            style={{
-                              backgroundColor: "var(--hr-surface)",
-                              color: "var(--hr-text-muted)",
-                            }}
-                            title="Peka Huruf Kapital"
-                          >
-                            Aa
-                          </span>
-                        )}
-                      </div>
-                      <div
-                        className="mt-1 truncate pl-6 text-[11px]"
-                        style={{ color: "var(--hr-text-faint)" }}
-                      >
-                        {rule.pattern}
-                        {rule.action === "replace"
-                          ? ` → ${rule.replacement}`
-                          : ` [${rule.action}]`}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => void onDeleteTextRule(rule.id)}
-                      className="hr-icon-btn"
-                      style={{
-                        width: 26,
-                        height: 26,
-                        color: "var(--hr-red)",
-                      }}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                ))
-              )}
+                <option value="popover">Tampilkan menu aksi</option>
+                <option value="highlight">Langsung sorot kuning</option>
+                <option value="note">Langsung tulis catatan</option>
+                <option value="copy">Langsung salin</option>
+                <option value="search">Langsung cari di web</option>
+              </select>
             </div>
+
+            {/* Collapsible Power-User Tools — Zero Clutter on Main View */}
+            <details
+              open={textRules.length > 0}
+              className="hr-card-inset group rounded-2xl p-3"
+            >
+              <summary className="flex cursor-pointer list-none items-center justify-between text-xs font-medium">
+                <span className="flex items-center gap-1.5">
+                  <ChevronRight className="h-3.5 w-3.5 transition-transform group-open:rotate-90" />
+                  <span>
+                    Aturan ganti &amp; sorot teks
+                    {textRules.length > 0 ? ` (${textRules.length})` : ""}
+                  </span>
+                </span>
+              </summary>
+
+              <div className="mt-3 space-y-3">
+                <form
+                  onSubmit={(e) => void handleAddRule(e)}
+                  className="space-y-2"
+                >
+                  <input
+                    value={rulePattern}
+                    onChange={(e) => setRulePattern(e.target.value)}
+                    placeholder="Kata yang dicari…"
+                    className="hr-input w-full px-2.5 py-1.5 text-xs"
+                    style={{ backgroundColor: "var(--hr-surface)" }}
+                  />
+                  <div
+                    className="hr-segment-full"
+                    style={{ backgroundColor: "var(--hr-surface)" }}
+                  >
+                    {(["replace", "delete", "highlight"] as const).map(
+                      (act) => (
+                        <button
+                          key={act}
+                          type="button"
+                          onClick={() => setRuleAction(act)}
+                          className="hr-segment-btn text-[11px]"
+                          data-active={ruleAction === act}
+                        >
+                          {act === "replace"
+                            ? "Ganti"
+                            : act === "delete"
+                              ? "Sembunyi"
+                              : "Sorot"}
+                        </button>
+                      ),
+                    )}
+                  </div>
+                  {ruleAction === "replace" && (
+                    <input
+                      value={ruleReplacement}
+                      onChange={(e) => setRuleReplacement(e.target.value)}
+                      placeholder="Ganti menjadi…"
+                      className="hr-input w-full px-2.5 py-1.5 text-xs"
+                      style={{ backgroundColor: "var(--hr-surface)" }}
+                    />
+                  )}
+                  {ruleAction === "highlight" && (
+                    <div className="flex items-center justify-between gap-2 pt-0.5">
+                      <div className="flex items-center gap-1.5">
+                        {RULE_HIGHLIGHT_SWATCHES.map((hex) => {
+                          const active = ruleHighlightColor === hex;
+                          return (
+                            <button
+                              key={hex}
+                              type="button"
+                              onClick={() => setRuleHighlightColor(hex)}
+                              title={hex}
+                              className="h-4 w-4 rounded-full transition-transform hover:scale-110"
+                              style={{
+                                backgroundColor: hex,
+                                boxShadow: active
+                                  ? "0 0 0 2px var(--hr-bg), 0 0 0 3.5px var(--hr-text)"
+                                  : "inset 0 0 0 1px var(--hr-border)",
+                              }}
+                            />
+                          );
+                        })}
+                      </div>
+                      <input
+                        type="color"
+                        value={ruleHighlightColor}
+                        onChange={(e) => setRuleHighlightColor(e.target.value)}
+                        title="Pilih warna kustom"
+                        className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0"
+                      />
+                    </div>
+                  )}
+                  <input
+                    value={ruleName}
+                    onChange={(e) => setRuleName(e.target.value)}
+                    placeholder="Nama aturan (opsional)"
+                    className="hr-input w-full px-2.5 py-1.5 text-xs"
+                    style={{ backgroundColor: "var(--hr-surface)" }}
+                  />
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px]">
+                    <label className="flex cursor-pointer items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={ruleCaseSensitive}
+                        onChange={(e) =>
+                          setRuleCaseSensitive(e.target.checked)
+                        }
+                      />
+                      <span>Peka kapital</span>
+                    </label>
+                    <label className="flex cursor-pointer items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={ruleBookOnly}
+                        onChange={(e) => setRuleBookOnly(e.target.checked)}
+                      />
+                      <span>Buku ini</span>
+                    </label>
+                    <label className="flex cursor-pointer items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={ruleRegex}
+                        onChange={(e) => setRuleRegex(e.target.checked)}
+                      />
+                      <span>Pola lanjutan</span>
+                    </label>
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={!rulePattern.trim()}
+                    className="hr-btn-primary-sm w-full disabled:opacity-45"
+                  >
+                    Simpan aturan
+                  </button>
+                </form>
+
+                {textRules.length > 0 && (
+                  <div className="space-y-1.5">
+                    {textRules.map((rule) => (
+                      <div
+                        key={rule.id}
+                        className="flex items-center justify-between gap-2 rounded-xl p-2 text-xs"
+                        style={{ backgroundColor: "var(--hr-surface)" }}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={rule.enabled}
+                              onChange={(e) =>
+                                void onUpsertTextRule({
+                                  ...rule,
+                                  enabled: e.target.checked,
+                                  updated_at: new Date().toISOString(),
+                                })
+                              }
+                            />
+                            {rule.action === "highlight" && (
+                              <span
+                                className="h-2.5 w-2.5 shrink-0 rounded-full"
+                                style={{
+                                  backgroundColor:
+                                    rule.highlight_color || "#FEF3CD",
+                                  boxShadow: "inset 0 0 0 1px var(--hr-border)",
+                                }}
+                              />
+                            )}
+                            <span className="truncate font-medium">
+                              {rule.name}
+                            </span>
+                          </div>
+                          <div
+                            className="mt-0.5 truncate pl-6 text-[11px]"
+                            style={{ color: "var(--hr-text-faint)" }}
+                          >
+                            {rule.pattern}
+                            {rule.action === "replace"
+                              ? ` → ${rule.replacement}`
+                              : rule.action === "delete"
+                                ? " (sembunyi)"
+                                : " (sorot)"}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void onDeleteTextRule(rule.id)}
+                          className="hr-icon-btn"
+                          style={{
+                            width: 24,
+                            height: 24,
+                            color: "var(--hr-red)",
+                          }}
+                          title="Hapus aturan"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </details>
+
+            <details className="hr-card-inset group rounded-2xl p-3">
+              <summary className="flex cursor-pointer list-none items-center gap-1.5 text-xs font-medium">
+                <ChevronRight className="h-3.5 w-3.5 transition-transform group-open:rotate-90" />
+                <span style={{ color: "var(--hr-text-muted)" }}>
+                  Opsi tambahan (aksara &amp; gaya lanjutan)
+                </span>
+              </summary>
+
+              <div className="mt-3 space-y-3">
+                <div>
+                  <div
+                    className="mb-1 text-[11px] font-medium"
+                    style={{ color: "var(--hr-text-muted)" }}
+                  >
+                    Konversi aksara Tionghoa
+                  </div>
+                  <select
+                    value={typography.zh_convert}
+                    onChange={(e) =>
+                      onPatchTypography({
+                        zh_convert: e.target
+                          .value as ReaderTypography["zh_convert"],
+                      })
+                    }
+                    className="hr-select h-8 w-full px-2.5 text-xs"
+                    style={{ backgroundColor: "var(--hr-surface)" }}
+                  >
+                    <option value="none">Nonaktif</option>
+                    <option value="s2t">Sederhana → Tradisional</option>
+                    <option value="t2s">Tradisional → Sederhana</option>
+                    <option value="s2tw">Sederhana → Taiwan</option>
+                    <option value="s2twp">Sederhana → Taiwan (Frasa)</option>
+                    <option value="s2hk">Sederhana → Hong Kong</option>
+                  </select>
+                </div>
+
+                <div>
+                  <div
+                    className="mb-1 text-[11px] font-medium"
+                    style={{ color: "var(--hr-text-muted)" }}
+                  >
+                    Gaya lanjutan buku ini
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={bookOverride?.custom_css ?? ""}
+                    onChange={(e) => onUpdateBookCustomCss(e.target.value)}
+                    placeholder="Tambahkan aturan gaya khusus untuk buku ini…"
+                    className="hr-input font-mono-hr w-full p-2 text-[11px]"
+                    style={{ backgroundColor: "var(--hr-surface)" }}
+                  />
+                </div>
+              </div>
+            </details>
           </>
         )}
       </div>

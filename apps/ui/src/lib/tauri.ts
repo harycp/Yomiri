@@ -843,14 +843,14 @@ export const DEFAULT_TEXT_COLOR: TextColorConfig = {
 export const DEFAULT_TYPOGRAPHY: ReaderTypography = {
   font_family: "Literata, Georgia, Cambria, serif",
   sub_font_family: "",
-  font_size_px: 18,
-  line_height: 1.75,
+  font_size_px: 19,
+  line_height: 1.8,
   letter_spacing_px: 0,
-  paragraph_spacing_px: 14,
-  margin_horizontal_px: 48,
-  margin_vertical_px: 32,
-  page_gap_px: 40,
-  text_align: "left",
+  paragraph_spacing_px: 16,
+  margin_horizontal_px: 72,
+  margin_vertical_px: 44,
+  page_gap_px: 56,
+  text_align: "justify",
   view_mode: "single",
   direction: "ltr",
   paragraph_indent: false,
@@ -871,6 +871,10 @@ export const DEFAULT_TYPOGRAPHY: ReaderTypography = {
   zh_convert: "none",
   text_color: DEFAULT_TEXT_COLOR,
   select_action: "popover",
+  page_turn_mode: "curl",
+  paper_texture: false,
+  page_turn_sound: true,
+  page_turn_sound_volume: 0.55,
 };
 
 export const DEFAULT_USER_SETTINGS: UserSettings = {

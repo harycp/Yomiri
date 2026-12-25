@@ -33,6 +33,8 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { BrandMark } from "./components/brand/BrandMark";
+import { SplashIntro } from "./components/brand/SplashIntro";
 import { CloudSyncWorkspace } from "./components/cloud/CloudSyncWorkspace";
 import { CommandPalette } from "./components/command/CommandPalette";
 import { BookCard } from "./components/library/BookCard";
@@ -152,7 +154,7 @@ const FOOTER_NAV: { id: NavSection; label: string; icon: React.ReactNode }[] = [
   },
   {
     id: "sync",
-    label: "Cloud & Sinkronisasi",
+    label: "Sinkronisasi",
     icon: <Cloud className="h-[18px] w-[18px]" />,
   },
   {
@@ -356,9 +358,8 @@ export function App() {
     [pendingHdzConflicts, refreshLibrary, resolvingHdz, setStatusMessage],
   );
 
-  useEffect(() => {
-    void bootstrap();
-  }, [bootstrap]);
+  const [appBootReady, setAppBootReady] = useState(false);
+  const [showSplash, setShowSplash] = useState(true);
 
   // Phase 5: App Lock state (startup lock + inactivity auto-lock) & quiet update check
   const [appLockStatus, setAppLockStatus] = useState<AppLockStatus | null>(
@@ -369,15 +370,23 @@ export function App() {
   const updateCheckedRef = useRef(false);
 
   useEffect(() => {
-    void getAppLockStatus()
-      .then((st) => {
+    let active = true;
+    void Promise.allSettled([
+      bootstrap(),
+      getAppLockStatus().then((st) => {
+        if (!active) return;
         setAppLockStatus(st);
         if (st.enabled && st.has_secret && st.lock_on_startup) {
           setAppLocked(true);
         }
-      })
-      .catch(() => undefined);
-  }, []);
+      }),
+    ]).finally(() => {
+      if (active) setAppBootReady(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [bootstrap]);
 
   useEffect(() => {
     if (
@@ -893,6 +902,15 @@ export function App() {
         </style>
       )}
 
+      {/* Quiet Ivory Startup Intro Screen */}
+      {showSplash && (
+        <SplashIntro
+          theme={theme}
+          ready={appBootReady}
+          onDone={() => setShowSplash(false)}
+        />
+      )}
+
       {/* Native OS Drag-and-Drop Overlay */}
       {isDraggingFiles && (
         <div
@@ -974,7 +992,7 @@ export function App() {
                 }}
                 className={
                   activeMobileTitle === "haread"
-                    ? "min-w-0 truncate text-[24px] leading-none italic"
+                    ? "inline-flex min-w-0 items-center gap-2 truncate text-[23px] leading-none italic"
                     : "min-w-0 truncate text-[19px] font-semibold leading-none"
                 }
                 style={
@@ -988,7 +1006,10 @@ export function App() {
                     : { color: "var(--hr-text)" }
                 }
               >
-                {activeMobileTitle}
+                {activeMobileTitle === "haread" && (
+                  <BrandMark theme={theme} size={22} />
+                )}
+                <span className="truncate">{activeMobileTitle}</span>
               </button>
 
               <div className="flex shrink-0 items-center gap-0.5">
@@ -1104,7 +1125,7 @@ export function App() {
             setActiveTab("library");
             setActiveNav("all");
           }}
-          className="shrink-0 px-1 text-[26px] leading-none italic"
+          className="inline-flex shrink-0 items-center gap-2.5 px-1 text-[25px] leading-none italic"
           style={{
             fontFamily:
               '"Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif',
@@ -1113,7 +1134,8 @@ export function App() {
           }}
           title="Ke Pustaka"
         >
-          haread
+          <BrandMark theme={theme} size={24} />
+          <span>haread</span>
         </button>
 
         {openTabs.length > 0 && (
@@ -1392,13 +1414,17 @@ export function App() {
               </nav>
 
               <div className="mt-4 flex flex-col gap-0.5">
+                <div
+                  className="mx-4 mb-2 border-t"
+                  style={{ borderColor: "var(--hr-border-subtle)" }}
+                />
                 <button
                   type="button"
                   onClick={() => setShelvesOpen((v) => !v)}
                   className="hr-nav-item"
                   style={{ fontWeight: 600, color: "var(--hr-text)" }}
                 >
-                  <span className="flex-1">Rak Buku</span>
+                  <span className="min-w-0 flex-1 truncate">Rak Buku</span>
                   <ChevronDown
                     className="h-4 w-4 transition-transform"
                     style={{
@@ -1467,7 +1493,7 @@ export function App() {
                         className="hr-nav-item"
                       >
                         <Plus className="h-[18px] w-[18px]" />
-                        Rak Baru
+                        <span className="min-w-0 flex-1 truncate">Rak Baru</span>
                       </button>
                     )}
                   </>
@@ -1475,6 +1501,10 @@ export function App() {
               </div>
 
               <div className="mt-auto flex flex-col gap-0.5 pt-4">
+                <div
+                  className="mx-4 mb-2 border-t"
+                  style={{ borderColor: "var(--hr-border-subtle)" }}
+                />
                 {FOOTER_NAV.map((item) => {
                   const active = !activeShelfId && activeNav === item.id;
                   return (
@@ -1486,7 +1516,9 @@ export function App() {
                       data-active={active}
                     >
                       {item.icon}
-                      {item.label}
+                      <span className="min-w-0 flex-1 truncate">
+                        {item.label}
+                      </span>
                     </button>
                   );
                 })}
@@ -1849,14 +1881,15 @@ export function App() {
           >
             <div className="flex items-center justify-between px-4 pt-3 pb-2">
               <span
-                className="text-[22px] italic"
+                className="inline-flex items-center gap-2 text-[22px] italic"
                 style={{
                   fontFamily:
                     '"Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif',
                   letterSpacing: "-0.02em",
                 }}
               >
-                haread
+                <BrandMark theme={theme} size={22} />
+                <span>haread</span>
               </span>
               <button
                 type="button"
@@ -2055,7 +2088,7 @@ export function App() {
                     data-active={active}
                   >
                     {item.icon}
-                    {item.label}
+                    <span className="min-w-0 flex-1 truncate">{item.label}</span>
                   </button>
                 );
               })}

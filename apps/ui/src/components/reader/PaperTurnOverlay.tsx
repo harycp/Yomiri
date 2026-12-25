@@ -5,6 +5,13 @@ export interface PaperTurnSnapshot {
   direction: "next" | "prev";
   isDouble: boolean;
   isRtl: boolean;
+  /** Full-bleed reading stage dimensions (edge-to-edge paper canvas). */
+  stageWidth: number;
+  stageHeight: number;
+  /** Offset of the multi-column text viewport inside the full-bleed stage. */
+  contentOffsetX: number;
+  contentOffsetY: number;
+  /** Exact multi-column viewport dimensions (matches scrollerRef). */
   viewportWidth: number;
   viewportHeight: number;
   colWidth: number;
@@ -20,7 +27,7 @@ export interface PaperTurnSnapshot {
   proseClassName: string;
   /** Starting progress (0 for click/key/wheel, or live drag fraction 0..1). */
   initialProgress?: number;
-  /** When true, animation holds at `controlledProgressRef` until released. */
+  /** When true, animation holds at `dragProgressRef` until released. */
   dragging?: boolean;
   /** Cancels back to 0 (spring-back) instead of finishing to 1. */
   cancelBack?: boolean;
@@ -53,6 +60,12 @@ interface ClonedPageSliceProps {
   opacity?: number;
 }
 
+/**
+ * Renders a full-bleed paper slice (`sliceWidth × stageHeight`) with the cloned
+ * multi-column prose strictly clipped inside its exact `(contentOffsetX, contentOffsetY,
+ * viewportWidth, viewportHeight)` window — guaranteeing 0px alignment drift and zero
+ * bleed of adjacent columns into page margins.
+ */
 function ClonedPageSlice({
   snapshot,
   scrollLeft,
@@ -68,7 +81,7 @@ function ClonedPageSlice({
         top: 0,
         left: 0,
         width: `${sliceWidth}px`,
-        height: `${snapshot.viewportHeight}px`,
+        height: `${snapshot.stageHeight}px`,
         overflow: "hidden",
         opacity,
         transform: mirrored ? "scaleX(-1)" : undefined,
@@ -78,36 +91,49 @@ function ClonedPageSlice({
       <div
         style={{
           position: "absolute",
-          top: 0,
-          left: `${-(sliceLeft + scrollLeft)}px`,
+          top: `${snapshot.contentOffsetY}px`,
+          left: `${snapshot.contentOffsetX - sliceLeft}px`,
           width: `${snapshot.viewportWidth}px`,
           height: `${snapshot.viewportHeight}px`,
-          columnWidth: `${snapshot.colWidth}px`,
-          columnGap: `${snapshot.colGap}px`,
-          columnFill: "auto",
-          direction: snapshot.isRtl ? "rtl" : "ltr",
+          overflow: "hidden",
         }}
       >
-        <article
-          className={snapshot.proseClassName}
-          style={snapshot.proseStyle}
-          dangerouslySetInnerHTML={{ __html: snapshot.clonedProseHtml }}
-        />
+        <div
+          style={{
+            position: "absolute",
+            top: 0,
+            left: `${-scrollLeft}px`,
+            width: `${snapshot.viewportWidth}px`,
+            height: `${snapshot.viewportHeight}px`,
+            columnWidth: `${snapshot.colWidth}px`,
+            columnGap: `${snapshot.colGap}px`,
+            columnFill: "auto",
+            direction: snapshot.isRtl ? "rtl" : "ltr",
+          }}
+        >
+          <article
+            className={snapshot.proseClassName}
+            style={snapshot.proseStyle}
+            dangerouslySetInnerHTML={{ __html: snapshot.clonedProseHtml }}
+          />
+        </div>
       </div>
     </div>
   );
 }
 
 /**
- * Zero-DOM-mutation layered paper-turn animation overlay.
+ * Zero-DOM-mutation, full-bleed tactile paper-turn animation overlay.
  *
- * - Single page mode: cylindrical rolling paper peel with moving fold crease,
- *   mirrored translucent ink bleed-through on the underside flap, specular paper ridge,
- *   and dynamic cast shadow over the freshly revealed page underneath.
- * - Double spread mode: true 3D hardcover spine flip (`perspective(2200px) rotateY(...)`)
- *   with cloned front & back faces, dynamic curvature sheen, and sweeping gutter shadows.
+ * Appears ONLY during active page turns (next/prev or edge drag), leaving the resting
+ * reading screen 100% clean, flat, edge-to-edge Quiet Ivory.
  *
- * All frame updates mutate DOM refs directly inside `requestAnimationFrame` for 60–120fps fluidity.
+ * - Single page mode: Apple Books / Play Books full-sheet cylindrical paper peel with
+ *   moving fold crease, position-aligned mirrored ink bleed-through on the underside flap,
+ *   soft specular curl ridge, and feathered cast shadow over the newly revealed page.
+ * - Double spread mode: full-bleed 3D spine flip (`perspective(2400px) rotateY(...)`)
+ *   pivoting cleanly from the center spine with real cloned front & back faces and
+ *   dynamic gutter shading.
  */
 export function PaperTurnOverlay({
   snapshot,
@@ -116,8 +142,8 @@ export function PaperTurnOverlay({
   const {
     direction,
     isDouble,
-    viewportWidth: W,
-    viewportHeight: H,
+    stageWidth: W,
+    stageHeight: H,
     paperBg,
     isDark,
     fromScrollLeft,
@@ -129,10 +155,11 @@ export function PaperTurnOverlay({
     onComplete,
   } = snapshot;
 
-  // Refs for single-page cylindrical peel
+  // Refs for single-page full-bleed cylindrical peel
   const frontClipRef = useRef<HTMLDivElement | null>(null);
   const frontShadeRef = useRef<HTMLDivElement | null>(null);
   const flapRef = useRef<HTMLDivElement | null>(null);
+  const flapBleedTrackRef = useRef<HTMLDivElement | null>(null);
   const flapHighlightRef = useRef<HTMLDivElement | null>(null);
   const castShadowRef = useRef<HTMLDivElement | null>(null);
   const innerShadowRef = useRef<HTMLDivElement | null>(null);
@@ -151,15 +178,15 @@ export function PaperTurnOverlay({
     : direction === "next";
 
   const backTint = isDark
-    ? `color-mix(in srgb, ${paperBg} 88%, #34343a)`
-    : `color-mix(in srgb, ${paperBg} 93%, #c9bfa9)`;
-  const shadowColor = isDark ? "rgba(0, 0, 0, 0.62)" : "rgba(38, 30, 20, 0.28)";
+    ? `color-mix(in srgb, ${paperBg} 90%, #2f2f35)`
+    : `color-mix(in srgb, ${paperBg} 95%, #cfc6b4)`;
+  const shadowColor = isDark ? "rgba(0, 0, 0, 0.56)" : "rgba(38, 30, 20, 0.22)";
   const softShadowColor = isDark
-    ? "rgba(0, 0, 0, 0.36)"
-    : "rgba(38, 30, 20, 0.14)";
+    ? "rgba(0, 0, 0, 0.28)"
+    : "rgba(38, 30, 20, 0.10)";
   const sheenColor = isDark
-    ? "rgba(255, 255, 255, 0.08)"
-    : "rgba(255, 255, 255, 0.56)";
+    ? "rgba(255, 255, 255, 0.07)"
+    : "rgba(255, 255, 255, 0.52)";
 
   useLayoutEffect(() => {
     doneCalledRef.current = false;
@@ -175,95 +202,116 @@ export function PaperTurnOverlay({
           leaf.style.transform = `rotateY(${deg.toFixed(2)}deg)`;
         }
         if (frontFaceShadeRef.current) {
-          const shade = p < 0.5 ? sinP * 0.48 : 0.48;
+          const shade = p < 0.5 ? sinP * 0.44 : 0.44;
           frontFaceShadeRef.current.style.opacity = shade.toFixed(3);
         }
         if (backFaceShadeRef.current) {
-          const shade = p >= 0.5 ? sinP * 0.42 : 0.42;
+          const shade = p >= 0.5 ? sinP * 0.38 : 0.38;
           backFaceShadeRef.current.style.opacity = shade.toFixed(3);
         }
         if (rightUnderShadowRef.current) {
           const op = effectiveForward
-            ? Math.max(0, Math.sin(Math.min(1, p * 1.15) * Math.PI) * 0.9)
+            ? Math.max(0, Math.sin(Math.min(1, p * 1.15) * Math.PI) * 0.85)
             : p > 0.45
-              ? Math.sin(((p - 0.45) / 0.55) * Math.PI) * 0.85
+              ? Math.sin(((p - 0.45) / 0.55) * Math.PI) * 0.8
               : 0;
           rightUnderShadowRef.current.style.opacity = op.toFixed(3);
         }
         if (leftUnderShadowRef.current) {
           const op = !effectiveForward
-            ? Math.max(0, Math.sin(Math.min(1, p * 1.15) * Math.PI) * 0.9)
+            ? Math.max(0, Math.sin(Math.min(1, p * 1.15) * Math.PI) * 0.85)
             : p > 0.45
-              ? Math.sin(((p - 0.45) / 0.55) * Math.PI) * 0.85
+              ? Math.sin(((p - 0.45) / 0.55) * Math.PI) * 0.8
               : 0;
           leftUnderShadowRef.current.style.opacity = op.toFixed(3);
         }
         return;
       }
 
-      // Single-page cylindrical peel geometry
+      // Single-page full-bleed cylindrical peel geometry
       if (effectiveForward) {
         const foldX = W * (1 - p);
-        const flapW = Math.min(foldX, W * (sinP * 0.44 + (1 - p) * 0.06 * Math.min(1, p * 6)));
-        const skewDeg = -sinP * 1.5;
+        const flapW = Math.min(
+          foldX,
+          W * (sinP * 0.34 + (1 - p) * 0.045 * Math.min(1, p * 6)),
+        );
+        const skewDeg = -sinP * 0.85;
 
         if (frontClipRef.current) {
           frontClipRef.current.style.width = `${Math.max(0, foldX).toFixed(1)}px`;
         }
         if (frontShadeRef.current) {
-          frontShadeRef.current.style.left = `${Math.max(0, foldX - 42).toFixed(1)}px`;
-          frontShadeRef.current.style.opacity = Math.min(1, sinP * 1.15).toFixed(3);
+          frontShadeRef.current.style.left = `${Math.max(0, foldX - 48).toFixed(1)}px`;
+          frontShadeRef.current.style.opacity = Math.min(1, sinP * 1.1).toFixed(3);
         }
         if (flapRef.current) {
           flapRef.current.style.left = `${Math.max(0, foldX - flapW).toFixed(1)}px`;
           flapRef.current.style.width = `${Math.max(0, flapW).toFixed(1)}px`;
           flapRef.current.style.transform = `skewY(${skewDeg.toFixed(2)}deg)`;
-          flapRef.current.style.opacity = p > 0.005 && p < 0.998 ? "1" : "0";
+          flapRef.current.style.opacity = p > 0.004 && p < 0.998 ? "1" : "0";
+        }
+        if (flapBleedTrackRef.current) {
+          // Align mirrored text right onto the peeling crease (`x_front = foldX` at `x_flap = flapW`)
+          const trackLeft = flapW + foldX - W;
+          flapBleedTrackRef.current.style.transform = `translateX(${trackLeft.toFixed(1)}px)`;
         }
         if (flapHighlightRef.current) {
-          flapHighlightRef.current.style.opacity = Math.min(1, sinP * 1.2).toFixed(3);
+          flapHighlightRef.current.style.opacity = Math.min(1, sinP * 1.15).toFixed(3);
         }
         if (castShadowRef.current) {
-          const shadowW = Math.min(W - foldX, Math.max(24, W * (0.08 + sinP * 0.22)));
+          const shadowW = Math.min(
+            W - foldX,
+            Math.max(28, W * (0.07 + sinP * 0.18)),
+          );
           castShadowRef.current.style.left = `${Math.max(0, foldX).toFixed(1)}px`;
           castShadowRef.current.style.width = `${Math.max(0, shadowW).toFixed(1)}px`;
-          castShadowRef.current.style.opacity = Math.min(1, sinP * 1.25).toFixed(3);
+          castShadowRef.current.style.opacity = Math.min(1, sinP * 1.2).toFixed(3);
         }
         if (innerShadowRef.current) {
           const leftEdge = Math.max(0, foldX - flapW);
-          const innerW = Math.min(leftEdge, 34);
+          const innerW = Math.min(leftEdge, 36);
           innerShadowRef.current.style.left = `${Math.max(0, leftEdge - innerW).toFixed(1)}px`;
           innerShadowRef.current.style.width = `${Math.max(0, innerW).toFixed(1)}px`;
-          innerShadowRef.current.style.opacity = Math.min(1, sinP * 1.05).toFixed(3);
+          innerShadowRef.current.style.opacity = Math.min(1, sinP * 1.0).toFixed(3);
         }
       } else {
-        // Backward peel: previous page sweeps in from left edge (0 -> W)
+        // Backward peel: previous page unrolls smoothly from left edge (0 -> W)
         const foldX = W * p;
-        const flapW = Math.min(W - foldX, W * (sinP * 0.44 + p * 0.06 * Math.min(1, (1 - p) * 6)));
-        const skewDeg = sinP * 1.5;
+        const flapW = Math.min(
+          W - foldX,
+          W * (sinP * 0.34 + p * 0.045 * Math.min(1, (1 - p) * 6)),
+        );
+        const skewDeg = sinP * 0.85;
 
         if (frontClipRef.current) {
           frontClipRef.current.style.width = `${Math.max(0, foldX).toFixed(1)}px`;
         }
         if (frontShadeRef.current) {
-          frontShadeRef.current.style.left = `${Math.max(0, foldX - 42).toFixed(1)}px`;
-          frontShadeRef.current.style.opacity = Math.min(1, sinP * 1.1).toFixed(3);
+          frontShadeRef.current.style.left = `${Math.max(0, foldX - 48).toFixed(1)}px`;
+          frontShadeRef.current.style.opacity = Math.min(1, sinP * 1.05).toFixed(3);
         }
         if (flapRef.current) {
           flapRef.current.style.left = `${Math.max(0, foldX).toFixed(1)}px`;
           flapRef.current.style.width = `${Math.max(0, flapW).toFixed(1)}px`;
           flapRef.current.style.transform = `skewY(${skewDeg.toFixed(2)}deg)`;
-          flapRef.current.style.opacity = p > 0.005 && p < 0.998 ? "1" : "0";
+          flapRef.current.style.opacity = p > 0.004 && p < 0.998 ? "1" : "0";
+        }
+        if (flapBleedTrackRef.current) {
+          const trackLeft = foldX - W;
+          flapBleedTrackRef.current.style.transform = `translateX(${trackLeft.toFixed(1)}px)`;
         }
         if (flapHighlightRef.current) {
-          flapHighlightRef.current.style.opacity = Math.min(1, sinP * 1.2).toFixed(3);
+          flapHighlightRef.current.style.opacity = Math.min(1, sinP * 1.15).toFixed(3);
         }
         if (castShadowRef.current) {
           const shadowStart = foldX + flapW;
-          const shadowW = Math.min(W - shadowStart, Math.max(24, W * (0.08 + sinP * 0.22)));
+          const shadowW = Math.min(
+            W - shadowStart,
+            Math.max(28, W * (0.07 + sinP * 0.18)),
+          );
           castShadowRef.current.style.left = `${Math.max(0, shadowStart).toFixed(1)}px`;
           castShadowRef.current.style.width = `${Math.max(0, shadowW).toFixed(1)}px`;
-          castShadowRef.current.style.opacity = Math.min(1, sinP * 1.25).toFixed(3);
+          castShadowRef.current.style.opacity = Math.min(1, sinP * 1.2).toFixed(3);
         }
         if (innerShadowRef.current) {
           innerShadowRef.current.style.opacity = "0";
@@ -286,7 +334,11 @@ export function PaperTurnOverlay({
     const target = cancelBack ? 0 : 1;
     const remaining = Math.abs(target - from);
     const totalMs =
-      durationMs ?? Math.max(180, Math.round((isDouble ? 540 : 440) * Math.max(0.45, remaining)));
+      durationMs ??
+      Math.max(
+        180,
+        Math.round((isDouble ? 520 : 420) * Math.max(0.45, remaining)),
+      );
     const startTs = performance.now();
     let raf = 0;
 
@@ -323,7 +375,7 @@ export function PaperTurnOverlay({
     return (
       <div
         className="pointer-events-none absolute inset-0 z-20 overflow-hidden"
-        style={{ perspective: "2200px", transformStyle: "preserve-3d" }}
+        style={{ perspective: "2400px", transformStyle: "preserve-3d" }}
       >
         {/* Hold static half on departing side so spine flip reveals cleanly */}
         <div
@@ -416,8 +468,8 @@ export function PaperTurnOverlay({
                 inset: 0,
                 opacity: 0,
                 background: effectiveForward
-                  ? `linear-gradient(to left, ${shadowColor} 0%, rgba(0,0,0,0.08) 55%, ${sheenColor} 88%, transparent 100%)`
-                  : `linear-gradient(to right, ${shadowColor} 0%, rgba(0,0,0,0.08) 55%, ${sheenColor} 88%, transparent 100%)`,
+                  ? `linear-gradient(to left, ${shadowColor} 0%, rgba(0,0,0,0.06) 55%, ${sheenColor} 88%, transparent 100%)`
+                  : `linear-gradient(to right, ${shadowColor} 0%, rgba(0,0,0,0.06) 55%, ${sheenColor} 88%, transparent 100%)`,
               }}
             />
           </div>
@@ -450,8 +502,8 @@ export function PaperTurnOverlay({
                 inset: 0,
                 opacity: 0,
                 background: effectiveForward
-                  ? `linear-gradient(to right, ${shadowColor} 0%, rgba(0,0,0,0.06) 52%, ${sheenColor} 88%, transparent 100%)`
-                  : `linear-gradient(to left, ${shadowColor} 0%, rgba(0,0,0,0.06) 52%, ${sheenColor} 88%, transparent 100%)`,
+                  ? `linear-gradient(to right, ${shadowColor} 0%, rgba(0,0,0,0.05) 52%, ${sheenColor} 88%, transparent 100%)`
+                  : `linear-gradient(to left, ${shadowColor} 0%, rgba(0,0,0,0.05) 52%, ${sheenColor} 88%, transparent 100%)`,
               }}
             />
           </div>
@@ -460,13 +512,13 @@ export function PaperTurnOverlay({
     );
   }
 
-  // Single-page rolling cylindrical curl
+  // Single-page full-bleed cylindrical curl
   const topSliceScroll = effectiveForward ? fromScrollLeft : toScrollLeft;
   const bleedSliceScroll = effectiveForward ? fromScrollLeft : toScrollLeft;
 
   return (
     <div className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
-      {/* Moving shadow cast onto the lower exposed page */}
+      {/* Feathered shadow cast onto the lower exposed page */}
       <div
         ref={castShadowRef}
         style={{
@@ -476,11 +528,11 @@ export function PaperTurnOverlay({
           left: `${W}px`,
           width: "64px",
           opacity: 0,
-          background: `linear-gradient(to right, ${shadowColor} 0%, ${softShadowColor} 36%, transparent 100%)`,
+          background: `linear-gradient(to right, ${shadowColor} 0%, ${softShadowColor} 38%, transparent 100%)`,
         }}
       />
 
-      {/* Shadow cast by the curled flap onto the departing page (forward turn) */}
+      {/* Soft ambient shadow cast by the curled flap onto the departing page */}
       <div
         ref={innerShadowRef}
         style={{
@@ -488,7 +540,7 @@ export function PaperTurnOverlay({
           top: 0,
           bottom: 0,
           left: `${W}px`,
-          width: "32px",
+          width: "36px",
           opacity: 0,
           background: `linear-gradient(to left, ${softShadowColor} 0%, transparent 100%)`,
         }}
@@ -519,20 +571,20 @@ export function PaperTurnOverlay({
             position: "absolute",
             top: 0,
             bottom: 0,
-            width: "42px",
+            width: "48px",
             opacity: 0,
             background: `linear-gradient(to left, ${softShadowColor} 0%, transparent 100%)`,
           }}
         />
       </div>
 
-      {/* Curled underside paper flap with mirrored subtle ink bleed-through + specular ridge */}
+      {/* Curled underside paper flap with position-aligned mirrored ink bleed-through */}
       <div
         ref={flapRef}
         style={{
           position: "absolute",
-          top: "-6px",
-          bottom: "-6px",
+          top: "-10px",
+          bottom: "-10px",
           left: `${W}px`,
           width: "0px",
           opacity: 0,
@@ -540,16 +592,20 @@ export function PaperTurnOverlay({
           backgroundColor: backTint,
           transformOrigin: effectiveForward ? "right center" : "left center",
           boxShadow: effectiveForward
-            ? `-10px 0 24px ${softShadowColor}, 2px 0 6px ${shadowColor}`
-            : `10px 0 24px ${softShadowColor}, -2px 0 6px ${shadowColor}`,
+            ? `-12px 0 28px ${softShadowColor}, 2px 0 6px ${shadowColor}`
+            : `12px 0 28px ${softShadowColor}, -2px 0 6px ${shadowColor}`,
           willChange: "left, width, transform, opacity",
         }}
       >
         <div
+          ref={flapBleedTrackRef}
           style={{
             position: "absolute",
-            inset: "6px 0",
-            overflow: "hidden",
+            top: "10px",
+            left: 0,
+            width: `${W}px`,
+            height: `${H}px`,
+            willChange: "transform",
           }}
         >
           <ClonedPageSlice
@@ -558,7 +614,7 @@ export function PaperTurnOverlay({
             sliceLeft={0}
             sliceWidth={W}
             mirrored
-            opacity={isDark ? 0.08 : 0.11}
+            opacity={isDark ? 0.065 : 0.085}
           />
         </div>
         <div

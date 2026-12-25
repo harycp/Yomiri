@@ -268,7 +268,7 @@ export function BookMetadataModal({
 
             <label className="block space-y-1 text-xs">
               <span style={{ color: "var(--hr-text-muted)" }}>
-                URL Gambar Sampul (opsional)
+                Tautan Gambar Sampul (opsional)
               </span>
               <input
                 value={coverUrl}

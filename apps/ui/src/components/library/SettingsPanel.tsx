@@ -33,7 +33,13 @@ import {
   pickAndRestoreFullBackup,
   restoreSnapshot,
 } from "../../lib/tauri";
-import { Phase5SettingsSections } from "./Phase5SettingsSections";
+import {
+  AppLockSettingsCard,
+  DictionariesSettingsCard,
+  IntegrationsSettingsTab,
+  ShortcutsSettingsCard,
+  UpdatesSettingsCard,
+} from "./Phase5SettingsSections";
 
 interface SettingsPanelProps {
   theme: AppTheme;
@@ -48,6 +54,10 @@ interface SettingsPanelProps {
   onAppLockChanged?: (status: AppLockStatus) => void;
   onLockNow?: () => void;
 }
+
+type SettingsTab = "general" | "reading" | "data" | "integrations";
+
+const GOAL_PRESET_MINUTES = [15, 30, 45, 60];
 
 const WEB_SEARCH_PRESETS = [
   { label: "Google", url: "https://www.google.com/search?q={query}" },
@@ -67,6 +77,7 @@ const WEB_SEARCH_PRESETS = [
 const THEME_CARDS: {
   id: AppTheme;
   label: string;
+  desc: string;
   bg: string;
   surface: string;
   fg: string;
@@ -74,6 +85,7 @@ const THEME_CARDS: {
   {
     id: "obsidian_dark",
     label: "Obsidian Dark",
+    desc: "Nyaman di ruangan redup",
     bg: "#18181a",
     surface: "#202023",
     fg: "#ececef",
@@ -81,6 +93,7 @@ const THEME_CARDS: {
   {
     id: "paper_light",
     label: "Paper Light",
+    desc: "Terang & bersih seperti kertas",
     bg: "#f6f6f4",
     surface: "#eeeeea",
     fg: "#1c1c1e",
@@ -88,6 +101,7 @@ const THEME_CARDS: {
   {
     id: "warm_sepia",
     label: "Warm Sepia",
+    desc: "Hangat untuk baca lama",
     bg: "#f3ede2",
     surface: "#eae2d3",
     fg: "#2c241d",
@@ -113,6 +127,7 @@ export function SettingsPanel({
   onAppLockChanged,
   onLockNow,
 }: SettingsPanelProps) {
+  const [tab, setTab] = useState<SettingsTab>("general");
   const [snapshots, setSnapshots] = useState<SnapshotInfo[]>([]);
   const [busy, setBusy] = useState(false);
   const [appCssDraft, setAppCssDraft] = useState(settings.custom_app_css);
@@ -125,6 +140,10 @@ export function SettingsPanel({
   >("md");
   const [pendingHdzConflict, setPendingHdzConflict] =
     useState<HdzInspectReport | null>(null);
+
+  const isCustomSearchUrl = !WEB_SEARCH_PRESETS.some(
+    (p) => p.url === searchUrlDraft,
+  );
 
   useEffect(() => {
     setAppCssDraft(settings.custom_app_css);
@@ -178,7 +197,7 @@ export function SettingsPanel({
       ]);
       onStatus(`Perpustakaan dipulihkan dari ${fileName}.`);
     } catch (err) {
-      onStatus(`Gagal memulihkan snapshot: ${String(err)}`);
+      onStatus(`Gagal memulihkan titik pulih: ${String(err)}`);
     } finally {
       setBusy(false);
     }
@@ -246,15 +265,15 @@ export function SettingsPanel({
       const rep = await importBookHdzPath(sourcePath, policy);
       setPendingHdzConflict(null);
       if (rep.skipped_book) {
-        onStatus("Impor paket .hdz dilewati (buku duplikat dipertahankan).");
+        onStatus("Impor paket buku dilewati (buku duplikat dipertahankan).");
         return;
       }
       await onRefreshLibrary();
       onStatus(
-        `Paket .hdz berhasil diimpor (${rep.imported_notes} catatan, ${rep.imported_bookmarks} bookmark, ${rep.imported_vocab} kosakata).`,
+        `Paket buku berhasil diimpor (${rep.imported_notes} catatan, ${rep.imported_bookmarks} bookmark, ${rep.imported_vocab} kosakata).`,
       );
     } catch (err) {
-      onStatus(`Gagal mengimpor .hdz: ${String(err)}`);
+      onStatus(`Gagal mengimpor paket buku: ${String(err)}`);
     } finally {
       setBusy(false);
     }
@@ -271,7 +290,7 @@ export function SettingsPanel({
       }
       await executeHdzImport(inspected.source_path, "merge");
     } catch (err) {
-      onStatus(`Gagal memeriksa .hdz: ${String(err)}`);
+      onStatus(`Gagal memeriksa paket buku: ${String(err)}`);
     } finally {
       setBusy(false);
     }
@@ -294,7 +313,7 @@ export function SettingsPanel({
   const handleRestoreFullBackup = async () => {
     if (
       !window.confirm(
-        "Pulihkan seluruh perpustakaan dari arsip cadangan ZIP? Data saat ini akan digantikan setelah cadangan pengaman dibuat.",
+        "Pulihkan seluruh perpustakaan dari arsip cadangan? Data saat ini akan digantikan setelah cadangan pengaman dibuat.",
       )
     ) {
       return;
@@ -318,379 +337,501 @@ export function SettingsPanel({
   };
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6 pb-10">
-      <div>
-        <h1 className="text-xl font-semibold">Pengaturan</h1>
-        <p className="mt-1 text-sm" style={{ color: "var(--hr-text-muted)" }}>
-          Tampilan, target baca, font kustom, dan cadangan perpustakaan.
-        </p>
+    <div className="mx-auto max-w-3xl space-y-5 pb-10">
+      {/* Header + 4 Clean Single-Word Category Tabs */}
+      <div className="space-y-4">
+        <div>
+          <h1 className="text-xl font-semibold">Pengaturan</h1>
+          <p className="mt-1 text-sm" style={{ color: "var(--hr-text-muted)" }}>
+            Atur tampilan, alat baca, cadangan data, dan layanan tambahan.
+          </p>
+        </div>
+
+        <div
+          className="hr-segment-full max-w-md"
+          style={{ backgroundColor: "var(--hr-surface)" }}
+        >
+          {(
+            [
+              { id: "general", label: "Umum" },
+              { id: "reading", label: "Baca" },
+              { id: "data", label: "Data" },
+              { id: "integrations", label: "Integrasi" },
+            ] as { id: SettingsTab; label: string }[]
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id)}
+              className="hr-segment-btn"
+              data-active={tab === t.id}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
       </div>
 
-      {/* 1. Tampilan & Kebiasaan */}
-      <section className="hr-card space-y-5 rounded-2xl p-5">
-        <div>
-          <div className="text-sm font-semibold">Tema Antarmuka</div>
-          <p
-            className="mt-0.5 text-xs"
-            style={{ color: "var(--hr-text-muted)" }}
-          >
-            Pilih palet warna ruang kerja dan pustaka Anda.
-          </p>
-          <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-            {THEME_CARDS.map((opt) => {
-              const active = theme === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => onSetTheme(opt.id)}
-                  className="flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-left transition-all"
-                  style={{
-                    backgroundColor: opt.bg,
-                    color: opt.fg,
-                    boxShadow: active
-                      ? "0 0 0 2px var(--hr-surface), 0 0 0 3.5px var(--hr-text)"
-                      : "inset 0 0 0 1px rgba(128,128,128,0.22)",
-                  }}
-                >
-                  <span
-                    className="h-5 w-5 shrink-0 rounded-full border"
-                    style={{
-                      backgroundColor: opt.surface,
-                      borderColor: "rgba(128,128,128,0.3)",
-                    }}
-                  />
-                  <span className="text-xs font-medium">{opt.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div
-          className="flex flex-wrap items-center justify-between gap-3 border-t pt-4"
-          style={{ borderColor: "var(--hr-border-subtle)" }}
-        >
-          <div>
-            <div className="text-sm font-semibold">Target Baca Harian</div>
-            <div
-              className="mt-0.5 text-xs"
-              style={{ color: "var(--hr-text-muted)" }}
-            >
-              Ditampilkan pada kartu target di Statistik Baca.
+      {/* ========================== TAB 1: UMUM ========================== */}
+      {tab === "general" && (
+        <div className="space-y-4">
+          {/* Theme & Daily Reading Goal */}
+          <section className="hr-card space-y-5 rounded-2xl p-5">
+            <div>
+              <div className="text-sm font-semibold">Tema Antarmuka</div>
+              <p
+                className="mt-0.5 text-xs"
+                style={{ color: "var(--hr-text-muted)" }}
+              >
+                Pilih suasana warna ruang kerja dan pustaka Anda.
+              </p>
+              <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                {THEME_CARDS.map((opt) => {
+                  const active = theme === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onSetTheme(opt.id)}
+                      className="flex items-center gap-3 rounded-xl px-3.5 py-3 text-left transition-all"
+                      style={{
+                        backgroundColor: opt.bg,
+                        color: opt.fg,
+                        boxShadow: active
+                          ? "0 0 0 2px var(--hr-surface), 0 0 0 3.5px var(--hr-text)"
+                          : "inset 0 0 0 1px rgba(128,128,128,0.22)",
+                      }}
+                    >
+                      <span
+                        className="h-5 w-5 shrink-0 rounded-full border"
+                        style={{
+                          backgroundColor: opt.surface,
+                          borderColor: "rgba(128,128,128,0.3)",
+                        }}
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold">{opt.label}</div>
+                        <div className="truncate text-[10.5px] opacity-65">
+                          {opt.desc}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <input
-              type="number"
-              min={5}
-              max={600}
-              step={5}
-              value={settings.daily_goal_minutes}
-              onChange={(e) =>
-                onUpdateSettings({
-                  daily_goal_minutes: Math.max(5, Number(e.target.value) || 30),
-                })
-              }
-              className="hr-input h-9 w-20 px-3 text-right text-sm tabular-nums"
-            />
-            <span className="text-xs" style={{ color: "var(--hr-text-muted)" }}>
-              menit / hari
-            </span>
-          </div>
-        </div>
 
-        {/* Web Search Engine */}
-        <div
-          className="space-y-3 border-t pt-4"
-          style={{ borderColor: "var(--hr-border-subtle)" }}
-        >
-          <div className="flex items-center gap-2 text-sm font-semibold">
-            <Globe
-              className="h-4 w-4"
-              style={{ color: "var(--hr-text-muted)" }}
-            />
-            <span>Mesin Pencari Web</span>
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            {WEB_SEARCH_PRESETS.map((preset) => {
-              const active = searchUrlDraft === preset.url;
-              return (
+            {/* Daily Goal with 1-Click Quick Chips */}
+            <div
+              className="flex flex-wrap items-center justify-between gap-3 border-t pt-4"
+              style={{ borderColor: "var(--hr-border-subtle)" }}
+            >
+              <div>
+                <div className="text-sm font-semibold">Target Baca Harian</div>
+                <div
+                  className="mt-0.5 text-xs"
+                  style={{ color: "var(--hr-text-muted)" }}
+                >
+                  Ditampilkan sebagai progres harian di Statistik Baca.
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {GOAL_PRESET_MINUTES.map((min) => {
+                  const active = settings.daily_goal_minutes === min;
+                  return (
+                    <button
+                      key={min}
+                      type="button"
+                      onClick={() =>
+                        onUpdateSettings({ daily_goal_minutes: min })
+                      }
+                      className="hr-pill-btn h-8 px-3 text-xs tabular-nums"
+                      data-active={active}
+                      style={{
+                        backgroundColor: active
+                          ? "var(--hr-selected)"
+                          : "var(--hr-bg)",
+                      }}
+                    >
+                      {min} mnt
+                    </button>
+                  );
+                })}
+                <div className="ml-1 flex items-center gap-1.5">
+                  <input
+                    type="number"
+                    min={5}
+                    max={600}
+                    step={5}
+                    value={settings.daily_goal_minutes}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        daily_goal_minutes: Math.max(
+                          5,
+                          Number(e.target.value) || 30,
+                        ),
+                      })
+                    }
+                    aria-label="Target baca harian dalam menit"
+                    className="hr-input h-8 w-16 px-2.5 text-right text-xs tabular-nums"
+                  />
+                  <span
+                    className="text-xs"
+                    style={{ color: "var(--hr-text-muted)" }}
+                  >
+                    mnt
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Web Search Engine with Progressive Disclosure for Custom Address */}
+            <div
+              className="space-y-3 border-t pt-4"
+              style={{ borderColor: "var(--hr-border-subtle)" }}
+            >
+              <div>
+                <div className="flex items-center gap-2 text-sm font-semibold">
+                  <Globe
+                    className="h-4 w-4"
+                    style={{ color: "var(--hr-text-muted)" }}
+                  />
+                  <span>Pencarian Web</span>
+                </div>
+                <p
+                  className="mt-0.5 text-xs"
+                  style={{ color: "var(--hr-text-muted)" }}
+                >
+                  Dipakai saat Anda memilih “Cari di web” pada kata di dalam
+                  buku.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {WEB_SEARCH_PRESETS.map((preset) => {
+                  const active = searchUrlDraft === preset.url;
+                  return (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => {
+                        setSearchUrlDraft(preset.url);
+                        onUpdateSettings({ web_search_url: preset.url });
+                        onStatus(`Pencarian web diatur ke ${preset.label}.`);
+                      }}
+                      className="hr-pill-btn h-8 px-3 text-xs"
+                      data-active={active}
+                      style={{
+                        backgroundColor: active
+                          ? "var(--hr-selected)"
+                          : "var(--hr-bg)",
+                      }}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <details
+                open={isCustomSearchUrl}
+                className="group text-xs"
+                style={{ color: "var(--hr-text-muted)" }}
+              >
+                <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-[11px] hover:underline">
+                  <ChevronRight className="h-3 w-3 transition-transform group-open:rotate-90" />
+                  <span>Gunakan alamat pencari lain</span>
+                </summary>
+                <div className="mt-2 flex gap-2">
+                  <input
+                    value={searchUrlDraft}
+                    onChange={(e) => setSearchUrlDraft(e.target.value)}
+                    placeholder="https://www.google.com/search?q={query}"
+                    className="hr-input h-9 flex-1 px-3 text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const trimmed = searchUrlDraft.trim();
+                      if (!trimmed) return;
+                      onUpdateSettings({ web_search_url: trimmed });
+                      onStatus("Alamat pencarian web disimpan.");
+                    }}
+                    className="hr-btn-primary-sm h-9 px-4"
+                  >
+                    Simpan
+                  </button>
+                </div>
+              </details>
+            </div>
+          </section>
+
+          {/* App Lock (Compact switch-gated card) */}
+          <AppLockSettingsCard
+            onStatus={onStatus}
+            onAppLockChanged={onAppLockChanged}
+            onLockNow={onLockNow}
+          />
+
+          {/* App Updates */}
+          <UpdatesSettingsCard
+            settings={settings}
+            onUpdateSettings={onUpdateSettings}
+            onStatus={onStatus}
+          />
+        </div>
+      )}
+
+      {/* ========================== TAB 2: BACA ========================== */}
+      {tab === "reading" && (
+        <div className="space-y-4">
+          {/* Custom Fonts */}
+          <section className="hr-card space-y-3.5 rounded-2xl p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2 text-sm font-semibold">
+                  <Type
+                    className="h-4 w-4"
+                    style={{ color: "var(--hr-text-muted)" }}
+                  />
+                  <span>Font Kustom</span>
+                </div>
+                <p
+                  className="mt-0.5 text-xs"
+                  style={{ color: "var(--hr-text-muted)" }}
+                >
+                  Tambahkan jenis huruf favorit Anda untuk dipakai saat membaca.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleImportFont()}
+                className="hr-btn-primary-sm"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                <span>Impor Font</span>
+              </button>
+            </div>
+
+            {customFonts.length === 0 ? (
+              <div
+                className="hr-card-inset rounded-xl p-3.5 text-xs"
+                style={{ color: "var(--hr-text-muted)" }}
+              >
+                Belum ada font tambahan. Mendukung berkas .ttf, .otf, .woff, dan
+                .woff2.
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                {customFonts.map((font) => (
+                  <div
+                    key={font.id}
+                    className="hr-card-inset flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-semibold">
+                        {font.family_name}
+                      </div>
+                      <div
+                        className="mt-0.5 truncate text-[11px] tabular-nums"
+                        style={{ color: "var(--hr-text-faint)" }}
+                      >
+                        {font.file_name} • {font.format.toUpperCase()} •{" "}
+                        {formatBytes(font.file_size)}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteFont(font)}
+                      className="hr-icon-btn"
+                      style={{ width: 28, height: 28, color: "var(--hr-red)" }}
+                      title="Hapus font"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Offline Dictionaries */}
+          <DictionariesSettingsCard onStatus={onStatus} />
+
+          {/* Keyboard Shortcuts (Collapsible) */}
+          <ShortcutsSettingsCard
+            settings={settings}
+            onUpdateSettings={onUpdateSettings}
+            onStatus={onStatus}
+          />
+
+          {/* Advanced Custom Styles (Collapsible, zero technical jargon) */}
+          <details className="hr-card group rounded-2xl p-5">
+            <summary className="flex cursor-pointer list-none items-center justify-between text-sm font-semibold">
+              <span className="flex items-center gap-2">
+                <ChevronRight className="h-4 w-4 transition-transform group-open:rotate-90" />
+                <span>Gaya Tampilan Lanjutan</span>
+              </span>
+              <span
+                className="text-xs font-normal"
+                style={{ color: "var(--hr-text-faint)" }}
+              >
+                Opsional
+              </span>
+            </summary>
+
+            <div className="mt-4 space-y-4">
+              <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+                <div>
+                  <div
+                    className="mb-1.5 text-xs font-medium"
+                    style={{ color: "var(--hr-text-muted)" }}
+                  >
+                    Gaya halaman buku
+                  </div>
+                  <textarea
+                    rows={4}
+                    value={bookCssDraft}
+                    onChange={(e) => setBookCssDraft(e.target.value)}
+                    placeholder="Aturan tampilan khusus untuk isi buku…"
+                    className="hr-input font-mono-hr w-full p-3 text-xs"
+                  />
+                </div>
+                <div>
+                  <div
+                    className="mb-1.5 text-xs font-medium"
+                    style={{ color: "var(--hr-text-muted)" }}
+                  >
+                    Gaya ruang kerja aplikasi
+                  </div>
+                  <textarea
+                    rows={4}
+                    value={appCssDraft}
+                    onChange={(e) => setAppCssDraft(e.target.value)}
+                    placeholder="Aturan tampilan khusus untuk aplikasi…"
+                    className="hr-input font-mono-hr w-full p-3 text-xs"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end">
                 <button
-                  key={preset.label}
                   type="button"
                   onClick={() => {
-                    setSearchUrlDraft(preset.url);
-                    onUpdateSettings({ web_search_url: preset.url });
-                    onStatus(`Mesin pencari web diatur ke ${preset.label}.`);
+                    onUpdateSettings({
+                      custom_app_css: appCssDraft,
+                      custom_book_css: bookCssDraft,
+                    });
+                    onStatus("Gaya tampilan lanjutan disimpan dan diterapkan.");
                   }}
-                  className="hr-pill-btn h-7 px-3 text-xs"
-                  data-active={active}
-                  style={{
-                    backgroundColor: active
-                      ? "var(--hr-selected)"
-                      : "var(--hr-bg)",
-                  }}
+                  className="hr-btn-primary-sm"
                 >
-                  {preset.label}
+                  <Save className="h-3.5 w-3.5" />
+                  <span>Simpan Gaya</span>
                 </button>
-              );
-            })}
-          </div>
-          <div className="flex gap-2">
-            <input
-              value={searchUrlDraft}
-              onChange={(e) => setSearchUrlDraft(e.target.value)}
-              placeholder="https://www.google.com/search?q={query}"
-              className="hr-input h-9 flex-1 px-3 text-xs"
-            />
-            <button
-              type="button"
-              onClick={() => {
-                const trimmed = searchUrlDraft.trim();
-                if (!trimmed) return;
-                onUpdateSettings({ web_search_url: trimmed });
-                onStatus("URL mesin pencari web disimpan.");
-              }}
-              className="hr-btn-primary-sm h-9 px-4"
-            >
-              Simpan
-            </button>
-          </div>
+              </div>
+            </div>
+          </details>
         </div>
+      )}
 
-        <div
-          className="border-t pt-4"
-          style={{ borderColor: "var(--hr-border-subtle)" }}
-        >
-          <div className="text-sm font-semibold">Lokasi Penyimpanan</div>
-          <div
-            className="hr-card-inset mt-2 truncate px-3.5 py-2.5 text-xs select-text"
-            style={{ color: "var(--hr-text-muted)" }}
-            title={appInfo?.vault_path ?? ""}
-          >
-            {appInfo?.vault_path ?? "…"}
-          </div>
-        </div>
-      </section>
-
-      {/* 2. Portabilitas Data, Paket .hdz & Cadangan Penuh */}
-      <section className="hr-card space-y-4 rounded-2xl p-5">
-        <div className="flex items-center gap-2 text-sm font-semibold">
-          <Package
-            className="h-4 w-4"
-            style={{ color: "var(--hr-text-muted)" }}
-          />
-          <span>Ekspor, Paket .hdz & Cadangan</span>
-        </div>
-
-        {pendingHdzConflict && (
-          <div
-            className="hr-card-inset space-y-2.5 rounded-xl p-4 text-xs"
-            style={{ borderColor: "var(--hr-amber)" }}
-          >
-            <div className="font-semibold" style={{ color: "var(--hr-amber)" }}>
-              Buku ini sudah ada di perpustakaan
-            </div>
-            <p style={{ color: "var(--hr-text-muted)" }}>
-              Paket <strong>{pendingHdzConflict.book_title}</strong> (
-              {pendingHdzConflict.notes_count} catatan,{" "}
-              {pendingHdzConflict.bookmarks_count} bookmark,{" "}
-              {pendingHdzConflict.vocab_count} kosakata) cocok dengan{" "}
-              <strong>{pendingHdzConflict.existing_book_title}</strong>.
-            </p>
-            <div className="flex flex-wrap gap-2 pt-1">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() =>
-                  void executeHdzImport(pendingHdzConflict.source_path, "merge")
-                }
-                className="hr-btn-primary-sm"
-              >
-                Gabungkan Catatan
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() =>
-                  void executeHdzImport(pendingHdzConflict.source_path, "skip")
-                }
-                className="hr-pill-btn"
-              >
-                Lewati
-              </button>
-              <button
-                type="button"
-                onClick={() => setPendingHdzConflict(null)}
-                className="hr-btn-ghost"
-              >
-                Batal
-              </button>
-            </div>
-          </div>
-        )}
-
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          <div className="hr-card-inset space-y-3 rounded-xl p-4">
-            <div className="text-xs font-semibold">Ekspor & Impor Catatan</div>
-            <div className="hr-segment flex-wrap">
-              {(["md", "pdf", "html", "json", "csv", "txt"] as const).map(
-                (f) => (
-                  <button
-                    key={f}
-                    type="button"
-                    onClick={() => setExportFmt(f)}
-                    className="hr-segment-btn px-2.5 uppercase"
-                    data-active={exportFmt === f}
-                  >
-                    {f}
-                  </button>
-                ),
-              )}
-            </div>
-            <div className="flex flex-wrap gap-2 pt-0.5">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void handleExportAllAnnotations()}
-                className="hr-btn-primary-sm"
-              >
-                <Download className="h-3.5 w-3.5" />
-                <span>Ekspor {exportFmt.toUpperCase()}</span>
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void handleImportAnnotations()}
-                className="hr-pill-btn"
-                style={{ color: "var(--hr-text)" }}
-              >
-                <Upload className="h-3.5 w-3.5" />
-                <span>Impor JSON/CSV</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="hr-card-inset space-y-3 rounded-xl p-4">
-            <div className="text-xs font-semibold">
-              Paket Buku (.hdz) & Cadangan ZIP
-            </div>
-            <p
-              className="text-xs leading-relaxed"
-              style={{ color: "var(--hr-text-muted)" }}
-            >
-              Pindahkan buku beserta sampul, catatan, kosakata, dan gaya dalam
-              satu berkas .hdz, atau cadangkan seluruh perpustakaan.
-            </p>
-            <div className="flex flex-wrap gap-2 pt-0.5">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void handleImportHdz()}
-                className="hr-btn-primary-sm"
-              >
-                <Upload className="h-3.5 w-3.5" />
-                <span>Impor .hdz</span>
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void handleFullBackup()}
-                className="hr-pill-btn"
-                style={{ color: "var(--hr-text)" }}
-              >
-                <Archive className="h-3.5 w-3.5" />
-                <span>Cadangkan</span>
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void handleRestoreFullBackup()}
-                className="hr-pill-btn"
-                style={{ color: "var(--hr-amber)" }}
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                <span>Pulihkan</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* 3. Titik Pulih (Snapshot) */}
-      <section className="hr-card space-y-3.5 rounded-2xl p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-sm font-semibold">
-            <History className="h-4 w-4" style={{ color: "var(--hr-green)" }} />
-            <span>Titik Pulih Otomatis</span>
-          </div>
-          <div className="flex items-center gap-2.5">
-            <label
-              className="flex items-center gap-2 text-xs"
-              style={{ color: "var(--hr-text-muted)" }}
-            >
-              <span>Batas simpan</span>
-              <input
-                type="number"
-                min={3}
-                max={90}
-                value={settings.auto_snapshot_limit}
-                onChange={(e) =>
-                  onUpdateSettings({
-                    auto_snapshot_limit: Math.max(
-                      3,
-                      Math.min(90, Number(e.target.value) || 30),
-                    ),
-                  })
-                }
-                className="hr-input h-8 w-16 px-2.5 text-right text-xs tabular-nums"
+      {/* ========================== TAB 3: DATA ========================== */}
+      {tab === "data" && (
+        <div className="space-y-4">
+          {/* Backup, Book Packages & Notes Export */}
+          <section className="hr-card space-y-4 rounded-2xl p-5">
+            <div className="flex items-center gap-2 text-sm font-semibold">
+              <Package
+                className="h-4 w-4"
+                style={{ color: "var(--hr-text-muted)" }}
               />
-            </label>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void handleCreateSnapshot()}
-              className="hr-pill-btn"
-              style={{
-                backgroundColor: "var(--hr-bg)",
-                color: "var(--hr-text)",
-              }}
-            >
-              Buat Titik Pulih
-            </button>
-          </div>
-        </div>
+              <span>Cadangan &amp; Ekspor Data</span>
+            </div>
 
-        {snapshots.length === 0 ? (
-          <div className="text-xs" style={{ color: "var(--hr-text-faint)" }}>
-            Belum ada titik pulih. Salinan harian dibuat otomatis saat aplikasi
-            dibuka.
-          </div>
-        ) : (
-          <div className="max-h-52 space-y-1.5 overflow-y-auto">
-            {snapshots.map((snap) => (
+            {pendingHdzConflict && (
               <div
-                key={snap.file_name}
-                className="hr-card-inset flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5"
+                className="hr-card-inset space-y-2.5 rounded-xl p-4 text-xs"
+                style={{ borderColor: "var(--hr-amber)" }}
               >
-                <div className="min-w-0">
-                  <div className="truncate text-xs font-medium">
-                    {snap.file_name}
-                  </div>
-                  <div
-                    className="mt-0.5 text-[11px] tabular-nums"
-                    style={{ color: "var(--hr-text-faint)" }}
-                  >
-                    {formatBytes(snap.size_bytes)}
-                  </div>
+                <div
+                  className="font-semibold"
+                  style={{ color: "var(--hr-amber)" }}
+                >
+                  Buku ini sudah ada di perpustakaan
                 </div>
-                <div className="flex items-center gap-1.5">
+                <p style={{ color: "var(--hr-text-muted)" }}>
+                  Paket <strong>{pendingHdzConflict.book_title}</strong> (
+                  {pendingHdzConflict.notes_count} catatan,{" "}
+                  {pendingHdzConflict.bookmarks_count} bookmark,{" "}
+                  {pendingHdzConflict.vocab_count} kosakata) cocok dengan{" "}
+                  <strong>{pendingHdzConflict.existing_book_title}</strong>.
+                </p>
+                <div className="flex flex-wrap gap-2 pt-1">
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => void handleRestoreSnapshot(snap.file_name)}
+                    onClick={() =>
+                      void executeHdzImport(
+                        pendingHdzConflict.source_path,
+                        "merge",
+                      )
+                    }
+                    className="hr-btn-primary-sm"
+                  >
+                    Gabungkan Catatan
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      void executeHdzImport(
+                        pendingHdzConflict.source_path,
+                        "skip",
+                      )
+                    }
+                    className="hr-pill-btn"
+                  >
+                    Lewati
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPendingHdzConflict(null)}
                     className="hr-btn-ghost"
+                  >
+                    Batal
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <div className="hr-card-inset space-y-3 rounded-xl p-4">
+                <div>
+                  <div className="text-xs font-semibold">
+                    Cadangan Perpustakaan &amp; Paket Buku
+                  </div>
+                  <p
+                    className="mt-1 text-xs leading-relaxed"
+                    style={{ color: "var(--hr-text-muted)" }}
+                  >
+                    Simpan seluruh koleksi, sampul, dan catatan dalam satu arsip
+                    cadangan atau pindahkan buku satuan (.hdz).
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleFullBackup()}
+                    className="hr-btn-primary-sm"
+                  >
+                    <Archive className="h-3.5 w-3.5" />
+                    <span>Cadangkan</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleRestoreFullBackup()}
+                    className="hr-pill-btn"
                     style={{ color: "var(--hr-amber)" }}
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
@@ -699,149 +840,204 @@ export function SettingsPanel({
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => void handleDeleteSnapshot(snap.file_name)}
-                    className="hr-icon-btn"
-                    style={{ width: 28, height: 28, color: "var(--hr-red)" }}
+                    onClick={() => void handleImportHdz()}
+                    className="hr-pill-btn"
+                    style={{ color: "var(--hr-text)" }}
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>Impor Paket Buku</span>
                   </button>
                 </div>
               </div>
-            ))}
-          </div>
-        )}
-      </section>
 
-      {/* 4. Font Kustom */}
-      <section className="hr-card space-y-3.5 rounded-2xl p-5">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-sm font-semibold">
-            <Type className="h-4 w-4" style={{ color: "var(--hr-purple)" }} />
-            <span>Font Kustom</span>
-          </div>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void handleImportFont()}
-            className="hr-btn-primary-sm"
-          >
-            <Upload className="h-3.5 w-3.5" />
-            <span>Impor Font</span>
-          </button>
-        </div>
-
-        {customFonts.length === 0 ? (
-          <div className="text-xs" style={{ color: "var(--hr-text-faint)" }}>
-            Tambahkan berkas font (.ttf, .otf, .woff, .woff2) untuk digunakan
-            saat membaca buku.
-          </div>
-        ) : (
-          <div className="space-y-1.5">
-            {customFonts.map((font) => (
-              <div
-                key={font.id}
-                className="hr-card-inset flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5"
-              >
-                <div className="min-w-0">
-                  <div className="truncate text-xs font-semibold">
-                    {font.family_name}
-                  </div>
-                  <div
-                    className="mt-0.5 truncate text-[11px] tabular-nums"
-                    style={{ color: "var(--hr-text-faint)" }}
-                  >
-                    {font.file_name} • {font.format.toUpperCase()} •{" "}
-                    {formatBytes(font.file_size)}
-                  </div>
+              <div className="hr-card-inset space-y-3 rounded-xl p-4">
+                <div className="text-xs font-semibold">
+                  Ekspor &amp; Impor Catatan
                 </div>
+                <div
+                  className="hr-segment-full"
+                  style={{ backgroundColor: "var(--hr-surface)" }}
+                >
+                  {(["md", "pdf", "html", "json", "csv", "txt"] as const).map(
+                    (f) => (
+                      <button
+                        key={f}
+                        type="button"
+                        onClick={() => setExportFmt(f)}
+                        className="hr-segment-btn text-[11px] uppercase"
+                        data-active={exportFmt === f}
+                      >
+                        {f}
+                      </button>
+                    ),
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleExportAllAnnotations()}
+                    className="hr-btn-primary-sm"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Ekspor {exportFmt.toUpperCase()}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleImportAnnotations()}
+                    className="hr-pill-btn"
+                    style={{ color: "var(--hr-text)" }}
+                  >
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>Impor Catatan</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Auto Restore Points */}
+          <section className="hr-card space-y-3.5 rounded-2xl p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2 text-sm font-semibold">
+                  <History
+                    className="h-4 w-4"
+                    style={{ color: "var(--hr-green)" }}
+                  />
+                  <span>Titik Pulih Otomatis</span>
+                </div>
+                <p
+                  className="mt-0.5 text-xs"
+                  style={{ color: "var(--hr-text-muted)" }}
+                >
+                  Salinan pengaman harian dibuat otomatis saat aplikasi dibuka.
+                </p>
+              </div>
+              <div className="flex items-center gap-2.5">
+                <label
+                  className="flex items-center gap-2 text-xs"
+                  style={{ color: "var(--hr-text-muted)" }}
+                >
+                  <span>Simpan maks</span>
+                  <input
+                    type="number"
+                    min={3}
+                    max={90}
+                    value={settings.auto_snapshot_limit}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        auto_snapshot_limit: Math.max(
+                          3,
+                          Math.min(90, Number(e.target.value) || 30),
+                        ),
+                      })
+                    }
+                    className="hr-input h-8 w-16 px-2.5 text-right text-xs tabular-nums"
+                  />
+                </label>
                 <button
                   type="button"
-                  onClick={() => void handleDeleteFont(font)}
-                  className="hr-icon-btn"
-                  style={{ width: 28, height: 28, color: "var(--hr-red)" }}
+                  disabled={busy}
+                  onClick={() => void handleCreateSnapshot()}
+                  className="hr-pill-btn"
+                  style={{
+                    backgroundColor: "var(--hr-bg)",
+                    color: "var(--hr-text)",
+                  }}
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
+                  Buat Sekarang
                 </button>
               </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* 5. CSS Kustom Lanjutan (Collapsible) */}
-      <details className="hr-card group rounded-2xl p-5">
-        <summary className="flex cursor-pointer list-none items-center justify-between text-sm font-semibold">
-          <span className="flex items-center gap-2">
-            <ChevronRight className="h-4 w-4 transition-transform group-open:rotate-90" />
-            <span>CSS Kustom (Lanjutan)</span>
-          </span>
-          <span
-            className="text-xs font-normal"
-            style={{ color: "var(--hr-text-faint)" }}
-          >
-            Opsional
-          </span>
-        </summary>
-
-        <div className="mt-4 space-y-4">
-          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
-            <div>
-              <div
-                className="mb-1.5 text-xs font-medium"
-                style={{ color: "var(--hr-text-muted)" }}
-              >
-                CSS Halaman Buku
-              </div>
-              <textarea
-                rows={5}
-                value={bookCssDraft}
-                onChange={(e) => setBookCssDraft(e.target.value)}
-                placeholder=".hr-book-scope p { hyphens: auto; }"
-                className="hr-input font-mono-hr w-full p-3 text-xs"
-              />
             </div>
-            <div>
+
+            {snapshots.length === 0 ? (
               <div
-                className="mb-1.5 text-xs font-medium"
-                style={{ color: "var(--hr-text-muted)" }}
+                className="hr-card-inset rounded-xl p-3.5 text-xs"
+                style={{ color: "var(--hr-text-faint)" }}
               >
-                CSS Antarmuka Aplikasi
+                Belum ada titik pulih tersimpan.
               </div>
-              <textarea
-                rows={5}
-                value={appCssDraft}
-                onChange={(e) => setAppCssDraft(e.target.value)}
-                placeholder=":root { --hr-accent: #d9b36c; }"
-                className="hr-input font-mono-hr w-full p-3 text-xs"
-              />
-            </div>
-          </div>
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={() => {
-                onUpdateSettings({
-                  custom_app_css: appCssDraft,
-                  custom_book_css: bookCssDraft,
-                });
-                onStatus("CSS kustom disimpan dan diterapkan.");
-              }}
-              className="hr-btn-primary-sm"
+            ) : (
+              <div className="max-h-56 space-y-1.5 overflow-y-auto">
+                {snapshots.map((snap) => (
+                  <div
+                    key={snap.file_name}
+                    className="hr-card-inset flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-medium">
+                        {snap.file_name}
+                      </div>
+                      <div
+                        className="mt-0.5 text-[11px] tabular-nums"
+                        style={{ color: "var(--hr-text-faint)" }}
+                      >
+                        {formatBytes(snap.size_bytes)}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          void handleRestoreSnapshot(snap.file_name)
+                        }
+                        className="hr-btn-ghost"
+                        style={{ color: "var(--hr-amber)" }}
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        <span>Pulihkan</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          void handleDeleteSnapshot(snap.file_name)
+                        }
+                        className="hr-icon-btn"
+                        style={{
+                          width: 28,
+                          height: 28,
+                          color: "var(--hr-red)",
+                        }}
+                        title="Hapus titik pulih"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Local Storage Location */}
+          <section className="hr-card rounded-2xl p-5">
+            <div className="text-sm font-semibold">Lokasi Penyimpanan</div>
+            <p
+              className="mt-0.5 text-xs"
+              style={{ color: "var(--hr-text-muted)" }}
             >
-              <Save className="h-3.5 w-3.5" />
-              <span>Terapkan CSS</span>
-            </button>
-          </div>
+              Folder tempat buku, sampul, dan basis data perpustakaan disimpan
+              di perangkat ini.
+            </p>
+            <div
+              className="hr-card-inset mt-2.5 truncate rounded-xl px-3.5 py-2.5 text-xs select-text"
+              style={{ color: "var(--hr-text-muted)" }}
+              title={appInfo?.vault_path ?? ""}
+            >
+              {appInfo?.vault_path ?? "…"}
+            </div>
+          </section>
         </div>
-      </details>
+      )}
 
-      <Phase5SettingsSections
-        settings={settings}
-        onUpdateSettings={onUpdateSettings}
-        onStatus={onStatus}
-        onAppLockChanged={onAppLockChanged}
-        onLockNow={onLockNow}
-      />
+      {/* ======================== TAB 4: INTEGRASI ======================== */}
+      {tab === "integrations" && (
+        <IntegrationsSettingsTab onStatus={onStatus} />
+      )}
     </div>
   );
 }

@@ -201,14 +201,19 @@ export function SendToKindleModal({
             />
           </label>
 
-          <label className="flex items-center gap-2.5 text-xs">
-            <input
-              type="checkbox"
-              checked={saveDefault}
-              onChange={(e) => setSaveDefault(e.target.checked)}
-            />
+          <div className="flex items-center justify-between gap-3 text-xs">
             <span>Simpan sebagai alamat Kindle bawaan</span>
-          </label>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={saveDefault}
+              aria-label="Simpan sebagai alamat Kindle bawaan"
+              onClick={() => setSaveDefault((v) => !v)}
+              className="hr-switch"
+            >
+              <span className="hr-switch-thumb" />
+            </button>
+          </div>
 
           {/* Delivery Mode */}
           <div className="space-y-2">
@@ -218,7 +223,7 @@ export function SendToKindleModal({
             >
               Jalur Pengiriman
             </div>
-            <div className="hr-segment grid w-full grid-cols-2">
+            <div className="hr-segment-full">
               <button
                 type="button"
                 onClick={() => setMode("gateway")}
@@ -233,7 +238,7 @@ export function SendToKindleModal({
                 className="hr-segment-btn"
                 data-active={mode === "personal_smtp"}
               >
-                Email SMTP Pribadi
+                Email Pribadi
               </button>
             </div>
 
@@ -259,14 +264,14 @@ export function SendToKindleModal({
                 className="hr-card-inset flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-[11px]"
                 style={{ color: "var(--hr-text-muted)" }}
               >
-                <span>Pengirim email SMTP pribadi belum dikonfigurasi.</span>
+                <span>Email pengirim pribadi belum diatur.</span>
                 <button
                   type="button"
                   onClick={handleOpenSyncSetup}
                   className="shrink-0 font-semibold hover:underline"
                   style={{ color: "var(--hr-text)" }}
                 >
-                  Atur SMTP
+                  Atur Email
                 </button>
               </div>
             )}
