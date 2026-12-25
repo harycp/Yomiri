@@ -213,9 +213,15 @@ export function QuoteCardModal({
     };
   }, [data.coverUrl]);
 
+  const brandUrl =
+    tpl.id === "obsidian_studio" || tpl.id === "midnight_gradient"
+      ? yomiriMarkDark
+      : yomiriMarkLight;
+
   const effectiveShowCover = showCover && Boolean(coverAsset);
 
-  const renderToCanvas = (scale: number): HTMLCanvasElement => {
+  const renderToCanvas = async (scale: number): Promise<HTMLCanvasElement> => {
+    const brand = await loadImageSafe(brandUrl);
     const { w, h } = getDimensions(aspect, data.quote.length);
     const canvas = document.createElement("canvas");
     canvas.width = w * scale;
@@ -321,19 +327,28 @@ export function QuoteCardModal({
     if (showProgress && typeof data.percentage === "number") {
       metaParts.push(`${data.percentage.toFixed(1)}%`);
     }
-    ctx.fillText(metaParts.join(" · "), textStartX, footY + 40);
+    ctx.fillText(
+      metaParts.join(" · "),
+      textStartX,
+      footY + 40,
+      pad + cw - 160 - textStartX,
+    );
 
     // Brand signature
     ctx.fillStyle = tpl.accent;
     ctx.font = "italic 600 18px Georgia, serif";
     const sig = "Yomiri";
     const sigW = ctx.measureText(sig).width;
+    if (brand) {
+      ctx.drawImage(brand.img, pad + cw - 78 - sigW, footY + 21, 24, 24);
+    }
     ctx.fillText(sig, pad + cw - 48 - sigW, footY + 40);
 
     return canvas;
   };
 
-  const buildSvgString = (): string => {
+  const buildSvgString = async (): Promise<string> => {
+    const brand = await loadImageSafe(brandUrl);
     const { w, h } = getDimensions(aspect, data.quote.length);
     const pad = 64;
     const cw = w - pad * 2;
@@ -401,6 +416,7 @@ export function QuoteCardModal({
       <stop offset="100%" stop-color="${tpl.bgEnd || tpl.bg}" />
     </linearGradient>
     ${coverClipDef}
+    <clipPath id="metadata"><rect x="${textStartX}" y="${footY + 18}" width="${pad + cw - 160 - textStartX}" height="32" /></clipPath>
   </defs>
   <rect width="${w}" height="${h}" fill="url(#bg)" />
   <rect x="${pad}" y="${pad}" width="${cw}" height="${ch}" rx="20" fill="${tpl.cardBg}" stroke="${tpl.border}" stroke-width="2" />
@@ -411,7 +427,8 @@ export function QuoteCardModal({
   <line x1="${pad + 48}" y1="${footY - 26}" x2="${pad + cw - 48}" y2="${footY - 26}" stroke="${tpl.border}" />
   ${coverSvg}
   <text x="${textStartX}" y="${footY + 12}" fill="${tpl.text}" font-family="Inter, sans-serif" font-weight="600" font-size="22">${escapeXml(data.bookTitle.slice(0, 48))}</text>
-  <text x="${textStartX}" y="${footY + 40}" fill="${tpl.muted}" font-family="Inter, sans-serif" font-size="18">${escapeXml(metaParts.join(" · "))}</text>
+  <text clip-path="url(#metadata)" x="${textStartX}" y="${footY + 40}" fill="${tpl.muted}" font-family="Inter, sans-serif" font-size="18">${escapeXml(metaParts.join(" · "))}</text>
+  ${brand ? `<image href="${brand.dataUrl}" x="${pad + cw - 138}" y="${footY + 21}" width="24" height="24" />` : ""}
   <text x="${pad + cw - 48}" y="${footY + 40}" text-anchor="end" fill="${tpl.accent}" font-family="Georgia, serif" font-style="italic" font-weight="600" font-size="18">Yomiri</text>
 </svg>`;
   };
@@ -419,7 +436,7 @@ export function QuoteCardModal({
   const handleExportPng = async () => {
     setExporting(true);
     try {
-      const canvas = renderToCanvas(scaleExport);
+      const canvas = await renderToCanvas(scaleExport);
       const dataUrl = canvas.toDataURL("image/png");
       const base64 = dataUrl.split(",")[1] ?? "";
       const safeName =
@@ -440,7 +457,7 @@ export function QuoteCardModal({
   const handleExportSvg = async () => {
     setExporting(true);
     try {
-      const svg = buildSvgString();
+      const svg = await buildSvgString();
       const base64 = btoa(unescape(encodeURIComponent(svg)));
       const safeName =
         data.bookTitle.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 32) || "quote";
@@ -459,7 +476,7 @@ export function QuoteCardModal({
 
   const handleCopyPng = async () => {
     try {
-      const canvas = renderToCanvas(2);
+      const canvas = await renderToCanvas(2);
       const blob = await new Promise<Blob | null>((resolve) =>
         canvas.toBlob(resolve, "image/png"),
       );
@@ -603,12 +620,7 @@ export function QuoteCardModal({
                     }}
                   >
                     <img
-                      src={
-                        tpl.id === "obsidian_studio" ||
-                        tpl.id === "midnight_gradient"
-                          ? yomiriMarkDark
-                          : yomiriMarkLight
-                      }
+                      src={brandUrl}
                       alt=""
                       aria-hidden="true"
                       width={18}
