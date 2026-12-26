@@ -4,8 +4,8 @@
 
 <p align="center">
   <a href="https://github.com/harycp/Yomiri/actions/workflows/quality-gate.yml"><img src="https://github.com/harycp/Yomiri/actions/workflows/quality-gate.yml/badge.svg?branch=master" alt="Yomiri CI on master" /></a>
-  <a href="https://github.com/harycp/Yomiri/releases"><img src="https://img.shields.io/badge/release-in%20development-855538" alt="Release in development" /></a>
-  <a href="#development"><img src="https://img.shields.io/badge/downloads-source%20only-58534C" alt="Downloads are currently source only" /></a>
+  <a href="https://github.com/harycp/Yomiri/releases"><img src="https://img.shields.io/github/v/release/harycp/Yomiri?color=855538" alt="Latest release" /></a>
+  <a href="https://github.com/harycp/Yomiri/releases"><img src="https://img.shields.io/github/downloads/harycp/Yomiri/total?color=58534C" alt="Release downloads" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-474B40" alt="License AGPL-3.0-or-later" /></a>
 </p>
 
@@ -26,9 +26,15 @@ You can read offline without an account.
 
 The name pairs *yomi* (reading) with *shiori* (bookmark).
 
-> **Getting started** · The first public installers are in preparation.
-> [Build the desktop app](#development) today or follow
-> [GitHub Releases](https://github.com/harycp/Yomiri/releases) for future downloads.
+## Install
+
+**[Windows x64 downloads](https://github.com/harycp/Yomiri/releases)** · Open the
+latest release and choose the `.exe` for a personal computer or the `.msi` for
+a managed installation. Both installers are unsigned. Check the release notes
+for known limitations and compare the download with `SHA256SUMS.txt`.
+
+**Android** · A signed Android package is still in preparation. The screenshots
+below show a development build. You can also [build the desktop app](#development).
 
 ## Inside the reader
 

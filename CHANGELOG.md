@@ -5,6 +5,13 @@ Published builds will appear on [GitHub Releases](https://github.com/harycp/Yomi
 
 ## Unreleased
 
+## 0.1.0
+
+### First Windows build
+
+- Choose the EXE or MSI installer for Windows x64. Both contain the same reader.
+- Updated the HTML sanitizer to ammonia 4.2.7.
+
 ### Yomiri Stamp
 
 - The new stamp follows the reading theme in the app and on quote cards. It also appears on launcher icons, browser tabs and account emails.

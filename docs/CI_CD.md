@@ -6,8 +6,9 @@ feature/* atau fix/* → PR ke develop → PR rilis ke master → Quality Gate �
 
 Kerjakan perubahan di `develop` atau buat branch singkat dari `develop`.
 Pertahankan branch `develop` di GitHub setelah rilis. Branch `main` tidak
-memicu pipeline. Hanya Gateway Rust yang dipaketkan. Pemilihan hosting,
-deployment, migrasi produksi, installer desktop dan APK berada di luar workflow ini.
+memicu pipeline. Workflow utama memublikasikan Gateway Rust ke GHCR.
+Installer Windows menggunakan workflow terpisah. Deployment ke hosting,
+migrasi produksi dan APK berada di luar kedua workflow ini.
 
 ## Aktivasi pertama
 
@@ -73,3 +74,28 @@ Sediakan konfigurasi dan semua rahasia produksi, termasuk kedua kunci JWT,
 melalui pengelola rahasia runtime sesuai [panduan infrastruktur](INFRASTRUCTURE_SETUP.md).
 CI tidak memerlukan kredensial produksi. Jika paket sudah ada dan publikasi
 ditolak, periksa akses Actions repository ke paket tersebut.
+
+## Rilis Windows x64
+
+1. Di `develop`, samakan versi di `Cargo.toml`, `package.json`, `apps/ui/package.json`
+   dan `apps/desktop/tauri.conf.json`. Perbarui lockfile dan buat bagian
+   `## X.Y.Z` di `CHANGELOG.md`. Uji catatan dengan Python 3.11 atau lebih baru
+   melalui `python .github/scripts/release-notes.py vX.Y.Z`.
+2. Merge PR ke `master` dan tunggu workflow **Yomiri CI** pada commit tersebut
+   berhasil. Merge saja tidak membuat GitHub Release.
+3. Pilih **Actions → Windows release → Run workflow** pada `master`. Isi tag
+   `vX.Y.Z`. Biarkan opsi publikasi kosong untuk meninjau draf atau centang
+   untuk menerbitkan setelah verifikasi. Alternatifnya, push tag versi pada
+   commit yang sama untuk memicu publikasi otomatis. Pilih satu cara saja.
+4. Runner Windows menguji isi MSI dengan ekstraksi administratif dan memasang
+   EXE secara senyap pada mesin sementara. SHA-256 setiap salinan aplikasi harus
+   cocok dengan biner hasil build setelah penanda jenis paket Tauri disesuaikan
+   menjadi `MSI` atau `NSS`. Job publikasi mengunduh ulang
+   aset draf dan membandingkan tiap berkas dengan artefak build.
+5. Tinjau hasil di **Releases**. Jika publikasi terhenti setelah pembuatan draf,
+   periksa ketiga aset dan target commit sebelum melanjutkan dari draf tersebut.
+   Jangan menimpa versi yang telah diterbitkan. Gunakan nomor patch baru untuk koreksi.
+
+Installer Windows saat ini belum ditandatangani. Jangan memasukkan rahasia
+Gateway, kunci Android atau file `.env` ke dalam build. Pengujian installer
+tidak menggantikan pengujian manual fitur membaca dan pemulihan pustaka.
