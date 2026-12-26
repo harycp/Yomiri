@@ -28,6 +28,7 @@ pub struct UpstashL2Cache {
 impl UpstashL2Cache {
     pub fn from_config(cfg: &UpstashConfig) -> AppResult<Self> {
         let http = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(EXTERNAL_HTTP_TIMEOUT_SECS))
             .user_agent("yomiri-server/0.1")
             .build()
@@ -67,9 +68,8 @@ impl UpstashL2Cache {
 
         if !resp.status().is_success() {
             let status = resp.status();
-            let text = resp.text().await.unwrap_or_default();
             return Err(AppError::internal(format!(
-                "Upstash REST returned {status}: {text}"
+                "Upstash REST returned {status}"
             )));
         }
 
@@ -77,7 +77,13 @@ impl UpstashL2Cache {
             .json()
             .await
             .map_err(|err| AppError::internal(format!("Upstash JSON decode failed: {err}")))?;
-        Ok(payload.get("result").cloned().unwrap_or(Value::Null))
+        if payload.get("error").is_some_and(|v| !v.is_null()) {
+            return Err(AppError::internal("Upstash menolak perintah"));
+        }
+        payload
+            .get("result")
+            .cloned()
+            .ok_or_else(|| AppError::internal("Respons Upstash tidak valid"))
     }
 
     pub async fn get(&self, key: &str) -> AppResult<Option<String>> {
@@ -86,10 +92,29 @@ impl UpstashL2Cache {
     }
 
     pub async fn set(&self, key: &str, value: &str, ttl_secs: u64) -> AppResult<()> {
-        let _ = self
+        if !self.is_configured() {
+            return Ok(());
+        }
+        let result = self
             .command(json!(["SET", key, value, "EX", ttl_secs]))
             .await?;
+        if result.as_str() != Some("OK") {
+            return Err(AppError::internal("Upstash gagal menyimpan data"));
+        }
         Ok(())
+    }
+
+    pub(super) async fn compare_delete(&self, key: &str, expected: &str) -> AppResult<bool> {
+        const CLAIM: &str = "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0";
+        match self
+            .command(json!(["EVAL", CLAIM, 1, key, expected]))
+            .await?
+            .as_i64()
+        {
+            Some(1) => Ok(true),
+            Some(0) => Ok(false),
+            _ => Err(AppError::internal("Respons konsumsi OTP tidak valid")),
+        }
     }
 
     pub async fn incr_rate_limit(
@@ -101,14 +126,13 @@ impl UpstashL2Cache {
         if !self.is_configured() {
             return Ok((true, limit));
         }
+        const INCREMENT: &str = "local n = redis.call('INCR', KEYS[1]) if n == 1 or redis.call('TTL', KEYS[1]) < 0 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end return n";
         let count = self
-            .command(json!(["INCR", key]))
+            .command(json!(["EVAL", INCREMENT, 1, key, window_secs]))
             .await?
             .as_i64()
-            .unwrap_or(1);
-        if count == 1 {
-            let _ = self.command(json!(["EXPIRE", key, window_secs])).await?;
-        }
+            .filter(|n| *n > 0)
+            .ok_or_else(|| AppError::internal("Penghitung Upstash tidak valid"))?;
         Ok((count <= limit, (limit - count).max(0)))
     }
 }

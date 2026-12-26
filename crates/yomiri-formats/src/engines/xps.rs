@@ -22,9 +22,9 @@ use std::{
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use yomiri_models::{
-    BookFormat, BookMetadata, YomiriError, YomiriResult, LayoutMode, SectionInfo, TocNode,
+    BookFormat, BookMetadata, LayoutMode, SectionInfo, TocNode, YomiriError, YomiriResult,
 };
-use quick_xml::{
+use yomiri_xml::{
     Reader,
     events::{BytesStart, Event},
 };
@@ -63,7 +63,10 @@ impl OpcPackage {
             if entry.is_dir() {
                 continue;
             }
-            let raw_name = entry.name().to_string();
+            let raw_name = entry
+                .name()
+                .map_err(|e| YomiriError::ParseError(e.to_string()))?
+                .into_owned();
             let norm = normalize_opc_uri(&raw_name);
 
             // Detect OPC interleaved piece: `<logical_part>/[0].piece` or `[N].last.piece`
@@ -109,7 +112,7 @@ impl OpcPackage {
                 let mut e = guard
                     .by_name(name)
                     .map_err(|err| YomiriError::NotFound(err.to_string()))?;
-                let mut buf = Vec::with_capacity(usize::try_from(e.size()).unwrap_or(0));
+                let mut buf = Vec::with_capacity(e.size().min(64 * 1024) as usize);
                 e.read_to_end(&mut buf)?;
                 Ok(buf)
             }
@@ -523,7 +526,7 @@ fn attr_local(e: &BytesStart<'_>, name: &str) -> Option<String> {
             .local_name()
             .as_ref()
             .eq_ignore_ascii_case(name.as_bytes())
-            && let Ok(v) = a.unescape_value()
+            && let Ok(v) = a.normalized_value(yomiri_xml::XmlVersion::Implicit1_0)
         {
             return Some(v.into_owned());
         }
@@ -532,11 +535,10 @@ fn attr_local(e: &BytesStart<'_>, name: &str) -> Option<String> {
 }
 
 fn parse_opc_rels(xml: &str, base_dir: &str) -> Vec<(String, String, String)> {
-    let mut reader = Reader::from_str(xml);
-    let mut buf = Vec::new();
+    let mut reader = Reader::new(xml);
     let mut out = Vec::new();
     loop {
-        match reader.read_event_into(&mut buf) {
+        match reader.read_event() {
             Ok(Event::Start(e) | Event::Empty(e)) if e.local_name().as_ref() == b"Relationship" => {
                 let id = attr_local(&e, "Id").unwrap_or_default();
                 let ty = attr_local(&e, "Type").unwrap_or_default();
@@ -547,25 +549,22 @@ fn parse_opc_rels(xml: &str, base_dir: &str) -> Vec<(String, String, String)> {
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
-        buf.clear();
     }
     out
 }
 
 fn parse_xps_core_props(xml: &str, metadata: &mut BookMetadata) {
-    let mut reader = Reader::from_str(xml);
-    reader.config_mut().trim_text(true);
-    let mut buf = Vec::new();
+    let mut reader = Reader::new(xml);
+    reader.trim_text(true);
     let mut tag = String::new();
     loop {
-        match reader.read_event_into(&mut buf) {
+        match reader.read_event() {
             Ok(Event::Start(e)) => {
                 tag = String::from_utf8_lossy(e.local_name().as_ref()).to_ascii_lowercase();
             }
             Ok(Event::End(_)) => tag.clear(),
             Ok(Event::Text(t)) => {
-                let v = t
-                    .unescape()
+                let v = yomiri_xml::unescape(&t)
                     .map(|s| s.trim().to_string())
                     .unwrap_or_default();
                 if v.is_empty() {
@@ -584,16 +583,14 @@ fn parse_xps_core_props(xml: &str, metadata: &mut BookMetadata) {
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
-        buf.clear();
     }
 }
 
 fn parse_document_references(xml: &str, base_dir: &str) -> Vec<String> {
-    let mut reader = Reader::from_str(xml);
-    let mut buf = Vec::new();
+    let mut reader = Reader::new(xml);
     let mut out = Vec::new();
     loop {
-        match reader.read_event_into(&mut buf) {
+        match reader.read_event() {
             Ok(Event::Start(e) | Event::Empty(e))
                 if e.local_name().as_ref() == b"DocumentReference" =>
             {
@@ -604,17 +601,15 @@ fn parse_document_references(xml: &str, base_dir: &str) -> Vec<String> {
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
-        buf.clear();
     }
     out
 }
 
 fn parse_page_contents(xml: &str, base_dir: &str) -> Vec<XpsPageRef> {
-    let mut reader = Reader::from_str(xml);
-    let mut buf = Vec::new();
+    let mut reader = Reader::new(xml);
     let mut out = Vec::new();
     loop {
-        match reader.read_event_into(&mut buf) {
+        match reader.read_event() {
             Ok(Event::Start(e) | Event::Empty(e)) if e.local_name().as_ref() == b"PageContent" => {
                 if let Some(src) = attr_local(&e, "Source") {
                     let w = attr_local(&e, "Width")
@@ -633,16 +628,14 @@ fn parse_page_contents(xml: &str, base_dir: &str) -> Vec<XpsPageRef> {
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
-        buf.clear();
     }
     out
 }
 
 fn sniff_fixed_page_dims(xml: &str) -> Option<(f32, f32)> {
-    let mut reader = Reader::from_str(xml);
-    let mut buf = Vec::new();
+    let mut reader = Reader::new(xml);
     loop {
-        match reader.read_event_into(&mut buf) {
+        match reader.read_event() {
             Ok(Event::Start(e) | Event::Empty(e)) if e.local_name().as_ref() == b"FixedPage" => {
                 let w = attr_local(&e, "Width").and_then(|s| s.parse::<f32>().ok())?;
                 let h = attr_local(&e, "Height").and_then(|s| s.parse::<f32>().ok())?;
@@ -651,16 +644,14 @@ fn sniff_fixed_page_dims(xml: &str) -> Option<(f32, f32)> {
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
-        buf.clear();
     }
     None
 }
 
 fn parse_document_outlines(xml: &str, base_dir: &str, out: &mut Vec<(u8, String, String)>) {
-    let mut reader = Reader::from_str(xml);
-    let mut buf = Vec::new();
+    let mut reader = Reader::new(xml);
     loop {
-        match reader.read_event_into(&mut buf) {
+        match reader.read_event() {
             Ok(Event::Start(e) | Event::Empty(e)) if e.local_name().as_ref() == b"OutlineEntry" => {
                 let level = attr_local(&e, "OutlineLevel")
                     .and_then(|s| s.parse::<u8>().ok())
@@ -677,7 +668,6 @@ fn parse_document_outlines(xml: &str, base_dir: &str, out: &mut Vec<(u8, String,
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
-        buf.clear();
     }
 }
 
@@ -929,8 +919,7 @@ fn render_fixed_page_to_svg<F>(
 where
     F: Fn(&str) -> HashMap<u16, char>,
 {
-    let mut reader = Reader::from_str(xml);
-    let mut buf = Vec::new();
+    let mut reader = Reader::new(xml);
     let mut defs = String::new();
     let mut body = String::new();
     let mut text_lines: Vec<(f32, f32, String)> = Vec::new();
@@ -964,7 +953,7 @@ where
     };
 
     loop {
-        match reader.read_event_into(&mut buf) {
+        match reader.read_event() {
             Ok(Event::Start(e)) => {
                 let local = e.local_name();
                 match local.as_ref() {
@@ -1165,7 +1154,6 @@ where
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
-        buf.clear();
     }
 
     let style_block = if font_css.is_empty() {

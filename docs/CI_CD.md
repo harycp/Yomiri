@@ -44,15 +44,15 @@ dengan cermat sebelum merge.
 | Job | Yang diperiksa |
 | --- | --- |
 | Branch policy | PR ke master harus berasal dari develop di repository yang sama. Push master harus cocok dengan SHA hasil merge PR tersebut di API GitHub. |
-| Rust | rustfmt dan Clippy ketat pada Gateway, jscpd maksimum 3%, cargo-deny pada grafik dependensi Gateway, tes crate bersama, tes arsitektur dan laporan LCOV Gateway. |
+| Rust | rustfmt dan Clippy ketat pada Gateway, jscpd maksimum 3%, cargo-deny pada dependensi Gateway dan desktop, tes crate bersama, tes arsitektur dan laporan LCOV Gateway. |
 | UI | Instalasi dengan lockfile beku, TypeScript dan build produksi Vite. |
 | Container | Migrasi pada PostgreSQL 16 sementara, build image Linux AMD64, lalu respons /health dan koneksi database melalui /ready. |
 | Quality Gate | Semua job di atas harus berhasil. Job yang dilewati atau dibatalkan menggagalkan gate. |
 
 Cargo-deny melaporkan status pemeliharaan dependensi sebagai peringatan.
 Kerentanan, batasan dependensi dan sumber yang dilarang tetap menggagalkan
-pemeriksaan Gateway. Audit semua crate dapat dijalankan terpisah dengan
-`cargo deny --locked check advisories bans sources`. Cakupan baris dilaporkan
+pemeriksaan pada kedua aplikasi. Audit semua crate dapat dijalankan terpisah dengan
+`cargo deny --locked check -W unmaintained advisories bans sources`. Cakupan baris dilaporkan
 di ringkasan workflow dan artefak LCOV selama tujuh hari. Tetapkan ambang
 setelah tersedia pengukuran awal dari runner Linux.
 
@@ -72,7 +72,11 @@ dari ringkasan job agar versi yang dijalankan dapat direproduksi atau
 dikembalikan. Image mengekspor port 8080 dan berjalan sebagai UID 65532.
 Sediakan konfigurasi dan semua rahasia produksi, termasuk kedua kunci JWT,
 melalui pengelola rahasia runtime sesuai [panduan infrastruktur](INFRASTRUCTURE_SETUP.md).
-CI tidak memerlukan kredensial produksi. Jika paket sudah ada dan publikasi
+Uji container memakai PostgreSQL sementara dan konfigurasi SMTP serta Redis
+khusus CI dengan domain `.invalid`. Uji ini hanya memeriksa startup, kesehatan
+layanan dan PostgreSQL. Uji pengiriman OTP dan pembatasan permintaan perlu
+dijalankan terpisah di staging. CI tidak memerlukan kredensial produksi.
+Jika paket sudah ada dan publikasi
 ditolak, periksa akses Actions repository ke paket tersebut.
 
 ## Rilis Windows x64

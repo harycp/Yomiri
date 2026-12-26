@@ -2,10 +2,37 @@
 
 `yomiri` berjalan 100% **offline-first** menggunakan SQLite v3 (WAL + FTS5) lokal. Untuk sinkronisasi lintas perangkat, `yomiri` mendukung dua arsitektur resmi tanpa vendor lock-in:
 
-1. **Mode Gateway (`yomiri Cloud`)**: Seluruh layanan free-tier dikelola lewat **Gateway Server Rust (`crates/yomiri-server`)** sehingga kredensial infrastruktur (`DATABASE_URL`, `JWT_SECRET`, `GMAIL_SMTP_*`, `UPSTASH_*`, `CLOUDINARY_*`, `B2_*`) tetap aman di sisi server.
+1. **Mode Gateway (`yomiri Cloud`)** mengelola kredensial PostgreSQL, JWT, SMTP, Upstash, Cloudinary dan Backblaze B2 di `crates/yomiri-server`. Jangan sertakan kredensial ini dalam aplikasi klien.
 2. **Mode Serverless BYO Direct Drive**: Pengguna dapat menyinkronkan database delta (`yomiri-sync/manifest.json` + TTL lock `.lock`) dan biner buku langsung ke **WebDAV** pribadi, bucket **Backblaze B2 / S3 / MinIO**, atau **Folder Lokal** (OneDrive/Dropbox/Syncthing/NAS) tanpa menjalankan `yomiri-server`. Semua rahasia lokal (token sesi, password WebDAV, S3 secret access key, maupun App Password Gmail pribadi) disimpan di **OS Keyring (`yomiri.vault`)**.
 
 ---
+
+## Pemeriksaan sebelum deployment
+
+Gunakan `APP_ENV=production` untuk layanan publik dan `APP_ENV=staging` untuk pengujian integrasi.
+Mode pengembangan lokal mengizinkan pengaturan bawaan untuk JWT, cache memori, dan simulasi email.
+Simpan rahasia pada pengelola rahasia hosting. Gunakan `.env` hanya di komputer lokal.
+
+- Isi `DATABASE_URL` dengan alamat PostgreSQL dan gunakan TLS untuk database jarak jauh.
+- Gunakan dua nilai acak berbeda untuk `JWT_ACCESS_SECRET` dan `JWT_REFRESH_SECRET`. Buat masing-masing dari setidaknya 32 byte acak. Nilai bawaan dan contoh ditolak. Token akses memakai HS256. Token refresh berupa token acak yang disimpan sebagai hash. Mengganti variabel refresh saja tidak mencabut sesi aktif.
+- Gunakan masa berlaku positif dalam detik. Nilai standar untuk akses dan refresh masing-masing 900 dan 2592000. Masa berlaku refresh harus lebih panjang.
+- Isi `GMAIL_SMTP_USER`, `GMAIL_SMTP_APP_PASSWORD`, `UPSTASH_REDIS_REST_URL` (HTTPS) dan `UPSTASH_REDIS_REST_TOKEN`. Pastikan token Redis dapat menjalankan `GET`, `SET` dan [skrip EVAL](https://upstash.com/docs/redis/sdks/ts/commands/scripts/eval) untuk konsumsi OTP dan pembatasan permintaan. Uji dengan akun staging. Setiap kombinasi email dan tujuan memiliki batas 10 percobaan verifikasi dalam 10 menit.
+
+Untuk memeriksa konfigurasi di PowerShell tanpa membuka port atau mengubah `.env`, jalankan dari root proyek.
+
+```powershell
+$previous = $env:APP_ENV
+try {
+    $env:APP_ENV = 'production'
+    cargo run --locked -p yomiri-server --bin api -- --check-config
+} finally {
+    $env:APP_ENV = $previous
+}
+```
+
+Pemeriksaan ini memvalidasi konfigurasi lokal. Uji koneksi melalui `/ready` dan uji integrasi di staging sebelum mengarahkan trafik publik.
+
+Jika kunci Cloudinary terekspos, [buat pasangan kunci pengganti](https://cloudinary.com/documentation/ts_how_to_rotate_api_keys_in_the_console) pada environment yang sama. Perbarui `CLOUDINARY_URL` secara privat di setiap Gateway, mulai ulang, uji unggah gambar, lalu nonaktifkan kunci lama dan periksa aktivitas akun. Jangan kirim tangkapan layar yang menampilkan rahasia.
 
 ## 1. Database PostgreSQL (`database/migrations/001` – `003`)
 

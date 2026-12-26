@@ -8,18 +8,18 @@ use std::{
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use chrono::Utc;
+use serde::Serialize;
+use uuid::Uuid;
 use yomiri_formats::{
     BookDocument, BookSearchMatch, FixedTextSpan, SectionPayload, compute_file_fingerprint,
     guess_image_extension, md5_bytes_hex, open_book, rewrite_html_asset_urls,
     sanitize_and_scope_book_css, search_document,
 };
 use yomiri_models::{
-    Book, BookMetadata, YomiriError, YomiriResult, LayoutMode, ReadingProgress, SectionInfo,
-    TocNode,
+    Book, BookMetadata, LayoutMode, ReadingProgress, SectionInfo, TocNode, YomiriError,
+    YomiriResult,
 };
 use yomiri_storage::StorageEngine;
-use serde::Serialize;
-use uuid::Uuid;
 
 const MAX_COVER_BYTES: usize = 2 * 1024 * 1024; // 2 MiB ceiling for generated cover thumbnails
 
@@ -419,7 +419,8 @@ pub fn sniff_book_extension(path: &Path) -> Option<&'static str> {
             let Ok(entry) = archive.by_index_raw(i) else {
                 continue;
             };
-            let name = entry.name().to_ascii_lowercase();
+            let Ok(name) = entry.name() else { continue };
+            let name = name.to_ascii_lowercase();
             if name == "manifest.json" {
                 return Some("hdz");
             }

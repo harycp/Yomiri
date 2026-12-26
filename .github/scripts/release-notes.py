@@ -35,6 +35,11 @@ def notes(tag):
         raise ValueError(f"Add exactly one non-empty '## {version}' section to CHANGELOG.md")
     root = f"https://github.com/harycp/Yomiri/blob/{tag}/"
     changes = entries[0].replace("](docs/", f"]({root}docs/")
+    advisory = (
+        " Dependency advisories remain under review for PDF, XML, archive handling and SQLite."
+        if tag == "v0.1.0"
+        else ""
+    )
     return f"""**Your books. Your quiet place.**
 
 Read and annotate your own books offline on Windows. No account or hosted server is required.
@@ -59,7 +64,7 @@ Get-FileHash .\\Yomiri_{version}_x64-setup.exe -Algorithm SHA256
 
 ## Before you start
 
-- Use books and backups from trusted sources. Dependency advisories remain under review for PDF, XML, archive handling and SQLite. [Report a security issue privately]({root}SECURITY.md).
+- Use books and backups from trusted sources.{advisory} [Report a security issue privately]({root}SECURITY.md).
 - Back up an existing library before upgrading. The source archives are for developers.
 - This release includes Windows installers only. Android signing and a hosted Gateway are separate work.
 

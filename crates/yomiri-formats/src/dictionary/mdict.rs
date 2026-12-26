@@ -22,7 +22,7 @@ use std::{
 use encoding_rs::Encoding;
 use flate2::read::ZlibDecoder;
 use yomiri_models::{YomiriError, YomiriResult};
-use quick_xml::{Reader, events::Event};
+use yomiri_xml::{Reader, events::Event};
 
 use super::{lzo1x::decompress_lzo1x, ripemd128::ripemd128};
 
@@ -837,15 +837,14 @@ fn decode_key_block_entries(
 
 fn parse_header_attrs(xml: &str) -> HashMap<String, String> {
     let mut map = HashMap::new();
-    let mut reader = Reader::from_str(xml);
-    let mut buf = Vec::new();
-    while let Ok(ev) = reader.read_event_into(&mut buf) {
+    let mut reader = Reader::new(xml);
+    while let Ok(ev) = reader.read_event() {
         match ev {
             Event::Start(e) | Event::Empty(e) => {
                 for attr in e.attributes().flatten() {
                     let k = String::from_utf8_lossy(attr.key.as_ref()).to_ascii_lowercase();
                     let v = attr
-                        .unescape_value()
+                        .normalized_value(yomiri_xml::XmlVersion::Implicit1_0)
                         .map(|c| c.into_owned())
                         .unwrap_or_else(|_| String::from_utf8_lossy(&attr.value).into_owned());
                     map.insert(k, v);
@@ -855,7 +854,6 @@ fn parse_header_attrs(xml: &str) -> HashMap<String, String> {
             Event::Eof => break,
             _ => {}
         }
-        buf.clear();
     }
     map
 }

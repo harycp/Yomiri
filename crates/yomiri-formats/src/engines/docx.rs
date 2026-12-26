@@ -18,9 +18,9 @@ use std::{
 };
 
 use yomiri_models::{
-    BookFormat, BookMetadata, YomiriError, YomiriResult, LayoutMode, SectionInfo, TocNode,
+    BookFormat, BookMetadata, LayoutMode, SectionInfo, TocNode, YomiriError, YomiriResult,
 };
-use quick_xml::{
+use yomiri_xml::{
     Reader,
     events::{BytesStart, Event},
 };
@@ -285,9 +285,10 @@ fn find_zip_entry_ci(archive: &mut ZipArchive<File>, target: &str) -> Option<Str
     let want = target.trim_start_matches('/').to_ascii_lowercase();
     for i in 0..archive.len() {
         if let Ok(entry) = archive.by_index(i)
-            && entry.name().trim_start_matches('/').to_ascii_lowercase() == want
+            && let Ok(name) = entry.name()
+            && name.trim_start_matches('/').to_ascii_lowercase() == want
         {
-            return Some(entry.name().to_string());
+            return Some(name.into_owned());
         }
     }
     None
@@ -295,7 +296,7 @@ fn find_zip_entry_ci(archive: &mut ZipArchive<File>, target: &str) -> Option<Str
 
 fn read_zip_bytes_ci(archive: &mut ZipArchive<File>, path: &str) -> YomiriResult<Vec<u8>> {
     if let Ok(mut entry) = archive.by_name(path) {
-        let mut buf = Vec::with_capacity(usize::try_from(entry.size()).unwrap_or(0));
+        let mut buf = Vec::with_capacity(entry.size().min(64 * 1024) as usize);
         entry.read_to_end(&mut buf)?;
         return Ok(buf);
     }
@@ -303,7 +304,7 @@ fn read_zip_bytes_ci(archive: &mut ZipArchive<File>, path: &str) -> YomiriResult
         let mut entry = archive
             .by_name(&real_name)
             .map_err(|e| YomiriError::NotFound(e.to_string()))?;
-        let mut buf = Vec::with_capacity(usize::try_from(entry.size()).unwrap_or(0));
+        let mut buf = Vec::with_capacity(entry.size().min(64 * 1024) as usize);
         entry.read_to_end(&mut buf)?;
         return Ok(buf);
     }
@@ -321,7 +322,7 @@ fn attr_local(e: &BytesStart<'_>, wanted: &str) -> Option<String> {
     for attr in e.attributes().flatten() {
         let local = attr.key.local_name();
         if local.as_ref().eq_ignore_ascii_case(wanted.as_bytes())
-            && let Ok(val) = attr.unescape_value()
+            && let Ok(val) = attr.normalized_value(yomiri_xml::XmlVersion::Implicit1_0)
         {
             return Some(val.into_owned());
         }
@@ -330,11 +331,10 @@ fn attr_local(e: &BytesStart<'_>, wanted: &str) -> Option<String> {
 }
 
 fn parse_rels_with_types(xml: &str, base_dir: &str) -> Vec<(String, String, String)> {
-    let mut reader = Reader::from_str(xml);
-    let mut buf = Vec::new();
+    let mut reader = Reader::new(xml);
     let mut out = Vec::new();
     loop {
-        match reader.read_event_into(&mut buf) {
+        match reader.read_event() {
             Ok(Event::Start(e) | Event::Empty(e)) if e.local_name().as_ref() == b"Relationship" => {
                 let id = attr_local(&e, "Id").unwrap_or_default();
                 let ty = attr_local(&e, "Type").unwrap_or_default();
@@ -350,17 +350,15 @@ fn parse_rels_with_types(xml: &str, base_dir: &str) -> Vec<(String, String, Stri
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
-        buf.clear();
     }
     out
 }
 
 fn parse_rels_map(xml: &str, base_dir: &str) -> HashMap<String, DocxRel> {
-    let mut reader = Reader::from_str(xml);
-    let mut buf = Vec::new();
+    let mut reader = Reader::new(xml);
     let mut map = HashMap::new();
     loop {
-        match reader.read_event_into(&mut buf) {
+        match reader.read_event() {
             Ok(Event::Start(e) | Event::Empty(e)) if e.local_name().as_ref() == b"Relationship" => {
                 if let (Some(id), Some(target)) = (attr_local(&e, "Id"), attr_local(&e, "Target")) {
                     let external = attr_local(&e, "TargetMode")
@@ -382,25 +380,22 @@ fn parse_rels_map(xml: &str, base_dir: &str) -> HashMap<String, DocxRel> {
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
-        buf.clear();
     }
     map
 }
 
 fn parse_core_properties(xml: &str, metadata: &mut BookMetadata) {
-    let mut reader = Reader::from_str(xml);
-    reader.config_mut().trim_text(true);
-    let mut buf = Vec::new();
+    let mut reader = Reader::new(xml);
+    reader.trim_text(true);
     let mut tag = String::new();
     loop {
-        match reader.read_event_into(&mut buf) {
+        match reader.read_event() {
             Ok(Event::Start(e)) => {
                 tag = String::from_utf8_lossy(e.local_name().as_ref()).to_ascii_lowercase();
             }
             Ok(Event::End(_)) => tag.clear(),
             Ok(Event::Text(t)) => {
-                let v = t
-                    .unescape()
+                let v = yomiri_xml::unescape(&t)
                     .map(|s| s.trim().to_string())
                     .unwrap_or_default();
                 if v.is_empty() {
@@ -421,19 +416,17 @@ fn parse_core_properties(xml: &str, metadata: &mut BookMetadata) {
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
-        buf.clear();
     }
 }
 
 fn parse_styles(xml: &str) -> HashMap<String, DocxStyle> {
-    let mut reader = Reader::from_str(xml);
-    let mut buf = Vec::new();
+    let mut reader = Reader::new(xml);
     let mut styles = HashMap::new();
     let mut cur_id: Option<String> = None;
     let mut cur = DocxStyle::default();
 
     loop {
-        match reader.read_event_into(&mut buf) {
+        match reader.read_event() {
             Ok(Event::Start(e)) => {
                 if e.local_name().as_ref() == b"style" {
                     cur_id = attr_local(&e, "styleId");
@@ -467,7 +460,6 @@ fn parse_styles(xml: &str) -> HashMap<String, DocxStyle> {
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
-        buf.clear();
     }
     styles
 }
@@ -484,8 +476,7 @@ fn parse_ooxml_bool(e: &BytesStart<'_>) -> bool {
 
 /// Maps `numId` -> map of `ilvl` -> `is_ordered`.
 fn parse_numbering(xml: &str) -> HashMap<String, HashMap<u8, bool>> {
-    let mut reader = Reader::from_str(xml);
-    let mut buf = Vec::new();
+    let mut reader = Reader::new(xml);
     let mut abs_levels: HashMap<String, HashMap<u8, bool>> = HashMap::new();
     let mut num_to_abs: HashMap<String, String> = HashMap::new();
 
@@ -494,7 +485,7 @@ fn parse_numbering(xml: &str) -> HashMap<String, HashMap<u8, bool>> {
     let mut cur_num: Option<String> = None;
 
     loop {
-        match reader.read_event_into(&mut buf) {
+        match reader.read_event() {
             Ok(Event::Start(e)) => match e.local_name().as_ref() {
                 b"abstractNum" => cur_abs = attr_local(&e, "abstractNumId"),
                 b"lvl" => cur_lvl = attr_local(&e, "ilvl").and_then(|s| s.parse::<u8>().ok()),
@@ -530,7 +521,6 @@ fn parse_numbering(xml: &str) -> HashMap<String, HashMap<u8, bool>> {
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
-        buf.clear();
     }
 
     let mut out = HashMap::new();
@@ -543,15 +533,14 @@ fn parse_numbering(xml: &str) -> HashMap<String, HashMap<u8, bool>> {
 }
 
 fn parse_notes_xml(xml: &str, elem_name: &str) -> HashMap<i64, String> {
-    let mut reader = Reader::from_str(xml);
-    let mut buf = Vec::new();
+    let mut reader = Reader::new(xml);
     let mut out = HashMap::new();
     let mut cur_id: Option<i64> = None;
     let mut cur_text = String::new();
     let mut in_text = false;
 
     loop {
-        match reader.read_event_into(&mut buf) {
+        match reader.read_event() {
             Ok(Event::Start(e)) => {
                 let local = e.local_name();
                 if local.as_ref() == elem_name.as_bytes() {
@@ -566,7 +555,7 @@ fn parse_notes_xml(xml: &str, elem_name: &str) -> HashMap<i64, String> {
                 }
             }
             Ok(Event::Text(t)) if in_text && cur_id.is_some() => {
-                if let Ok(s) = t.unescape() {
+                if let Ok(s) = yomiri_xml::unescape(&t) {
                     cur_text.push_str(&s);
                 }
             }
@@ -588,7 +577,6 @@ fn parse_notes_xml(xml: &str, elem_name: &str) -> HashMap<i64, String> {
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
-        buf.clear();
     }
     out
 }
@@ -692,8 +680,7 @@ fn parse_document_blocks(
     styles: &HashMap<String, DocxStyle>,
     numbering: &HashMap<String, HashMap<u8, bool>>,
 ) -> (Vec<HtmlBlock>, Option<String>) {
-    let mut reader = Reader::from_str(xml);
-    let mut buf = Vec::new();
+    let mut reader = Reader::new(xml);
     let mut blocks: Vec<HtmlBlock> = Vec::new();
     let mut first_image: Option<String> = None;
 
@@ -738,12 +725,11 @@ fn parse_document_blocks(
     };
 
     loop {
-        match reader.read_event_into(&mut buf) {
+        match reader.read_event() {
             Ok(Event::Start(e)) => {
                 let local = e.local_name();
                 if skip_depth > 0 {
                     skip_depth += 1;
-                    buf.clear();
                     continue;
                 }
                 match local.as_ref() {
@@ -835,7 +821,6 @@ fn parse_document_blocks(
             }
             Ok(Event::Empty(e)) => {
                 if skip_depth > 0 {
-                    buf.clear();
                     continue;
                 }
                 let local = e.local_name();
@@ -964,7 +949,7 @@ fn parse_document_blocks(
                 }
             }
             Ok(Event::Text(t)) if skip_depth == 0 && !in_instr && in_text => {
-                if let Ok(s) = t.unescape() {
+                if let Ok(s) = yomiri_xml::unescape(&t) {
                     if in_ruby_rt {
                         ruby_rt_buf.push_str(&s);
                     } else if in_ruby_base {
@@ -984,7 +969,6 @@ fn parse_document_blocks(
                 let local = e.local_name();
                 if skip_depth > 0 {
                     skip_depth -= 1;
-                    buf.clear();
                     continue;
                 }
                 match local.as_ref() {
@@ -1138,7 +1122,6 @@ fn parse_document_blocks(
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
-        buf.clear();
     }
 
     close_open_list(&mut open_list, &mut blocks);

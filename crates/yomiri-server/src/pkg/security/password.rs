@@ -7,13 +7,18 @@ use argon2::{
 
 use crate::pkg::error::{AppError, AppResult, ErrorReason};
 
-pub fn hash_password(plain: &str) -> AppResult<String> {
+pub fn validate_password(plain: &str) -> AppResult<()> {
     if plain.len() < 8 {
         return Err(AppError::bad_request(
             ErrorReason::WeakPassword,
             "Password minimal 8 karakter",
         ));
     }
+    Ok(())
+}
+
+pub fn hash_password(plain: &str) -> AppResult<String> {
+    validate_password(plain)?;
     let salt = SaltString::generate(&mut OsRng);
     Argon2::default()
         .hash_password(plain.as_bytes(), &salt)

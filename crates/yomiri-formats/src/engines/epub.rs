@@ -9,9 +9,9 @@ use std::{
 };
 
 use yomiri_models::{
-    BookFormat, BookMetadata, YomiriError, YomiriResult, LayoutMode, SectionInfo, TocNode,
+    BookFormat, BookMetadata, LayoutMode, SectionInfo, TocNode, YomiriError, YomiriResult,
 };
-use quick_xml::{Reader, events::Event};
+use yomiri_xml::{Reader, events::Event};
 use zip::ZipArchive;
 
 use crate::{
@@ -139,7 +139,7 @@ impl EpubDocument {
 
         let normalized = archive_path.trim_start_matches('/');
         if let Ok(mut entry) = guard.by_name(normalized) {
-            let mut buf = Vec::with_capacity(usize::try_from(entry.size()).unwrap_or(0));
+            let mut buf = Vec::with_capacity(entry.size().min(64 * 1024) as usize);
             entry
                 .read_to_end(&mut buf)
                 .map_err(|e| YomiriError::IoError(e.to_string()))?;
@@ -149,7 +149,7 @@ impl EpubDocument {
         // Case-insensitive fallback for malformed EPUBs
         let target_lower = normalized.to_ascii_lowercase();
         let matched_name = (0..guard.len()).find_map(|i| {
-            let name = guard.by_index(i).ok()?.name().to_string();
+            let name = guard.by_index(i).ok()?.name().ok()?.into_owned();
             if name.to_ascii_lowercase() == target_lower {
                 Some(name)
             } else {
@@ -161,7 +161,7 @@ impl EpubDocument {
             let mut entry = guard
                 .by_name(&real_name)
                 .map_err(|e| YomiriError::NotFound(e.to_string()))?;
-            let mut buf = Vec::with_capacity(usize::try_from(entry.size()).unwrap_or(0));
+            let mut buf = Vec::with_capacity(entry.size().min(64 * 1024) as usize);
             entry
                 .read_to_end(&mut buf)
                 .map_err(|e| YomiriError::IoError(e.to_string()))?;
@@ -281,16 +281,16 @@ struct ParsedOpf {
 
 fn parse_container_opf_path(archive: &mut ZipArchive<File>) -> YomiriResult<String> {
     if let Ok(xml) = read_zip_string(archive, "META-INF/container.xml") {
-        let mut reader = Reader::from_str(&xml);
-        let mut buf = Vec::new();
+        let mut reader = Reader::new(&xml);
         loop {
-            match reader.read_event_into(&mut buf) {
+            match reader.read_event() {
                 Ok(Event::Empty(e) | Event::Start(e))
                     if local_name(e.name().as_ref()).eq_ignore_ascii_case("rootfile") =>
                 {
                     for attr in e.attributes().flatten() {
                         if local_name(attr.key.as_ref()).eq_ignore_ascii_case("full-path")
-                            && let Ok(val) = attr.unescape_value()
+                            && let Ok(val) =
+                                attr.normalized_value(yomiri_xml::XmlVersion::Implicit1_0)
                         {
                             return Ok(val.trim().to_string());
                         }
@@ -300,14 +300,16 @@ fn parse_container_opf_path(archive: &mut ZipArchive<File>) -> YomiriResult<Stri
                 Err(_) => break,
                 _ => {}
             }
-            buf.clear();
         }
     }
 
     // Fallback: search for first `.opf` file in archive
     for i in 0..archive.len() {
         if let Ok(entry) = archive.by_index(i) {
-            let name = entry.name().to_string();
+            let name = entry
+                .name()
+                .map_err(|e| YomiriError::ParseError(e.to_string()))?
+                .into_owned();
             if name.to_ascii_lowercase().ends_with(".opf") {
                 return Ok(name);
             }
@@ -320,8 +322,7 @@ fn parse_container_opf_path(archive: &mut ZipArchive<File>) -> YomiriResult<Stri
 }
 
 fn parse_opf(opf_xml: &str, opf_dir: &str, path: &Path) -> YomiriResult<ParsedOpf> {
-    let mut reader = Reader::from_str(opf_xml);
-    let mut buf = Vec::new();
+    let mut reader = Reader::new(opf_xml);
 
     let mut metadata = BookMetadata {
         charset: Some("utf-8".to_string()),
@@ -336,13 +337,14 @@ fn parse_opf(opf_xml: &str, opf_dir: &str, path: &Path) -> YomiriResult<ParsedOp
     let mut current_meta_property: Option<String> = None;
 
     loop {
-        match reader.read_event_into(&mut buf) {
+        match reader.read_event() {
             Ok(Event::Start(e)) => {
                 let tag = local_name(e.name().as_ref()).to_ascii_lowercase();
                 if tag == "spine" {
                     for attr in e.attributes().flatten() {
                         if local_name(attr.key.as_ref()).eq_ignore_ascii_case("toc")
-                            && let Ok(v) = attr.unescape_value()
+                            && let Ok(v) =
+                                attr.normalized_value(yomiri_xml::XmlVersion::Implicit1_0)
                         {
                             ncx_id = Some(v.to_string());
                         }
@@ -353,7 +355,7 @@ fn parse_opf(opf_xml: &str, opf_dir: &str, path: &Path) -> YomiriResult<ParsedOp
                     let mut content_attr = None;
                     for attr in e.attributes().flatten() {
                         let k = local_name(attr.key.as_ref()).to_ascii_lowercase();
-                        if let Ok(v) = attr.unescape_value() {
+                        if let Ok(v) = attr.normalized_value(yomiri_xml::XmlVersion::Implicit1_0) {
                             match k.as_str() {
                                 "property" => prop = Some(v.to_string()),
                                 "name" => name_attr = Some(v.to_string()),
@@ -380,7 +382,7 @@ fn parse_opf(opf_xml: &str, opf_dir: &str, path: &Path) -> YomiriResult<ParsedOp
                     let mut content_attr = None;
                     for attr in e.attributes().flatten() {
                         let k = local_name(attr.key.as_ref()).to_ascii_lowercase();
-                        if let Ok(v) = attr.unescape_value() {
+                        if let Ok(v) = attr.normalized_value(yomiri_xml::XmlVersion::Implicit1_0) {
                             if k == "name" {
                                 name_attr = Some(v.to_string());
                             } else if k == "content" {
@@ -398,7 +400,7 @@ fn parse_opf(opf_xml: &str, opf_dir: &str, path: &Path) -> YomiriResult<ParsedOp
                 }
             }
             Ok(Event::Text(e)) => {
-                if let Ok(text) = e.unescape() {
+                if let Ok(text) = yomiri_xml::unescape(&e) {
                     let trimmed = text.trim();
                     if !trimmed.is_empty() {
                         match current_tag.as_deref() {
@@ -465,7 +467,6 @@ fn parse_opf(opf_xml: &str, opf_dir: &str, path: &Path) -> YomiriResult<ParsedOp
             }
             _ => {}
         }
-        buf.clear();
     }
 
     if metadata.title.is_empty() {
@@ -523,7 +524,7 @@ fn parse_opf(opf_xml: &str, opf_dir: &str, path: &Path) -> YomiriResult<ParsedOp
 }
 
 fn insert_manifest_item(
-    e: &quick_xml::events::BytesStart<'_>,
+    e: &yomiri_xml::events::BytesStart<'_>,
     opf_dir: &str,
     manifest: &mut HashMap<String, ManifestItem>,
 ) {
@@ -533,7 +534,7 @@ fn insert_manifest_item(
     let mut properties = String::new();
     for attr in e.attributes().flatten() {
         let k = local_name(attr.key.as_ref()).to_ascii_lowercase();
-        if let Ok(v) = attr.unescape_value() {
+        if let Ok(v) = attr.normalized_value(yomiri_xml::XmlVersion::Implicit1_0) {
             match k.as_str() {
                 "id" => id = Some(v.to_string()),
                 "href" => href = Some(resolve_relative_path(opf_dir, &v)),
@@ -555,10 +556,10 @@ fn insert_manifest_item(
     }
 }
 
-fn insert_spine_ref(e: &quick_xml::events::BytesStart<'_>, spine_ids: &mut Vec<String>) {
+fn insert_spine_ref(e: &yomiri_xml::events::BytesStart<'_>, spine_ids: &mut Vec<String>) {
     for attr in e.attributes().flatten() {
         if local_name(attr.key.as_ref()).eq_ignore_ascii_case("idref")
-            && let Ok(v) = attr.unescape_value()
+            && let Ok(v) = attr.normalized_value(yomiri_xml::XmlVersion::Implicit1_0)
         {
             spine_ids.push(v.to_string());
         }
@@ -584,15 +585,14 @@ fn parse_ncx(
     ncx_dir: &str,
     section_index_by_href: &HashMap<String, usize>,
 ) -> Vec<TocNode> {
-    let mut reader = Reader::from_str(ncx_xml);
-    let mut buf = Vec::new();
+    let mut reader = Reader::new(ncx_xml);
     let mut stack: Vec<TocNode> = Vec::new();
     let mut roots: Vec<TocNode> = Vec::new();
     let mut in_text = false;
     let mut counter = 0usize;
 
     loop {
-        match reader.read_event_into(&mut buf) {
+        match reader.read_event() {
             Ok(Event::Start(e)) => {
                 let tag = local_name(e.name().as_ref()).to_ascii_lowercase();
                 if tag == "navpoint" {
@@ -600,7 +600,8 @@ fn parse_ncx(
                     let mut id = format!("ncx-{counter}");
                     for attr in e.attributes().flatten() {
                         if local_name(attr.key.as_ref()).eq_ignore_ascii_case("id")
-                            && let Ok(v) = attr.unescape_value()
+                            && let Ok(v) =
+                                attr.normalized_value(yomiri_xml::XmlVersion::Implicit1_0)
                         {
                             id = v.to_string();
                         }
@@ -624,7 +625,7 @@ fn parse_ncx(
                 }
             }
             Ok(Event::Text(e)) if in_text => {
-                if let (Some(node), Ok(txt)) = (stack.last_mut(), e.unescape()) {
+                if let (Some(node), Ok(txt)) = (stack.last_mut(), yomiri_xml::unescape(&e)) {
                     node.label.push_str(txt.trim());
                 }
             }
@@ -645,14 +646,13 @@ fn parse_ncx(
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
-        buf.clear();
     }
 
     roots
 }
 
 fn apply_ncx_content(
-    e: &quick_xml::events::BytesStart<'_>,
+    e: &yomiri_xml::events::BytesStart<'_>,
     ncx_dir: &str,
     section_index_by_href: &HashMap<String, usize>,
     stack: &mut [TocNode],
@@ -662,7 +662,7 @@ fn apply_ncx_content(
     };
     for attr in e.attributes().flatten() {
         if local_name(attr.key.as_ref()).eq_ignore_ascii_case("src")
-            && let Ok(v) = attr.unescape_value()
+            && let Ok(v) = attr.normalized_value(yomiri_xml::XmlVersion::Implicit1_0)
         {
             let (base_path, full_href) = resolve_toc_href(ncx_dir, &v);
             node.section_index = section_index_by_href.get(&base_path).copied();
@@ -676,8 +676,7 @@ fn parse_epub3_nav(
     nav_dir: &str,
     section_index_by_href: &HashMap<String, usize>,
 ) -> Vec<TocNode> {
-    let mut reader = Reader::from_str(nav_html);
-    let mut buf = Vec::new();
+    let mut reader = Reader::new(nav_html);
     let mut in_toc_nav = false;
     let mut in_anchor = false;
     let mut current_base_path = String::new();
@@ -687,13 +686,13 @@ fn parse_epub3_nav(
     let mut counter = 0usize;
 
     loop {
-        match reader.read_event_into(&mut buf) {
+        match reader.read_event() {
             Ok(Event::Start(e)) => {
                 let tag = local_name(e.name().as_ref()).to_ascii_lowercase();
                 if tag == "nav" {
                     let is_toc = e.attributes().flatten().any(|a| {
                         local_name(a.key.as_ref()).eq_ignore_ascii_case("type")
-                            && a.unescape_value()
+                            && a.normalized_value(yomiri_xml::XmlVersion::Implicit1_0)
                                 .map(|v| v.contains("toc"))
                                 .unwrap_or(false)
                     });
@@ -707,7 +706,8 @@ fn parse_epub3_nav(
                     current_full_href.clear();
                     for attr in e.attributes().flatten() {
                         if local_name(attr.key.as_ref()).eq_ignore_ascii_case("href")
-                            && let Ok(v) = attr.unescape_value()
+                            && let Ok(v) =
+                                attr.normalized_value(yomiri_xml::XmlVersion::Implicit1_0)
                         {
                             let (base, full) = resolve_toc_href(nav_dir, &v);
                             current_base_path = base;
@@ -717,7 +717,7 @@ fn parse_epub3_nav(
                 }
             }
             Ok(Event::Text(e)) if in_anchor => {
-                if let Ok(txt) = e.unescape() {
+                if let Ok(txt) = yomiri_xml::unescape(&e) {
                     if !current_label.is_empty() {
                         current_label.push(' ');
                     }
@@ -746,7 +746,6 @@ fn parse_epub3_nav(
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
-        buf.clear();
     }
 
     nodes

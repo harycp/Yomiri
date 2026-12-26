@@ -81,6 +81,8 @@ jobs:
         run: npx --yes jscpd@4.0.8 --min-lines 10 --min-tokens 80 --threshold 3 crates/yomiri-server/src
       - name: Gateway dependency advisories, bans and sources
         run: cargo deny --locked --manifest-path crates/yomiri-server/Cargo.toml check -W unmaintained advisories bans sources
+      - name: Desktop dependency advisories, bans and sources
+        run: cargo deny --locked --manifest-path apps/desktop/Cargo.toml check -W unmaintained advisories bans sources
       - name: Shared Rust libraries
         run: cargo test --locked --workspace --exclude yomiri-desktop --exclude yomiri-server
       - name: Gateway tests, architecture contracts and coverage
@@ -142,8 +144,13 @@ jobs:
             --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "yomiri-server:$GITHUB_SHA" .
       - name: Check health and database readiness
         run: |
+          # Only PostgreSQL is contacted. Mail and cache use disposable, non-routable test settings.
           docker run -d --name gateway --network host \
             -e DATABASE_URL=postgres://postgres:ci_local@127.0.0.1:5432/yomiri_ci \
+            -e GMAIL_SMTP_HOST=smtp.invalid -e GMAIL_SMTP_USER=ci@example.invalid \
+            -e GMAIL_SMTP_APP_PASSWORD="$(openssl rand -hex 16)" \
+            -e UPSTASH_REDIS_REST_URL=https://redis.invalid \
+            -e UPSTASH_REDIS_REST_TOKEN="$(openssl rand -hex 32)" \
             -e JWT_ACCESS_SECRET="$(openssl rand -hex 32)" \
             -e JWT_REFRESH_SECRET="$(openssl rand -hex 32)" "yomiri-server:$GITHUB_SHA"
           trap 'docker rm -f gateway' EXIT

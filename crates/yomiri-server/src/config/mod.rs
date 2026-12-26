@@ -162,38 +162,129 @@ impl CloudinaryConfig {
 
 impl AppConfig {
     pub fn from_env() -> AppResult<Self> {
-        Ok(Self {
-            bind_addr: env_non_empty("SERVER_BIND_ADDR")
-                .unwrap_or_else(|| DEFAULT_BIND_ADDR.to_string()),
-            environment: env_non_empty("APP_ENV").unwrap_or_else(|| "development".to_string()),
-            database_url: env_secret("DATABASE_URL"),
+        Self::load(env_non_empty)
+    }
+
+    fn load(read: impl Fn(&str) -> Option<String>) -> AppResult<Self> {
+        let environment = read("APP_ENV").unwrap_or_else(|| "development".to_string());
+        let secret = |name: &str| read(name).map(SecretString::from);
+        let config = Self {
+            bind_addr: read("SERVER_BIND_ADDR").unwrap_or_else(|| DEFAULT_BIND_ADDR.to_string()),
+            environment,
+            database_url: secret("DATABASE_URL"),
             jwt: JwtConfig {
-                access_secret: env_secret("JWT_ACCESS_SECRET").unwrap_or_else(|| {
+                access_secret: secret("JWT_ACCESS_SECRET").unwrap_or_else(|| {
                     SecretString::from("dev_only_access_secret_replace_in_prod")
                 }),
-                refresh_secret: env_secret("JWT_REFRESH_SECRET").unwrap_or_else(|| {
+                refresh_secret: secret("JWT_REFRESH_SECRET").unwrap_or_else(|| {
                     SecretString::from("dev_only_refresh_secret_replace_in_prod")
                 }),
-                access_ttl_secs: env_parse("JWT_ACCESS_TTL_SECONDS", DEFAULT_JWT_ACCESS_TTL_SECS),
-                refresh_ttl_secs: env_parse(
-                    "JWT_REFRESH_TTL_SECONDS",
+                access_ttl_secs: parse_setting(
+                    read("JWT_ACCESS_TTL_SECONDS"),
+                    DEFAULT_JWT_ACCESS_TTL_SECS,
+                    "JWT_ACCESS_TTL_SECONDS",
+                )?,
+                refresh_ttl_secs: parse_setting(
+                    read("JWT_REFRESH_TTL_SECONDS"),
                     DEFAULT_JWT_REFRESH_TTL_SECS,
-                ),
+                    "JWT_REFRESH_TTL_SECONDS",
+                )?,
             },
             redis: UpstashConfig {
-                rest_url: env_non_empty("UPSTASH_REDIS_REST_URL"),
-                rest_token: env_secret("UPSTASH_REDIS_REST_TOKEN"),
+                rest_url: read("UPSTASH_REDIS_REST_URL"),
+                rest_token: secret("UPSTASH_REDIS_REST_TOKEN"),
             },
             smtp: SmtpConfig {
-                host: env_non_empty("GMAIL_SMTP_HOST")
-                    .unwrap_or_else(|| DEFAULT_SMTP_HOST.to_string()),
-                port: env_parse("GMAIL_SMTP_PORT", DEFAULT_SMTP_PORT),
-                username: env_non_empty("GMAIL_SMTP_USER"),
-                app_password: env_secret("GMAIL_SMTP_APP_PASSWORD"),
+                host: read("GMAIL_SMTP_HOST").unwrap_or_else(|| DEFAULT_SMTP_HOST.to_string()),
+                port: parse_setting(
+                    read("GMAIL_SMTP_PORT"),
+                    DEFAULT_SMTP_PORT,
+                    "GMAIL_SMTP_PORT",
+                )?,
+                username: read("GMAIL_SMTP_USER"),
+                app_password: secret("GMAIL_SMTP_APP_PASSWORD"),
             },
-            cloudinary: CloudinaryConfig::load(env_non_empty)?,
-            b2: B2Config::load(env_non_empty)?,
-        })
+            cloudinary: CloudinaryConfig::load(&read)?,
+            b2: B2Config::load(&read)?,
+        };
+        config.validate()?;
+        Ok(config)
+    }
+
+    pub(crate) fn validate(&self) -> AppResult<()> {
+        let jwt = &self.jwt;
+        if jwt.access_ttl_secs <= 0
+            || jwt.refresh_ttl_secs <= jwt.access_ttl_secs
+            || chrono::Duration::try_seconds(jwt.refresh_ttl_secs)
+                .and_then(|ttl| chrono::Utc::now().checked_add_signed(ttl))
+                .is_none()
+        {
+            return Err(AppError::internal(
+                "TTL JWT harus positif dan refresh harus lebih lama dari access",
+            ));
+        }
+        match self.environment.to_ascii_lowercase().as_str() {
+            "development" | "dev" | "local" | "test" => return Ok(()),
+            "production" | "prod" | "staging" => {}
+            _ => return Err(AppError::internal("APP_ENV tidak dikenali")),
+        }
+        let access = jwt.access_secret.expose_secret();
+        let refresh = jwt.refresh_secret.expose_secret();
+        if access == refresh
+            || [access, refresh].iter().any(|key| {
+                key.len() < 32 || key.starts_with("dev_only_") || key.starts_with("change_me_")
+            })
+        {
+            return Err(AppError::internal(
+                "JWT_ACCESS_SECRET dan JWT_REFRESH_SECRET harus berbeda, minimal 32 byte dan bukan nilai contoh",
+            ));
+        }
+        if self.database_url.as_ref().is_none_or(|url| {
+            let value = url.expose_secret();
+            value.contains("YOUR_PASSWORD")
+                || !(value.starts_with("postgres://") || value.starts_with("postgresql://"))
+        }) {
+            return Err(AppError::internal("DATABASE_URL PostgreSQL wajib diisi"));
+        }
+        if self
+            .smtp
+            .username
+            .as_deref()
+            .is_none_or(|u| !u.contains('@') || u == "your_account@gmail.com")
+            || self.smtp.app_password.as_ref().is_none_or(|p| {
+                p.expose_secret().is_empty() || p.expose_secret() == "xxxx_xxxx_xxxx_xxxx"
+            })
+            || self.smtp.port == 0
+        {
+            return Err(AppError::internal(
+                "Lengkapi konfigurasi Gmail SMTP untuk pengiriman OTP",
+            ));
+        }
+        let valid_url = self
+            .redis
+            .rest_url
+            .as_deref()
+            .and_then(|v| reqwest::Url::parse(v).ok())
+            .is_some_and(|url| {
+                url.scheme() == "https"
+                    && url
+                        .host_str()
+                        .is_some_and(|host| host != "your_instance.upstash.io")
+                    && url.username().is_empty()
+                    && url.password().is_none()
+                    && url.query().is_none()
+                    && url.fragment().is_none()
+            });
+        if !valid_url
+            || self.redis.rest_token.as_ref().is_none_or(|t| {
+                t.expose_secret().is_empty() || t.expose_secret() == "YOUR_UPSTASH_REST_TOKEN"
+            })
+        {
+            return Err(AppError::internal(
+                "Lengkapi URL HTTPS dan token Upstash untuk pembatasan permintaan",
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -204,19 +295,97 @@ fn env_non_empty(key: &str) -> Option<String> {
         .filter(|val| !val.is_empty())
 }
 
-fn env_secret(key: &str) -> Option<SecretString> {
-    env_non_empty(key).map(SecretString::from)
-}
-
-fn env_parse<T: std::str::FromStr>(key: &str, default: T) -> T {
-    env_non_empty(key)
-        .and_then(|val| val.parse::<T>().ok())
-        .unwrap_or(default)
+fn parse_setting<T: std::str::FromStr>(
+    raw: Option<String>,
+    default: T,
+    name: &str,
+) -> AppResult<T> {
+    match raw {
+        None => Ok(default),
+        Some(raw) => raw
+            .parse()
+            .map_err(|_| AppError::internal(format!("{name} tidak valid"))),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn production(key: &str) -> Option<String> {
+        Some(
+            match key {
+                "APP_ENV" => "production",
+                "DATABASE_URL" => "postgres://localhost/yomiri_test",
+                "JWT_ACCESS_SECRET" => "test-access-key-with-at-least-32-bytes",
+                "JWT_REFRESH_SECRET" => "test-refresh-key-with-at-least-32-bytes",
+                "UPSTASH_REDIS_REST_URL" => "https://redis.invalid",
+                "UPSTASH_REDIS_REST_TOKEN" => "test-token",
+                "GMAIL_SMTP_USER" => "ci@example.invalid",
+                "GMAIL_SMTP_APP_PASSWORD" => "test-mail",
+                _ => return None,
+            }
+            .to_owned(),
+        )
+    }
+
+    #[test]
+    fn production_requires_real_configuration_without_local_fallbacks() {
+        assert!(AppConfig::load(|_| None).is_ok());
+        assert!(AppConfig::load(production).is_ok());
+        for missing in [
+            "DATABASE_URL",
+            "JWT_ACCESS_SECRET",
+            "JWT_REFRESH_SECRET",
+            "UPSTASH_REDIS_REST_URL",
+            "UPSTASH_REDIS_REST_TOKEN",
+            "GMAIL_SMTP_USER",
+            "GMAIL_SMTP_APP_PASSWORD",
+        ] {
+            assert!(
+                AppConfig::load(|key| if key == missing {
+                    None
+                } else {
+                    production(key)
+                })
+                .is_err(),
+                "{missing}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_unsafe_keys_ttls_and_transports_without_echoing_input() {
+        for (name, value) in [
+            ("APP_ENV", "prodution"),
+            ("JWT_ACCESS_SECRET", "change_me_access_secret_min_32_chars"),
+            (
+                "JWT_ACCESS_SECRET",
+                "test-refresh-key-with-at-least-32-bytes",
+            ),
+            ("JWT_REFRESH_SECRET", "short-private"),
+            ("JWT_ACCESS_TTL_SECONDS", "malformed-private"),
+            ("JWT_ACCESS_TTL_SECONDS", "-9"),
+            ("JWT_REFRESH_TTL_SECONDS", "800"),
+            ("JWT_REFRESH_TTL_SECONDS", "9223372036854775807"),
+            ("UPSTASH_REDIS_REST_URL", "http://redis.invalid"),
+            (
+                "UPSTASH_REDIS_REST_URL",
+                "https://name:password@redis.invalid",
+            ),
+            ("GMAIL_SMTP_PORT", "invalid-port"),
+        ] {
+            let err = AppConfig::load(|key| {
+                if key == name {
+                    Some(value.to_owned())
+                } else {
+                    production(key)
+                }
+            })
+            .unwrap_err();
+            assert!(!format!("{err:?}").contains(value));
+        }
+    }
 
     #[test]
     fn b2_endpoint_must_match_the_signing_region() {

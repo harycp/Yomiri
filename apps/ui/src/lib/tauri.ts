@@ -1,3 +1,4 @@
+import { version as appVersion } from "../../package.json";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
@@ -912,7 +913,7 @@ export async function getAppInfo(): Promise<AppInfo> {
   if (!isTauriRuntime()) {
     return {
       name: "Yomiri",
-      version: "0.1.0",
+      version: appVersion,
       platform: "browser-preview",
       vault_path: "~/yomiri/vault (preview)",
       protocol_origin: "http://yomiri.localhost",

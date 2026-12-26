@@ -16,8 +16,8 @@ apps/desktop/gen/
 
 # Env & Local Secrets
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
 database/.temp/
 
 # Local Databases & Vault

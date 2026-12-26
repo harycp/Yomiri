@@ -20,6 +20,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config = AppConfig::from_env()?;
     let bind_addr: SocketAddr = config.bind_addr.parse()?;
     let state = AppState::from_config(config)?;
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--check-config")) {
+        println!("Konfigurasi Gateway valid. Koneksi layanan belum diuji.");
+        return Ok(());
+    }
     let app = build_router(state);
 
     let listener = TcpListener::bind(bind_addr).await?;

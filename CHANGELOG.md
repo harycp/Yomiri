@@ -5,6 +5,15 @@ Published builds will appear on [GitHub Releases](https://github.com/harycp/Yomi
 
 ## Unreleased
 
+## 0.1.1
+
+### Security & Stability Update
+
+- Updated PDF, XML, ZIP and SQLite dependencies and switched the CB7 reader to sevenz-rust2.
+- Check backup paths, ZIP headers and database integrity before restoring library files.
+- Validate Gateway settings at startup, limit OTP verification attempts and allow only one request to claim a valid code.
+- Run dependency checks for both Windows desktop and Gateway code in CI.
+
 ## 0.1.0
 
 ### First Windows build

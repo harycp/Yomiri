@@ -7,7 +7,6 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use futures_util::StreamExt;
 use hmac::{Hmac, Mac};
-use quick_xml::{Reader, events::Event};
 use reqwest::{Body, Client, Method, StatusCode, Url};
 use sha2::{Digest, Sha256};
 use tokio::{
@@ -16,6 +15,7 @@ use tokio::{
 };
 use uuid::Uuid;
 use yomiri_models::{YomiriError, YomiriResult};
+use yomiri_xml::{Reader, events::Event};
 
 use super::{RemoteObjectStore, sanitize_relative_key};
 
@@ -704,8 +704,8 @@ fn aws_uri_encode(input: &str, encode_slash: bool) -> String {
 }
 
 fn parse_xml_tag_text(xml: &str, target_tag: &str) -> Option<String> {
-    let mut reader = Reader::from_str(xml);
-    reader.config_mut().trim_text(true);
+    let mut reader = Reader::new(xml);
+    reader.trim_text(true);
     let mut active = false;
     let mut out = String::new();
     loop {
@@ -719,7 +719,7 @@ fn parse_xml_tag_text(xml: &str, target_tag: &str) -> Option<String> {
                 }
             }
             Ok(Event::Text(t)) if active => {
-                if let Ok(decoded) = t.unescape() {
+                if let Ok(decoded) = yomiri_xml::unescape(&t) {
                     out.push_str(&decoded);
                 }
             }
@@ -743,8 +743,8 @@ struct ListV2Page {
 }
 
 fn parse_list_v2_xml(xml: &str) -> ListV2Page {
-    let mut reader = Reader::from_str(xml);
-    reader.config_mut().trim_text(true);
+    let mut reader = Reader::new(xml);
+    reader.trim_text(true);
     let mut page = ListV2Page {
         keys: Vec::new(),
         is_truncated: false,
@@ -764,7 +764,7 @@ fn parse_list_v2_xml(xml: &str) -> ListV2Page {
                 current_tag = local;
             }
             Ok(Event::Text(t)) => {
-                if let Ok(decoded) = t.unescape() {
+                if let Ok(decoded) = yomiri_xml::unescape(&t) {
                     let val = decoded.trim();
                     if in_contents && current_tag.eq_ignore_ascii_case("Key") && !val.is_empty() {
                         page.keys.push(val.to_string());
