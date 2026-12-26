@@ -5,7 +5,8 @@ See the [changelog](CHANGELOG.md) for work already implemented.
 
 ## First public builds
 
-- [ ] Build Windows x64 installers and an Android ARM64 release APK from the same reviewed revision.
+- [ ] Verify a published Windows x64 release with EXE and MSI installers.
+- [ ] Build an Android ARM64 release APK from a reviewed revision.
 - [ ] Set up Android release signing and test an update that preserves an existing library.
 - [ ] Verify offline startup, import, reading position, annotations and backup recovery on both platforms.
 - [ ] Review dependency advisories and document signing status and known limitations.
