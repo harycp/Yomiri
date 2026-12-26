@@ -1,5 +1,5 @@
-//! Dual-mode Delta Sync Engine (`yomiri Cloud` Gateway <-> PostgreSQL/R2 AND portable BYO
-//! `WebDAV` / `S3/R2` / `LocalFolder` with advisory lock, two-phase cursor commit, & binary sync).
+//! Dual-mode Delta Sync Engine (`yomiri Cloud` Gateway <-> PostgreSQL/B2 AND portable BYO
+//! `WebDAV` / `S3/B2` / `LocalFolder` with advisory lock, two-phase cursor commit, & binary sync).
 
 use std::{
     collections::{HashMap, HashSet},
@@ -21,7 +21,7 @@ use yomiri_storage::StorageEngine;
 use serde::{Deserialize, Serialize};
 use tokio::fs;
 
-use crate::drivers::{LocalFolderStore, RemoteObjectStore, S3R2Store, WebDavStore, gateway_r2};
+use crate::drivers::{LocalFolderStore, RemoteObjectStore, S3Store, WebDavStore, gateway_b2};
 
 const MANIFEST_KEY: &str = "manifest.json";
 const LOCK_KEY: &str = "yomiri.lock";
@@ -59,7 +59,7 @@ pub fn resolve_timestamp_conflict(
     }
 }
 
-/// Builds the concrete BYO `RemoteObjectStore` driver for `WebDav`, `S3R2`, or `LocalFolder`.
+/// Builds the concrete BYO `RemoteObjectStore` driver for `WebDav`, `S3Compatible`, or `LocalFolder`.
 pub fn build_byo_store(
     config: &SyncConfig,
     secrets: &SyncSecrets,
@@ -79,9 +79,9 @@ pub fn build_byo_store(
             )?;
             Ok(Arc::new(store))
         }
-        SyncProviderKind::S3R2 => {
+        SyncProviderKind::S3Compatible => {
             let secret_key = secrets.s3_secret_key.as_deref().unwrap_or("");
-            let store = S3R2Store::new(
+            let store = S3Store::new(
                 &config.s3_endpoint,
                 &config.s3_region,
                 &config.s3_bucket,
@@ -132,7 +132,7 @@ pub async fn test_sync_connection(
                 message: format!("Terhubung ke Yomiri Cloud sebagai {}", user.email),
             })
         }
-        SyncProviderKind::WebDav | SyncProviderKind::S3R2 | SyncProviderKind::LocalFolder => {
+        SyncProviderKind::WebDav | SyncProviderKind::S3Compatible | SyncProviderKind::LocalFolder => {
             let store = build_byo_store(config, secrets)?;
             let message = store.verify_connection().await?;
             Ok(ConnectionTestResult {
@@ -158,7 +158,7 @@ pub async fn run_sync_cycle(
             ..Default::default()
         }),
         SyncProviderKind::YomiriCloud => run_gateway_sync(storage, config, secrets).await,
-        SyncProviderKind::WebDav | SyncProviderKind::S3R2 | SyncProviderKind::LocalFolder => {
+        SyncProviderKind::WebDav | SyncProviderKind::S3Compatible | SyncProviderKind::LocalFolder => {
             let store = build_byo_store(config, secrets)?;
             run_byo_store_sync(storage, store.as_ref(), config).await
         }
@@ -209,7 +209,7 @@ async fn run_gateway_sync(
                     book.id,
                     book.format.as_str()
                 ));
-                if gateway_r2::download_book_via_gateway(
+                if gateway_b2::download_book_via_gateway(
                     &api,
                     access_token,
                     &book.id,
@@ -246,7 +246,7 @@ async fn run_gateway_sync(
                 && let Some(ref lp) = book.local_path
                 && Path::new(lp).is_file()
             {
-                match gateway_r2::upload_book_via_gateway(
+                match gateway_b2::upload_book_via_gateway(
                     &api,
                     access_token,
                     &book.id,
@@ -263,7 +263,7 @@ async fn run_gateway_sync(
                         return Err(YomiriError::Unauthorized(msg));
                     }
                     Err(_) => {
-                        // Server R2 may be unconfigured on free-tier self-host; preserve local integrity
+                        // Server B2 may be unconfigured on free-tier self-host; preserve local integrity
                         // and continue metadata sync cleanly without advancing false references.
                     }
                 }
@@ -273,7 +273,7 @@ async fn run_gateway_sync(
                 && book.cover_url.is_none()
                 && let Some(cover_path) = storage.vault().find_cover_file(&book.id)
             {
-                match gateway_r2::upload_cover_via_cloudinary(
+                match gateway_b2::upload_cover_via_cloudinary(
                     &api,
                     access_token,
                     &book.id,
@@ -338,7 +338,7 @@ async fn run_gateway_sync(
     })
 }
 
-/// Portable BYO sync against any `RemoteObjectStore` (`WebDavStore`, `S3R2Store`, `LocalFolderStore`).
+/// Portable BYO sync against any `RemoteObjectStore` (`WebDavStore`, `S3Store`, `LocalFolderStore`).
 pub async fn run_byo_store_sync(
     storage: &StorageEngine,
     store: &dyn RemoteObjectStore,

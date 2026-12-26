@@ -1,8 +1,8 @@
-//! Remote object storage drivers for portable BYO cloud/folder targets and Gateway R2.
+//! Remote object storage drivers for portable BYO cloud/folder targets and Gateway B2.
 
-pub mod gateway_r2;
+pub mod gateway_b2;
 pub mod local_folder;
-pub mod s3_r2;
+pub mod s3;
 pub mod webdav;
 
 use std::path::Path;
@@ -12,11 +12,11 @@ use yomiri_models::{YomiriError, YomiriResult};
 use uuid::Uuid;
 
 pub use local_folder::LocalFolderStore;
-pub use s3_r2::S3R2Store;
+pub use s3::S3Store;
 pub use webdav::WebDavStore;
 
 /// Abstract remote object storage for portable metadata manifests and streaming book/cover binaries
-/// across Cloudflare R2 / S3, WebDAV, and mounted local/synced folders.
+/// across Backblaze B2 / S3, WebDAV, and mounted local/synced folders.
 #[async_trait]
 pub trait RemoteObjectStore: Send + Sync {
     async fn put_object(&self, key: &str, bytes: Vec<u8>, content_type: &str) -> YomiriResult<()>;
@@ -34,7 +34,7 @@ pub trait RemoteObjectStore: Send + Sync {
         self.put_object(&probe_key, expected.as_bytes().to_vec(), "text/plain")
             .await?;
         let fetched = self.get_object(&probe_key).await;
-        let _ = self.delete_object(&probe_key).await;
+        self.delete_object(&probe_key).await?;
 
         let bytes = fetched?;
         if bytes != expected.as_bytes() {

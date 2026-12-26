@@ -1,5 +1,5 @@
 //! Credential vault (`yomiri.vault`) isolating JWT tokens, WebDAV passwords,
-//! S3/R2 secret keys, SMTP app passwords, App Lock hashes, KOReader keys, and OPDS passwords
+//! S3/B2 secret keys, SMTP app passwords, App Lock hashes, KOReader keys, and OPDS passwords
 //! strictly outside SQLite.
 //!
 //! - Desktop (Windows / macOS / Linux): native OS Keyring via `keyring` crate.

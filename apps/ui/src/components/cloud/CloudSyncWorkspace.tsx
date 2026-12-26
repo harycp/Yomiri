@@ -65,8 +65,8 @@ const PROVIDER_OPTIONS: {
   },
   {
     id: "s3_r2",
-    label: "S3 / R2",
-    hint: "Gunakan penyimpanan awan pribadi seperti Cloudflare R2, MinIO, atau Backblaze B2.",
+    label: "S3 / B2",
+    hint: "Gunakan Backblaze B2, MinIO, atau penyimpanan pribadi lain yang kompatibel dengan S3.",
   },
   {
     id: "local_folder",
@@ -803,7 +803,7 @@ export function CloudSyncWorkspace() {
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <label className="space-y-1 text-xs">
                       <span style={{ color: "var(--hr-text-muted)" }}>
-                        Alamat penyimpanan (S3 / R2)
+                        Alamat penyimpanan (S3 / B2)
                       </span>
                       <input
                         value={draft.s3_endpoint}
@@ -813,7 +813,7 @@ export function CloudSyncWorkspace() {
                             s3_endpoint: e.target.value,
                           }))
                         }
-                        placeholder="https://<account-id>.r2.cloudflarestorage.com"
+                        placeholder="https://s3.us-west-004.backblazeb2.com"
                         className="hr-input h-9 w-full px-3 text-xs"
                         style={{ backgroundColor: "var(--hr-surface)" }}
                       />
@@ -830,7 +830,7 @@ export function CloudSyncWorkspace() {
                             s3_region: e.target.value,
                           }))
                         }
-                        placeholder="auto / us-east-1"
+                        placeholder="auto / us-west-004"
                         className="hr-input h-9 w-full px-3 text-xs"
                         style={{ backgroundColor: "var(--hr-surface)" }}
                       />
@@ -871,7 +871,7 @@ export function CloudSyncWorkspace() {
                     </label>
                     <label className="space-y-1 text-xs">
                       <span style={{ color: "var(--hr-text-muted)" }}>
-                        Access Key ID
+                        Access Key ID (B2 Key ID)
                       </span>
                       <input
                         value={draft.s3_access_key_id}
@@ -889,7 +889,7 @@ export function CloudSyncWorkspace() {
                     <label className="space-y-1 text-xs">
                       <div className="flex items-center justify-between">
                         <span style={{ color: "var(--hr-text-muted)" }}>
-                          Secret Access Key
+                          Secret Access Key (B2 Application Key)
                         </span>
                         {syncConfigView?.has_s3_secret_key && (
                           <button
@@ -918,8 +918,7 @@ export function CloudSyncWorkspace() {
                   </div>
                   <div className="flex items-center justify-between gap-3 pt-1 text-xs">
                     <span>
-                      Mode jalur klasik (disarankan untuk Cloudflare R2 &amp;
-                      MinIO)
+                      Mode jalur klasik untuk Backblaze B2 dan MinIO
                     </span>
                     <button
                       type="button"

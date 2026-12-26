@@ -37,7 +37,7 @@ pub struct ApiEnvelope<T> {
 
 /// Client configuration pointing strictly to the yomiri Gateway API.
 /// Database credentials, JWT secrets, Gmail SMTP, Upstash Redis, Cloudinary API secret,
-/// and Cloudflare R2 secrets live exclusively server-side in `yomiri-server`.
+/// and Backblaze B2 secrets live exclusively server-side in `yomiri-server`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApiGatewayConfig {
@@ -110,15 +110,7 @@ pub struct SendToKindleRequest {
     pub content_base64: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct R2PresignResponse {
-    pub url: String,
-    pub object_key: String,
-    #[serde(default)]
-    pub method: Option<String>,
-    pub expires_in_seconds: u64,
-}
+pub use yomiri_models::B2PresignResponse;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -164,7 +156,7 @@ impl From<GatewayUserDevice> for UserDevice {
 /// Unified client for yomiri Gateway API:
 /// - Manual JWT/OTP Auth & Device management
 /// - Cloudinary signed cover uploads & cover metadata commit
-/// - Cloudflare R2 presigned book binary sync
+/// - Backblaze B2 presigned book binary sync
 /// - PostgreSQL row-level Delta Sync (`/api/v1/sync/{push,pull}`)
 /// - Cached metadata lookup & Send-to-Kindle
 #[derive(Clone)]
@@ -363,33 +355,33 @@ impl YomiriApiClient {
         Ok(())
     }
 
-    pub async fn request_r2_presign_upload(
+    pub async fn request_b2_presign_upload(
         &self,
         access_token: &str,
         book_id: &str,
         extension: &str,
-    ) -> YomiriResult<R2PresignResponse> {
+    ) -> YomiriResult<B2PresignResponse> {
         let resp = self
             .http
-            .post(self.endpoint("/api/v1/storage/r2-presign-upload"))
+            .post(self.endpoint("/api/v1/storage/b2-presign-upload"))
             .bearer_auth(access_token)
             .json(&serde_json::json!({ "bookId": book_id, "extension": extension }))
             .send()
             .await
             .map_err(|e| YomiriError::ServiceError(e.to_string()))?;
-        unwrap_envelope(resp, "storage/r2-presign-upload").await
+        unwrap_envelope(resp, "storage/b2-presign-upload").await
     }
 
-    pub async fn request_r2_presign_download(
+    pub async fn request_b2_presign_download(
         &self,
         access_token: &str,
         book_id: &str,
         object_key: Option<&str>,
         extension: Option<&str>,
-    ) -> YomiriResult<R2PresignResponse> {
+    ) -> YomiriResult<B2PresignResponse> {
         let resp = self
             .http
-            .post(self.endpoint("/api/v1/storage/r2-presign-download"))
+            .post(self.endpoint("/api/v1/storage/b2-presign-download"))
             .bearer_auth(access_token)
             .json(&serde_json::json!({
                 "bookId": book_id,
@@ -399,7 +391,7 @@ impl YomiriApiClient {
             .send()
             .await
             .map_err(|e| YomiriError::ServiceError(e.to_string()))?;
-        unwrap_envelope(resp, "storage/r2-presign-download").await
+        unwrap_envelope(resp, "storage/b2-presign-download").await
     }
 
     pub async fn push_sync_delta(

@@ -10,7 +10,7 @@ pub fn execute() -> HealthStatus {
         status: "healthy".to_string(),
         auth_mode: "manual_jwt_argon2id".to_string(),
         media_storage: "cloudinary".to_string(),
-        binary_storage: "cloudflare_r2".to_string(),
+        binary_storage: "backblaze_b2".to_string(),
     }
 }
 
@@ -24,6 +24,6 @@ mod tests {
         assert_eq!(status.service, "yomiri-server");
         assert_eq!(status.auth_mode, "manual_jwt_argon2id");
         assert_eq!(status.media_storage, "cloudinary");
-        assert_eq!(status.binary_storage, "cloudflare_r2");
+        assert_eq!(status.binary_storage, "backblaze_b2");
     }
 }

@@ -260,7 +260,7 @@ Konsistensi bentuk di **Quiet Ivory** mengikuti tingkat kedekatan dan ukuran ele
 
 - **Sinkronisasi (`CloudSyncWorkspace.tsx`)**:
   - Ditata menjadi **3 tab 1-kata** (`.hr-segment-full`: **`Ringkasan | Akun | Otomasi`**) di atas kartu `.hr-card rounded-2xl` tanpa border berat dan nol aksen biru.
-  - **`Ringkasan`**: Kartu status sinkronisasi + tombol **Uji Koneksi** & **Sinkronkan Sekarang**, banner non-destruktif `--hr-amber` saat perlu masuk ulang, laporan angka `tabular-nums`, serta pemilih 5 **Metode Penyimpanan** (`Lokal Saja | Yomiri Cloud | WebDAV | S3 / R2 | Folder Lokal`) yang hanya menampilkan isian kontekstual sesuai metode aktif.
+  - **`Ringkasan`**: Kartu status sinkronisasi + tombol **Uji Koneksi** & **Sinkronkan Sekarang**, banner non-destruktif `--hr-amber` saat perlu masuk ulang, laporan angka `tabular-nums`, serta pemilih 5 **Metode Penyimpanan** (`Lokal Saja | Yomiri Cloud | WebDAV | S3 / B2 | Folder Lokal`) yang hanya menampilkan isian kontekstual sesuai metode aktif.
   - **`Akun`**: `.hr-segment-full` (`Masuk | Daftar | Kode Email | Reset Sandi`), profil ringkas + daftar perangkat aktif `.hr-card-inset` dengan tombol cabut sesi (`data-danger="true"`), dan **Alamat server pribadi** dilipat rapi secara opsional.
   - **`Otomasi`**: Pilihan penyelesaian perbedaan data, jadwal otomatis, 5 sakelar `.hr-switch` Quiet Ivory, dan lipatan opsional **Email Pribadi untuk Kirim ke Kindle**.
 - **Edit & Cari Metadata (`BookMetadataModal.tsx`)**:

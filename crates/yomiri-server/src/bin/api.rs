@@ -2,9 +2,9 @@
 
 use std::net::SocketAddr;
 
-use yomiri_server::{AppState, build_router, config::AppConfig};
 use tokio::{net::TcpListener, signal};
 use tracing_subscriber::{EnvFilter, fmt, layer::SubscriberExt, util::SubscriberInitExt};
+use yomiri_server::{AppState, build_router, config::AppConfig};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -17,7 +17,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with(fmt::layer().json().with_target(true))
         .init();
 
-    let config = AppConfig::from_env();
+    let config = AppConfig::from_env()?;
     let bind_addr: SocketAddr = config.bind_addr.parse()?;
     let state = AppState::from_config(config)?;
     let app = build_router(state);

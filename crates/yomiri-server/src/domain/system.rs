@@ -21,6 +21,6 @@ pub struct ReadinessStatus {
     pub cache_l1_ready: bool,
     pub cache_l2_configured: bool,
     pub cloudinary_configured: bool,
-    pub r2_configured: bool,
+    pub b2_configured: bool,
     pub smtp_configured: bool,
 }

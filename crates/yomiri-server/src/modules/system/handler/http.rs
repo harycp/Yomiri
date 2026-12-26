@@ -36,7 +36,7 @@ async fn readiness_handler(
         database_connected,
         cache_l2_configured: state.cache.is_l2_configured(),
         cloudinary_configured: state.cloudinary.is_configured(),
-        r2_configured: state.r2.is_configured(),
+        b2_configured: state.b2.is_configured(),
         smtp_configured: state.mailer.is_smtp_configured(),
     };
     let data = get_readiness::execute(snapshot);

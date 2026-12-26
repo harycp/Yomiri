@@ -1,15 +1,15 @@
 //! PostgreSQL transactional Delta Sync adapter across all 14 yomiri entities with LWW conflict guards.
 
 use chrono::{DateTime, Utc};
+use serde_json::Value;
+use sqlx_core::{error::Error as SqlxError, query::query, row::Row, types::Json};
+use sqlx_postgres::PgPool;
+use uuid::Uuid;
 use yomiri_models::{
     Book, BookFormat, BookStyleOverride, Bookmark, Collection, CollectionBookLink, HighlightStyle,
     LayoutMode, Note, NoteContentFormat, PluginRecord, PluginType, ReadingProgress, ReadingSession,
     Shelf, ShelfBookLink, SyncDeltaBundle, SyncPushResponse, TextRule, UserSettings, VocabWord,
 };
-use serde_json::Value;
-use sqlx_core::{error::Error as SqlxError, query::query, row::Row, types::Json};
-use sqlx_postgres::PgPool;
-use uuid::Uuid;
 
 use crate::{
     modules::sync::ports::SyncStore,

@@ -1,23 +1,22 @@
-//! Pure-Rust AWS Signature V4 Presigned URL generator for Cloudflare R2 (zero heavy AWS SDK).
+//! Pure-Rust AWS Signature V4 Presigned URL generator for Backblaze B2 (zero heavy AWS SDK).
 
 use chrono::{DateTime, Utc};
 use hmac::{Hmac, Mac};
-use reqwest::Url;
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::ExposeSecret;
 use sha2::{Digest, Sha256};
 
 use crate::{
-    config::R2Config,
+    config::B2Config,
     domain::storage::PresignedUrlOutput,
     pkg::{
-        constants::DEFAULT_R2_PRESIGN_TTL_SECS,
+        constants::DEFAULT_B2_PRESIGN_TTL_SECS,
         error::{AppError, AppResult, ErrorReason},
     },
 };
 
 type HmacSha256 = Hmac<Sha256>;
 
-/// Port trait for generating user-scoped pre-signed R2 upload & download URLs.
+/// Port trait for generating user-scoped pre-signed B2 upload & download URLs.
 pub trait ObjectStoragePort: Send + Sync + Clone + 'static {
     fn is_configured(&self) -> bool;
 
@@ -37,40 +36,21 @@ pub trait ObjectStoragePort: Send + Sync + Clone + 'static {
 }
 
 #[derive(Clone)]
-struct R2Credentials {
-    access_key_id: String,
-    secret_access_key: SecretString,
-    bucket: String,
-    endpoint: String,
+pub struct B2Presigner {
+    creds: Option<B2Config>,
 }
 
-#[derive(Clone)]
-pub struct R2Presigner {
-    creds: Option<R2Credentials>,
-}
-
-impl R2Presigner {
+impl B2Presigner {
     #[must_use]
-    pub fn from_config(cfg: &R2Config) -> Self {
-        let creds = match (&cfg.access_key_id, &cfg.secret_access_key, &cfg.endpoint) {
-            (Some(ak), Some(sec), Some(ep)) if !cfg.bucket.trim().is_empty() => {
-                Some(R2Credentials {
-                    access_key_id: ak.clone(),
-                    secret_access_key: sec.clone(),
-                    bucket: cfg.bucket.trim().to_string(),
-                    endpoint: ep.trim_end_matches('/').to_string(),
-                })
-            }
-            _ => None,
-        };
+    pub fn from_config(creds: Option<B2Config>) -> Self {
         Self { creds }
     }
 
-    fn require_creds(&self) -> AppResult<&R2Credentials> {
+    fn require_creds(&self) -> AppResult<&B2Config> {
         self.creds.as_ref().ok_or_else(|| {
             AppError::service_unavailable(
-                ErrorReason::R2NotConfigured,
-                "Cloudflare R2 belum dikonfigurasi pada server",
+                ErrorReason::B2NotConfigured,
+                "Backblaze B2 belum dikonfigurasi pada server",
             )
         })
     }
@@ -85,32 +65,14 @@ impl R2Presigner {
         let creds = self.require_creds()?;
         let clean_key = sanitize_object_key(object_key)?;
         let ttl = if expires_in_seconds == 0 {
-            DEFAULT_R2_PRESIGN_TTL_SECS
+            DEFAULT_B2_PRESIGN_TTL_SECS
         } else {
             expires_in_seconds.min(604_800)
         };
 
-        let parsed = Url::parse(&creds.endpoint)
-            .map_err(|err| AppError::internal(format!("Endpoint R2 tidak valid: {err}")))?;
-
-        let host = match (parsed.host_str(), parsed.port()) {
-            (Some(h), Some(p)) => format!("{h}:{p}"),
-            (Some(h), None) => h.to_string(),
-            (None, _) => {
-                return Err(AppError::internal("Endpoint R2 tidak memiliki host"));
-            }
-        };
-
-        let base_path = parsed.path().trim_matches('/');
-        let mut segments = Vec::new();
-        if !base_path.is_empty() {
-            for seg in base_path.split('/') {
-                if !seg.is_empty() {
-                    segments.push(aws_uri_encode(seg));
-                }
-            }
-        }
-        segments.push(aws_uri_encode(&creds.bucket));
+        let region = creds.region.as_str();
+        let host = format!("s3.{region}.backblazeb2.com");
+        let mut segments = vec![aws_uri_encode(&creds.bucket)];
         for seg in clean_key.split('/') {
             if !seg.is_empty() {
                 segments.push(aws_uri_encode(seg));
@@ -120,7 +82,6 @@ impl R2Presigner {
 
         let amz_date = now.format("%Y%m%dT%H%M%SZ").to_string();
         let date_stamp = now.format("%Y%m%d").to_string();
-        let region = "auto";
         let service = "s3";
         let scope = format!("{date_stamp}/{region}/{service}/aws4_request");
         let credential = format!("{}/{scope}", creds.access_key_id);
@@ -155,14 +116,8 @@ impl R2Presigner {
         )?;
         let signature = hmac_hex(&signing_key, string_to_sign.as_bytes())?;
 
-        let url = format!(
-            "{}://{}{}?{}&X-Amz-Signature={}",
-            parsed.scheme(),
-            host,
-            canonical_uri,
-            canonical_query,
-            signature
-        );
+        let url =
+            format!("https://{host}{canonical_uri}?{canonical_query}&X-Amz-Signature={signature}");
 
         Ok(PresignedUrlOutput {
             url,
@@ -173,7 +128,7 @@ impl R2Presigner {
     }
 }
 
-impl ObjectStoragePort for R2Presigner {
+impl ObjectStoragePort for B2Presigner {
     fn is_configured(&self) -> bool {
         self.creds.is_some()
     }
@@ -259,16 +214,18 @@ fn aws_uri_encode(input: &str) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn generates_deterministic_aws_sigv4_r2_presigned_urls() {
-        let cfg = R2Config {
-            account_id: Some("acct123".to_string()),
-            access_key_id: Some("AKIA_TEST_KEY".to_string()),
-            secret_access_key: Some(SecretString::from("super_secret_r2_key")),
+    fn test_presigner() -> B2Presigner {
+        B2Presigner::from_config(Some(B2Config {
+            region: "us-west-004".to_string(),
+            access_key_id: "test-key".to_string(),
+            secret_access_key: "test-secret".into(),
             bucket: "yomiri-books".to_string(),
-            endpoint: Some("https://acct123.r2.cloudflarestorage.com".to_string()),
-        };
-        let presigner = R2Presigner::from_config(&cfg);
+        }))
+    }
+
+    #[test]
+    fn signs_b2_urls_with_the_bucket_region() {
+        let presigner = test_presigner();
         assert!(presigner.is_configured());
 
         let fixed_time = DateTime::from_timestamp(1_730_000_000, 0).expect("ts");
@@ -280,10 +237,11 @@ mod tests {
             .expect("presign put deterministic");
 
         assert_eq!(put1, put2);
+        assert!(put1.url.contains("%2Fus-west-004%2Fs3%2Faws4_request"));
         assert_eq!(put1.method, "PUT");
         assert_eq!(put1.expires_in_seconds, 900);
         assert!(put1.url.starts_with(
-            "https://acct123.r2.cloudflarestorage.com/yomiri-books/users/u1/books/b1.epub?"
+            "https://s3.us-west-004.backblazeb2.com/yomiri-books/users/u1/books/b1.epub?"
         ));
         assert!(put1.url.contains("X-Amz-Algorithm=AWS4-HMAC-SHA256"));
         assert!(put1.url.contains("X-Amz-SignedHeaders=host"));
@@ -305,14 +263,7 @@ mod tests {
 
     #[test]
     fn rejects_path_traversal_object_keys() {
-        let cfg = R2Config {
-            account_id: Some("acct123".to_string()),
-            access_key_id: Some("AKIA_TEST_KEY".to_string()),
-            secret_access_key: Some(SecretString::from("super_secret_r2_key")),
-            bucket: "yomiri-books".to_string(),
-            endpoint: Some("https://acct123.r2.cloudflarestorage.com".to_string()),
-        };
-        let presigner = R2Presigner::from_config(&cfg);
+        let presigner = test_presigner();
         let err = presigner
             .presign_put("../secret.txt", 900, Utc::now())
             .expect_err("must reject traversal");

@@ -1,7 +1,7 @@
-//! Media & object storage infrastructure clients (Cloudinary for covers, Cloudflare R2 for book binaries).
+//! Media & object storage infrastructure clients (Cloudinary for covers, Backblaze B2 for book binaries).
 
+pub mod b2;
 pub mod cloudinary;
-pub mod r2;
 
+pub use b2::{B2Presigner, ObjectStoragePort};
 pub use cloudinary::{CloudinaryClient, CoverStoragePort};
-pub use r2::{ObjectStoragePort, R2Presigner};

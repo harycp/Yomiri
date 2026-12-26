@@ -1159,7 +1159,7 @@ async fn pick_and_restore_full_backup(
 
 // =============================================================================
 // Phase 3 IPC Commands: Gateway Auth/OTP, Devices, Keyring Vault, Delta Sync,
-// BYO Cloud (WebDAV/S3/R2/LocalFolder), Metadata Enrichment & Send-to-Kindle
+// BYO Cloud (WebDAV/S3/B2/LocalFolder), Metadata Enrichment & Send-to-Kindle
 // =============================================================================
 
 fn current_device_name() -> String {

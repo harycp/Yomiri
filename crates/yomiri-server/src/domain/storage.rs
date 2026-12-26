@@ -1,10 +1,10 @@
-//! Pure Cloudflare R2 / S3 object presigning domain DTOs.
+//! Pure Backblaze B2 / S3 object presigning domain DTOs.
 
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct R2PresignUploadInput {
+pub struct B2PresignUploadInput {
     pub book_id: String,
     #[serde(default)]
     pub extension: Option<String>,
@@ -18,7 +18,7 @@ pub struct R2PresignUploadInput {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct R2PresignDownloadInput {
+pub struct B2PresignDownloadInput {
     pub book_id: String,
     #[serde(default)]
     pub object_key: Option<String>,

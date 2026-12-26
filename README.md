@@ -18,6 +18,10 @@ Local-first e-book reader built with Rust and Tauri v2 for desktop and Android.
 
 ## Overview
 
+Development happens on `develop`. Production Gateway images are published to GHCR
+after a successful release pull request into `master`. See the
+[branch policy and CI setup](docs/CI_CD.md) before the first release.
+
 **Yomiri** — from *Yomi* (reading) and *Shiori* (bookmark) — stores your library, notes, highlights, and reading history locally in SQLite without requiring an account. Cloud sync and external services are completely optional.
 
 ### Core Capabilities
@@ -26,7 +30,7 @@ Local-first e-book reader built with Rust and Tauri v2 for desktop and Android.
 - **Reading experience** — paginated single/double-page or continuous scroll, tactile page-turn animation with offline paper audio, custom fonts, 3 workspace themes + 20 paper presets, and per-book style overrides.
 - **Annotations & study** — highlights, notes, bookmarks, inline footnotes, quote card export (PNG/SVG), reading statistics, local offline dictionaries (`MDict` & `StarDict`), vocabulary list, and offline read aloud.
 - **Portability & integrations** — export notes (`MD`, `PDF`, `HTML`, `JSON`, `CSV`, `TXT`), auto-snapshots & full vault backup, Obsidian folder sync, Anki export, OPDS catalogs, KOReader progress sync, Send-to-Kindle, and local PIN/password app lock.
-- **Optional sync** — use local-only storage, sync via WebDAV / S3 / Cloudflare R2 / local folder, or self-host the included Rust API gateway (`yomiri-server`).
+- **Optional sync** — use local-only storage, sync via WebDAV / S3 / Backblaze B2 / local folder, or self-host the included Rust API gateway (`yomiri-server`).
 
 ---
 
@@ -39,9 +43,9 @@ Local-first e-book reader built with Rust and Tauri v2 for desktop and Android.
 | `crates/yomiri-models` | Shared domain models and configuration types |
 | `crates/yomiri-formats` | Pure-Rust document parsers, EPUB CFI, sanitizers, and dictionary engines |
 | `crates/yomiri-storage` | Local SQLite (WAL + FTS5) vault, exporters, `.hdz` archives, and backups |
-| `crates/yomiri-sync` | Delta sync engine and storage drivers (Gateway, WebDAV, S3/R2, Local Folder) |
+| `crates/yomiri-sync` | Delta sync engine and storage drivers (Gateway, WebDAV, S3/B2, Local Folder) |
 | `crates/yomiri-services` | Offline text recognition, OS speech, OPDS, KOReader, Anki, App Lock, updater |
-| `crates/yomiri-server` | Optional Axum API gateway (PostgreSQL, Redis, Cloudinary, R2, SMTP) |
+| `crates/yomiri-server` | Optional Axum API gateway (PostgreSQL, Redis, Cloudinary, Backblaze B2, SMTP) |
 | `database/migrations` | PostgreSQL migrations for `yomiri-server` |
 
 ---
