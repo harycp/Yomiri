@@ -3,7 +3,7 @@ import yomiriMarkLight from "../../assets/brand/yomiri-mark-light.svg";
 import type { AppTheme } from "../../lib/tauri";
 
 interface BrandMarkProps {
-  /** Active workspace theme; Obsidian Dark uses contoured dark-mode mark, Paper/Sepia use light mark. */
+  /** Use the dark stamp on Obsidian and the light stamp on Paper and Sepia. */
   theme?: AppTheme | "light" | "dark";
   /** Rendered square size in CSS pixels. */
   size?: number;

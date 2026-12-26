@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security issue privately
+    url: https://github.com/harycp/Yomiri/security/policy
+    about: Contact the maintainer privately before sharing sensitive details.
