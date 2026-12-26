@@ -10,7 +10,6 @@ base64 = "0.22"
 chrono.workspace = true
 futures-util = "0.3"
 yomiri-models.workspace = true
-yomiri-services.workspace = true
 yomiri-storage.workspace = true
 hex = "0.4"
 hmac = "0.12"

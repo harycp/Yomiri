@@ -1,6 +1,6 @@
 # AGENTS.md — Engineering & Architecture Guide for `yomiri`
 
-This document defines the authoritative architecture, Clean Architecture boundaries, invariants, security rules, visual design laws, build commands, and coding conventions for **yomiri**. Read the relevant sections before modifying any crate, backend vertical slice, UI module, database migration, or IPC boundary.
+This document defines the authoritative architecture, Clean Architecture boundaries, invariants, security rules, visual design laws, build commands, and coding conventions for **yomiri**. Read the relevant sections before modifying any crate, integration, UI module, database migration, or IPC boundary.
 
 ---
 
@@ -8,9 +8,9 @@ This document defines the authoritative architecture, Clean Architecture boundar
 
 1. **Never Auto-Commit or Push**: Never run `git commit`, `git push`, or destructive git commands unless explicitly instructed by the user. Present changes and verification results so the user controls git history.
 2. **Strict Brand Hygiene**: This repository is exclusively **yomiri**. Do not introduce third-party reader/editor brand names in identifiers, CSS variables, theme enums, comments, filenames, or UI copy. All theme tokens use the `--hr-*` prefix and `.font-mono-hr` utility class.
-3. **Zero Secrets in Client Binaries**: Never embed database credentials (`DATABASE_URL`), JWT signing keys, `GMAIL_SMTP_APP_PASSWORD`, `UPSTASH_REDIS_REST_TOKEN`, `CLOUDINARY_API_SECRET`, `CLOUDINARY_URL`, `B2_SECRET_ACCESS_KEY`, or legacy `R2_SECRET_ACCESS_KEY` inside `apps/desktop` or `apps/ui`. All privileged cloud operations execute exclusively in `crates/yomiri-server` (Gateway Mode) and wrap secrets in `secrecy::SecretString`.
-4. **OS Keyring Credential Isolation (`apps/desktop/src/keyring_vault.rs`)**: Client-side user credentials (Gateway `access_token`/`refresh_token`, WebDAV password, BYO S3/B2 `secret_access_key`, Personal SMTP password, `app_lock_secret_hash`, `kosync_auth_key`, `anki_connect_api_key`, `opds_password:<catalog_id>`) **MUST** live solely in the OS Keyring under service `"yomiri.vault"`. Never persist raw secrets to SQLite, `settings` JSON, or `tracing` logs. Passing `None` preserves an existing Keyring entry; passing `Some("")` explicitly deletes it.
-5. **Strict Clean Architecture Boundaries (`crates/yomiri-server`)**: Layer rules are enforced automatically by `crates/yomiri-server/tests/architecture_boundaries.rs`. Never bypass them (see Section 4).
+3. **Zero embedded credentials**. Build the reader without a server environment. Use device-local secrets only. Never read old account tokens.
+4. **OS Keyring Credential Isolation (`apps/desktop/src/keyring_vault.rs`)**: Client-side user credentials (WebDAV password, BYO S3/B2 `secret_access_key`, Personal SMTP password, `app_lock_secret_hash`, `kosync_auth_key`, `anki_connect_api_key`, `opds_password:<catalog_id>`) **MUST** live solely in the OS Keyring under service `"yomiri.vault"`. Never persist raw secrets to SQLite, `settings` JSON, or `tracing` logs. Passing `None` preserves an existing Keyring entry; passing `Some("")` explicitly deletes it.
+5. **Offline by default**. Check each optional connection in Rust with the session policy in section 4. Never start a network job on launch, timers or book close.
 6. **No Direct DB/FS Access from WebView**: `apps/ui` must never touch SQLite or the local filesystem directly. All persistence, indexing, exports, snapshots, sync, and file streaming go through typed Tauri IPC commands (`apps/desktop/src/lib.rs`) and the `yomiri://` custom protocol.
 7. **Vault Path Containment**: Any filesystem operation on user books, covers, fonts, or snapshots must pass through `yomiri_storage::LocalVault::validate_child_path` to prevent path traversal outside the vault root.
 8. **Search Before Creating**: Check existing crates, vertical slices, models, and hooks before adding new modules or utility files.
@@ -40,7 +40,7 @@ cargo clippy --workspace --exclude yomiri-desktop --all-targets -- -D warnings  
 cargo clippy -p yomiri-desktop -- -D warnings                                   # Strict lints on Tauri desktop host
 cargo check --workspace                                                         # Type-check all 7 crates (including Tauri desktop host)
 cargo test --workspace --exclude yomiri-desktop                                 # Unit tests + Clean Architecture boundary & HTTP contract tests
-cargo run -p yomiri-server --bin api                                            # Run the local Rust API Gateway (default 127.0.0.1:8787)
+python .github/scripts/offline-policy.py
 
 # --- Frontend UI (apps/ui) ---
 pnpm --dir apps/ui install                                                      # Install frontend dependencies (pnpm-workspace.yaml allowBuilds)
@@ -77,114 +77,19 @@ cargo build --package yomiri-desktop --manifest-path apps/desktop/Cargo.toml --t
 
 ## 3. Workspace Architecture
 
-`yomiri` follows a **Rust-First Dual-Layer Architecture**: ~85% of application logic (parsing, archive streaming, CFI 1.1 parsing/ordering, Markdown/HTML sanitization, PDF metadata, SQLite FTS5 indexing, in-book search, reading statistics aggregation, multi-format export/import, `.hdz` packaging, WAL-safe snapshots, offline-first delta sync, WebDAV/S3/LocalFolder/Gateway drivers, online metadata lookup, authentication, and networking) resides in platform-agnostic Rust crates shared between Desktop (current focus) and Android (Phase 6 via Tauri v2 Mobile).
+See [architecture](docs/ARCHITECTURE.md) for crate ownership and [offline recovery](docs/OFFLINE_GUIDE.md) for compatibility requirements.
+Keep domain models independent of I/O. Use portable Rust parsers in yomiri-formats and yomiri-xml. Only yomiri-storage owns SQLite, migrations, indexing, backup and vault access. The host mediates all IPC. Maintain module-level Rust documentation and avoid panic on untrusted input.
 
-```text
-yomiri/
-├── Cargo.toml                                    # Rust Cargo Workspace root (edition 2024, uuid v4+v7, release profile)
-├── rustfmt.toml                                  # Code formatting rules
-├── clippy.toml                                   # Cognitive complexity & function signature lint thresholds
-├── deny.toml                                     # Dependency security & license audit config
-├── .cargo/config.toml                            # Space-free target-dir outside synced directories
-├── .env.example                                  # Complete server & client env contract
-├── database/
-│   └── migrations/
-│       ├── 001_initial_schema.sql                # Standard PostgreSQL schema (Manual Auth + Sync + Cloudinary + B2)
-│       ├── 002_phase2_annotations_and_styles.sql # Phase 2 PostgreSQL parity (bookmarks, styles, sessions, text_rules)
-│       └── 003_phase3_sync_parity.sql            # Phase 3 PostgreSQL parity (sync cursors, book/cover keys, devices)
-├── crates/
-│   ├── yomiri-models/                            # Pure domain structs (Book, Note, OCR, Dictionary, OPDS, KOReader, AppLock, Auth, Sync, Config)
-│   ├── yomiri-formats/                           # BookDocument trait, detector, CFI 1.1, sanitizers, 100% pure-Rust Tier 1–3 parsers (25+ formats) + MDict/StarDict
-│   ├── yomiri-storage/                           # SQLite WAL + FTS5 (v5: books/notes/vocab/ocr), LocalVault, repos, obsidian/6-format exporters, .hdz, snapshots, sync_repo
-│   ├── yomiri-sync/                              # Offline-first DeltaSyncEngine, conflict resolution, drivers (Gateway B2/WebDAV/S3/LocalFolder)
-│   ├── yomiri-services/                          # YomiriApiClient, MetadataLookup, Personal SMTP, Native Offline OCR, OPDS, KOReader, Anki, Argon2id AppLock, Updater
-│   └── yomiri-server/                            # Clean Architecture Axum Gateway API (bin: api)
-├── apps/
-│   ├── desktop/                                  # Tauri v2 host (126 IPC commands, BookSessionPool, DictSessionPool, KeyringVault, SyncManager, yomiri:// protocol)
-│   └── ui/                                       # Thin React 19 + TypeScript + Tailwind CSS v4 + Zustand workspace UI
-└── docs/
-    ├── INFRASTRUCTURE_SETUP.md                   # Free-tier deployment & credentials setup guide
-    └── QUIET_IVORY_DESIGN_SYSTEM.md              # Canonical 'Quiet Ivory' UI design system specification
-```
+## 4. Local data and optional integrations
 
-### Crate Dependency Boundaries
-
-- `yomiri-models`: Leaf crate. Depends only on `serde`, `serde_json`, `thiserror`, `chrono`, `uuid`. Never add I/O, HTTP, or SQLite dependencies here.
-- `yomiri-formats`: Depends on `yomiri-models` + **100% pure-Rust, zero-C** format/archive parsers (`zip`, `tar`, `sevenz-rust`, `rar-reader`, `flate2` with `rust_backend`, `lzxd`, `cfb`, `ttf-parser`, `png`, `zune-jpeg`, `lopdf`, `quick-xml`, `ammonia`, `pulldown-cmark`, `chardetng`, `encoding_rs`). Never add C/C++ build-script dependencies (`cc`, `unrar`, `djvulibre`) so builds stay deterministic on Windows GNU (`x86_64-pc-windows-gnu`), MSVC, macOS, Linux, and Android Phase 6.
-- `yomiri-storage`: Depends on `yomiri-models` + `rusqlite` (`bundled`, `backup`) + `zip`. Owns all SQLite schema migrations (`SCHEMA_VERSION = 5`), FTS5 sync updates (`books_fts`, `notes_fts`, `vocab_words_fts`, `ocr_pages_fts`), `vocab_repo`, `dicts_repo`, `obsidian` idempotent exporter, `ocr_repo`, `LocalVault` filesystem safety, 6-format annotation export/import, `.hdz` packaging, WAL-safe `VACUUM INTO` snapshots (including nested `dicts/` directories), and `sync_repo` delta change-log/watermark/tombstone tracking.
-- `yomiri-sync`: Depends on `yomiri-models`, `yomiri-storage`, `yomiri-services`, `reqwest`, `hmac`/`sha2` (SigV4), `quick-xml` (WebDAV `PROPFIND`), and `tokio`. Implements Gateway B2 transfers and `RemoteObjectStore` (`WebDavStore`, `S3Store`, `LocalFolderStore`) and two-phase `DeltaSyncEngine` (Push -> Pull -> Binary E-Book Sync -> Advance Cursor -> Reindex FTS5). Never embeds vendor-specific auth SDKs.
-- `yomiri-services`: Client-side HTTP adapters pointing at `yomiri-server` (unwrapping `ApiEnvelope<T>` + automatic single-flight token refresh), online book metadata lookup (Open Library + Google Books + validated cover downloader), Personal SMTP Kindle sender (`lettre`), **Native Offline OCR** (`crates/yomiri-services/src/ocr.rs`: Windows in-process WinRT `OcrEngine` via `windows = "0.62"` + cross-platform `tesseract` CLI `stdin -> TSV`), **OPDS 1.2/2.0** client (`opds.rs`), **KOReader `kosync` v1** client (`koreader.rs`), **AnkiConnect** JSON-RPC v6 client (`anki.rs`), **Argon2id App Lock** (`app_lock.rs`), and read-only **GitHub Releases** semver checker (`updater.rs`).
-- `yomiri-server`: Standalone Clean Architecture server binary (`api`) and library crate. Never imported by `apps/desktop`.
+- Treat every launch as a new session. Keep access decisions out of SQLite, preference sync, settings imports and backup archives.
+- Register optional network operations through typed wrappers, commands and the Rust Permissions policy. Enforce authorization at the host even when a caller bypasses UI controls. Revoke grants on restore.
+- Keep untrusted document resources local. Never add external wildcards to WebView CSP. Preserve IPC origins, range streaming and local workers.
+- Keep credentials in the existing platform store. A local export must never read the old account tokens.
+- Check GitHub updates manually against the fixed repository. Require a newer version, platform-compatible asset, size limit and matching release digest. Never run installers automatically.
+- Use the stable v0.1.1 tag for reference to the former Gateway. Never deploy or migrate a hosted database in the reader workflow.
 
 ---
-
-## 4. Backend Clean Architecture (`crates/yomiri-server`)
-
-`crates/yomiri-server` implements **Clean Architecture + Hexagonal Ports & Adapters** with 7 vertical feature slices:
-
-```text
-crates/yomiri-server/
-├── src/
-│   ├── bin/api.rs                  # Binary entrypoint: dotenvy, JSON tracing, graceful Ctrl+C/SIGTERM shutdown
-│   ├── lib.rs                      # AppState + build_router() with CORS, Trace, CatchPanic, CorrelationId
-│   ├── config/mod.rs               # Typed AppConfig with secrecy::SecretString
-│   ├── domain/                     # Pure entities & camelCase DTOs (auth, books, mail, media, storage, sync, system)
-│   ├── modules/                    # Vertical feature slices: auth, books, mail, media, storage, sync, system
-│   │   └── <feature>/
-│   │       ├── mod.rs
-│   │       ├── ports.rs            # Persistence/service port traits
-│   │       ├── handler/            # Thin Axum HTTP routers & extractors (calls usecase/ only)
-│   │       ├── usecase/            # Pure business orchestration (unit-testable with mock ports)
-│   │       └── repository/         # PostgreSQL / upstream HTTP adapters implementing ports.rs
-│   └── pkg/                        # Shared infrastructure primitives
-│       ├── cache/                  # CachePort + HybridCache (Moka L1 + Upstash Redis REST L2)
-│       ├── constants/              # Timeouts, rate-limit caps, headers, defaults
-│       ├── database/               # PostgreSQL PgPool setup + connection config
-│       ├── error/                  # AppError, AppResult, ResponseCode, SuccessReason, ErrorReason, FieldViolation
-│       ├── mailer/                 # MailerPort + AppMailer (Gmail SMTP lettre / Console dev adapter)
-│       ├── middleware/             # correlation_id (tokio::task_local! UUIDv7) + auth_guard (Bearer JWT)
-│       ├── response/               # Unified ApiResponse<T> envelope + IntoResponse for ApiResponse & AppError
-│       ├── security/               # Argon2id password hashing, HS256 JWT, 6-digit OTP + SHA-256
-│       └── storage/                # CoverStoragePort (Cloudinary) & ObjectStoragePort (Backblaze B2 regional SigV4 presigner)
-└── tests/
-    └── architecture_boundaries.rs  # Automated static layer-violation scanner + HTTP envelope contract tests
-```
-
-### Enforced Layer Boundary Rules
-
-1. `domain/` must **NEVER** import `axum`, `tower`, `hyper`, `http::`, `sqlx`, `redis`, `reqwest`, or `crate::modules`.
-2. `pkg/error/` must **NEVER** import `axum`, `sqlx`, or `redis` (`IntoResponse` lives exclusively in `pkg/response/`).
-3. `modules/*/usecase/` must **NEVER** import `axum`, `tower`, `hyper`, `http::`, `sqlx`, `redis`, or `::handler`.
-4. `modules/*/handler/` must **NEVER** import `sqlx`, `redis`, or `::repository` (must call `usecase/`).
-5. `modules/*/repository/` must **NEVER** import `axum`, `tower`, `hyper`, `::handler`, or `::usecase`.
-
-### Unified HTTP Envelope & Tracing Contract
-
-Every JSON response from `yomiri-server` uses camelCase `ApiResponse<T>` and echoes `X-Correlation-ID` (sanitized inbound or newly generated `Uuid::now_v7()`):
-
-```json
-{
-  "success": true,
-  "code": 200,
-  "status": "OK",
-  "message": "Layanan yomiri aktif",
-  "correlationId": "0195...",
-  "data": { "...": "..." },
-  "meta": null,
-  "errors": null
-}
-```
-
-### Rust Coding Standards
-
-- Begin every module with a concise `//!` doc comment explaining its boundary and purpose.
-- Annotate pure constructors and getters with `#[must_use]`.
-- Wrap all secrets (`DATABASE_URL`, JWT secrets, SMTP password, Upstash token, Cloudinary API secret and URL, B2 secret access key) in `secrecy::SecretString`.
-- Use `Uuid::now_v7()` for time-ordered primary IDs and correlation IDs.
-- Never serialize `AppError::internal_source` to HTTP clients; log it server-side with `correlation_id`.
-
----
-
 ## 5. Book Format, Rendering & Annotation Pipeline
 
 ### 5.1 Unified `BookDocument` Contract (`crates/yomiri-formats/src/lib.rs`)
@@ -263,7 +168,7 @@ When modifying reader highlights, search hits, notes, text replacement rules, se
 
 Every new IPC command requires synchronized updates in **all three places**:
 
-1. **Rust handler** in `apps/desktop/src/lib.rs` (annotated with `#[tauri::command]`) AND registered inside `tauri::generate_handler![...]` (currently **126 commands** covering library, shelves, reading sessions, fixed page metadata/speaker notes, binary raw book fallback, search, notes/highlights, bookmarks, PDF ink, per-book style overrides, text rules, custom fonts, reading stats heartbeats, 6-format export/import, Quote Card binary save, `.hdz` packages, WAL-safe snapshots, full vault backup/restore, Gateway auth/OTP/devices, dual-mode cloud sync, online metadata lookup/edit, Send-to-Kindle, Native Local Offline OCR, Native OS Speech Synthesis, local dictionaries & vocabulary, OPDS catalogs, KOReader sync, Obsidian/Anki integrations, Argon2id App Lock, and GitHub Releases update checking).
+1. **Rust handler** in the desktop host, registered in tauri::generate_handler!.
    - Validate all user-supplied IDs, queries, and paths before invoking storage/format/sync engines.
    - Return `Result<T, String>` (or `Result<tauri::ipc::Response, String>` for binary streams), mapping `YomiriError` to clean user-facing error messages; never panic on untrusted book files or network failures.
 2. **Capabilities** in `apps/desktop/capabilities/default.json` if the command requires additional Tauri plugin permissions.
@@ -271,13 +176,12 @@ Every new IPC command requires synchronized updates in **all three places**:
 
 ### Phase 3 Client Sync Orchestrator & Wire Invariants
 
-- **`apps/desktop/src/sync_manager.rs`**: Singleflight-guarded `SyncManager` (`tokio::sync::Mutex` + `AtomicBool`) managing startup sync, periodic background sync loop, manual `sync_now`, `test_sync_connection`, auth token refresh/persistence, and emitting `yomiri://sync-updated` and `yomiri://auth-updated` Tauri events to update Zustand live without polling.
+- Personal sync is manual and serialized. Keep the sync-updated event, local folder support on desktop, and permission checks around remote storage.
 - **Exact `serde` Wire Shapes (`crates/yomiri-models`)**:
-  - `AuthUser` & `AuthSessionStatus`: `#[serde(rename_all = "camelCase")]` (`displayName`, `emailVerifiedAt`, `needsReauth`, `deviceId`, `gatewayUrl`).
-  - `SyncProviderKind`: `#[serde(rename_all = "snake_case")]` -> `"none" | "yomiri_cloud" | "web_dav" | "s3_r2" | "local_folder"` (keep `"s3_r2"` for compatibility with existing S3 settings, including Backblaze B2).
+  - `SyncProviderKind`: `#[serde(rename_all = "snake_case")]` -> `"none" | "web_dav" | "s3_r2" | "local_folder"` (keep `"s3_r2"` for compatibility with existing S3 settings, including Backblaze B2).
   - `ConflictStrategy`: `#[serde(rename_all = "lowercase")]` -> `"lastwritewins" | "preferlocal" | "prefercloud"`.
-  - `SendToKindleMode`: `#[serde(rename_all = "snake_case")]` -> `"gateway" | "personal_smtp"`.
-- **Send-to-Kindle Boundary**: Enforces an explicit **50 MB** (`52_428_800` bytes) file limit and recipient `@kindle.com` / `@free.kindle.com` validation in both Rust (`yomiri-server`, `yomiri-services`, `apps/desktop`) and `SendToKindleModal.tsx`.
+  - `SendToKindleMode`: `#[serde(rename_all = "snake_case")]` -> `"personal_smtp"`.
+- **Send-to-Kindle Boundary**: Enforces an explicit **50 MB** (`52_428_800` bytes) file limit and recipient `@kindle.com` / `@free.kindle.com` validation in both Rust in the desktop host and `SendToKindleModal.tsx`.
 
 ---
 
@@ -288,7 +192,7 @@ Every new IPC command requires synchronized updates in **all three places**:
 ### 7.1 Visual Craftsmanship & Anti-Synthetic UI Law (Mandatory)
 
 1. **Zero Blue/Indigo UI Chrome**:
-   - Workspace themes (`obsidian_dark`, `paper_light`, `warm_sepia`) **MUST NEVER** use saturated blue, indigo, or neon accent hues (`#5c78e2`, `#74ade8`, `bg-blue-*`, `text-blue-*`, `border-blue-*`, `ring-blue-*`, glowing blue borders, blue-tinted slates, or browser-default blue range inputs) anywhere in application chrome, buttons, active tabs, sidebars, Cloud forms, modals, or sliders.
+   - Workspace themes (`obsidian_dark`, `paper_light`, `warm_sepia`) **MUST NEVER** use saturated blue, indigo, or neon accent hues (`#5c78e2`, `#74ade8`, `bg-blue-*`, `text-blue-*`, `border-blue-*`, `ring-blue-*`, glowing blue borders, blue-tinted slates, or browser-default blue range inputs) anywhere in application chrome, buttons, active tabs, sidebars, integration forms, modals, or sliders.
    - All themes use **true neutral carbon/charcoal and warm editorial paper monochrome** so book covers and book typography remain the sole chromatic focal points, allowing comfortable multi-hour reading sessions without eye fatigue:
      - `obsidian_dark`: True neutral carbon (`--hr-bg: #18181a`, `--hr-surface: #202023`, `--hr-elevated: #28282c`, `--hr-tab-bar: #141416`, `--hr-border: #2e2e33`, `--hr-text: #ececef`, `--hr-text-muted: #9a9aa2`, `--hr-accent: #e4e4e7`, `--hr-accent-fg: #141416`, `--hr-selected: rgba(255, 255, 255, 0.08)`).
      - `paper_light`: Warm editorial paper (`--hr-bg: #f6f6f4`, `--hr-surface: #eeeeea`, `--hr-elevated: #ffffff`, `--hr-tab-bar: #eaeae5`, `--hr-border: #e1e1db`, `--hr-text: #1c1c1e`, `--hr-text-muted: #68686f`, `--hr-accent: #2c2c30`, `--hr-accent-fg: #ffffff`, `--hr-selected: rgba(0, 0, 0, 0.065)`).
@@ -299,13 +203,13 @@ Every new IPC command requires synchronized updates in **all three places**:
    - Beneath the cover: clean 1–2 line title + a quiet meta row (`4.3%` / `Baru` / `Selesai` on the left and a single **`•••` context menu trigger** on the right, exposing `Edit Metadata & Sampul`, `Kirim ke Kindle`, shelves, `.hdz`, and trash actions).
    - Books without an embedded cover image must render an editorial typographic book cover (`EmptyCover`) — never overlapping badges or wireframe boxes — and PDF books without covers must automatically extract and persist a crisp Page 1 JPEG cover thumbnail in the background.
 3. **Human-Centric Chrome (No Developer Debug Jargon)**:
-   - Never expose internal implementation strings (`Local SQLite FTS5`, `Vault: C:\Users\...`, `Tabs: 0`, `(SQLite FTS5)`, `WAL-Safe`) in the main header, search bar, Cloud Sync UI, modals, or bookshelf footer. Keep diagnostic paths exclusively inside Settings.
+   - Never expose internal implementation strings (`Local SQLite FTS5`, `Vault: C:\Users\...`, `Tabs: 0`, `(SQLite FTS5)`, `WAL-Safe`) in the main header, search bar, storage UI, modals, or bookshelf footer. Keep diagnostic paths exclusively inside Settings.
    - Top bar uses a clean unified layout: sidebar toggle + brand wordmark + pill search bar on the left, subtle open-book pills in the middle, and header sync indicator + sort/theme/settings + monochrome pill **Impor** button on the right.
-   - Left navigation rail uses generous spacing, rounded-right pill active indicators, collapsible `Rak Buku` section, `Cloud & Sinkronisasi`, and bottom-anchored `Statistik Baca`.
+   - Left navigation rail uses generous spacing, rounded-right pill active indicators, collapsible `Rak Buku` section, `Penyimpanan`, and bottom-anchored `Statistik Baca`.
    - Bottom bookshelf bar provides a `Statistik Baca` shortcut on the left, and a **Cover Size Zoom Slider** (`120px`–`220px`), `Total X buku`, status filter (`Semua` / `Belum Dibaca` / `Sedang Dibaca` / `Selesai`), and 3 view-mode toggles (**Cover Grid**, **Detailed Card**, **Compact List**) on the right.
 4. **Typography Restraint & Quiet Ivory Components**:
    - Restrict `.font-mono-hr` strictly to CSS code `<textarea>` inputs (`custom_app_css`, `custom_book_css`, per-book CSS); use `tabular-nums` for numerical readouts (latencies, counters, timestamps, progress percentages).
-   - Cloud workspace (`CloudSyncWorkspace.tsx`) and modals (`BookMetadataModal.tsx`, `SendToKindleModal.tsx`) must strictly compose `.hr-card`, `.hr-card-inset`, `.hr-segment`, `.hr-input`, `.hr-btn`, `.hr-btn-primary`, and `--hr-*` semantic tokens.
+   - Storage workspace (`StorageWorkspace.tsx`) and modals (`BookMetadataModal.tsx`, `SendToKindleModal.tsx`) must strictly compose `.hr-card`, `.hr-card-inset`, `.hr-segment`, `.hr-input`, `.hr-btn`, `.hr-btn-primary`, and `--hr-*` semantic tokens.
 5. **Single-Active TOC Invariant**:
    - `TocTree` must highlight **at most one** active `TocNode.id` at any time. For single-spine EPUBs where multiple chapters share `section_index` with `#fragment` anchors, resolve the active node from the last navigated TOC anchor and live viewport heading/anchor position rather than comparing `node.section_index === activeSection` blindly.
 
@@ -324,30 +228,11 @@ Every new IPC command requires synchronized updates in **all three places**:
 
 ---
 
-## 8. Database, Manual Auth & Free-Tier Cloud Boundaries
+## 8. SQLite compatibility
 
-| Layer                     | Implementation                                                                                                                   | Location                                                                                                            |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| **Local DB**              | Single SQLite file (`yomiri.db`, WAL mode, schema v4) + FTS5 (`books_fts`, `notes_fts`, `ocr_pages_fts`) + `sync_state`          | `crates/yomiri-storage/src/migrations.rs`                                                                           |
-| **Cloud DB**              | Standard PostgreSQL schema (`users`, `auth_sessions`, `auth_otps`, `user_devices`, library, annotations, styles, rules, stats)   | `database/migrations/001_initial_schema.sql`, `002_phase2_annotations_and_styles.sql`, `003_phase3_sync_parity.sql` |
-| **Authentication**        | Manual Argon2id password hashing + HS256 JWT + 6-digit email OTP + singleflight refresh                                          | `crates/yomiri-server/src/pkg/security/` & `src/modules/auth/`                                                      |
-| **Email & Kindle**        | Gmail SMTP via `lettre` (`MailerPort` + `ConsoleMailer` dev adapter) in Gateway + Personal SMTP in `yomiri-services` (50 MB cap) | `crates/yomiri-server/src/modules/mail/` & `crates/yomiri-services/src/lib.rs`                                      |
-| **Cache & Rate Limit**    | Two-tier `HybridCache` (`moka` L1 + Upstash Redis REST L2)                                                                       | `crates/yomiri-server/src/pkg/cache/`                                                                               |
-| **Cover / Media Storage** | Cloudinary (SHA-256 deterministic signed uploads & constant-time verify)                                                         | `crates/yomiri-server/src/pkg/storage/cloudinary.rs` & `src/modules/media/`                                         |
-| **Book Binary & Delta**   | Local Vault (default) + Dual-Mode Sync: Gateway + Backblaze B2 (SigV4 presigned), BYO WebDAV, BYO S3/B2, Local Folder Mirror    | `crates/yomiri-sync/src/lib.rs` & `crates/yomiri-server/src/modules/{storage,sync}/`                                |
-
-### Sync Schema Invariant
-
-Every synced entity table (SQLite and PostgreSQL) must carry:
-
-- `id` (UUID string)
-- `updated_at` (RFC 3339 / `TIMESTAMPTZ` UTC)
-- `deleted_at` (nullable tombstone for soft-delete delta propagation)
-
-When altering any synced column in `crates/yomiri-storage/src/migrations.rs`, update `database/migrations/`, `crates/yomiri-models`, `crates/yomiri-server/src/domain/sync.rs`, and `crates/yomiri-storage/src/sync_repo.rs` in the same change.
+Preserve stable book identifiers, reading positions, annotation anchors, update times and deletion markers. Keep the legacy provider alias for local migration. Preserve destination App Lock, integration targets and device identity when restoring. Rebase book paths into the destination vault without reading old absolute paths. Test WAL-safe snapshots, full ZIP and HDZ separately.
 
 ---
-
 ## 9. Logging, Privacy & Security Hygiene
 
 - Never log passwords, JWTs, refresh tokens, SMTP app passwords, API keys, WebDAV/S3 credentials, or full user filesystem paths at `info` level.

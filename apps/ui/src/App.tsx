@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
   AlertTriangle,
@@ -8,7 +16,7 @@ import {
   Check,
   ChevronDown,
   Clock,
-  Cloud,
+  HardDrive,
   Coffee,
   Command,
   FilePlus2,
@@ -35,7 +43,7 @@ import {
 } from "lucide-react";
 import { BrandMark } from "./components/brand/BrandMark";
 import { SplashIntro } from "./components/brand/SplashIntro";
-import { CloudSyncWorkspace } from "./components/cloud/CloudSyncWorkspace";
+import { StorageWorkspace } from "./components/library/StorageWorkspace";
 import { CommandPalette } from "./components/command/CommandPalette";
 import { BookCard } from "./components/library/BookCard";
 import { BookMetadataModal } from "./components/library/BookMetadataModal";
@@ -45,20 +53,16 @@ import { SendToKindleModal } from "./components/library/SendToKindleModal";
 import { SettingsPanel } from "./components/library/SettingsPanel";
 import { StatsDashboard } from "./components/library/StatsDashboard";
 import { VocabWorkspace } from "./components/library/VocabWorkspace";
-import { ReaderWorkspace } from "./components/reader/ReaderWorkspace";
 import { AppLockOverlay } from "./components/security/AppLockOverlay";
-import { generateMissingPdfCover } from "./lib/pdfCoverGenerator";
 import { useIsMobile } from "./lib/useIsMobile";
 import {
   type AppLockStatus,
   type HdzInspectReport,
   buildYomiriUrl,
-  checkAppUpdates,
   getAppLockStatus,
   importBookHdzPath,
   inspectBookHdzPath,
   isTauriRuntime,
-  onAuthUpdated,
   onSyncUpdated,
   pickAndInspectHdz,
 } from "./lib/tauri";
@@ -112,6 +116,11 @@ function filterSupportedDropPaths(paths: string[]): string[] {
   });
 }
 
+const ReaderWorkspace = lazy(async () => {
+  const reader = await import("./components/reader/ReaderWorkspace");
+  return { default: reader.ReaderWorkspace };
+});
+
 const MAIN_NAV: { id: NavSection; label: string; icon: React.ReactNode }[] = [
   { id: "all", label: "Buku", icon: <Library className="h-[18px] w-[18px]" /> },
   {
@@ -154,8 +163,8 @@ const FOOTER_NAV: { id: NavSection; label: string; icon: React.ReactNode }[] = [
   },
   {
     id: "sync",
-    label: "Sinkronisasi",
-    icon: <Cloud className="h-[18px] w-[18px]" />,
+    label: "Penyimpanan",
+    icon: <HardDrive className="h-[18px] w-[18px]" />,
   },
   {
     id: "settings",
@@ -246,7 +255,6 @@ export function App() {
   const setSearchQuery = useYomiriStore((s) => s.setSearchQuery);
   const setActiveTab = useYomiriStore((s) => s.setActiveTab);
   const setStatusMessage = useYomiriStore((s) => s.setStatusMessage);
-  const setAuthStatus = useYomiriStore((s) => s.setAuthStatus);
   const handleSyncEvent = useYomiriStore((s) => s.handleSyncEvent);
   const runSyncNow = useYomiriStore((s) => s.runSyncNow);
   const setMetadataModalBook = useYomiriStore((s) => s.setMetadataModalBook);
@@ -361,13 +369,12 @@ export function App() {
   const [appBootReady, setAppBootReady] = useState(false);
   const [showSplash, setShowSplash] = useState(true);
 
-  // Phase 5: App Lock state (startup lock + inactivity auto-lock) & quiet update check
+  // Phase 5: App Lock state (startup lock + inactivity auto-lock)
   const [appLockStatus, setAppLockStatus] = useState<AppLockStatus | null>(
     null,
   );
   const [appLocked, setAppLocked] = useState(false);
   const lastActivityRef = useRef<number>(Date.now());
-  const updateCheckedRef = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -401,7 +408,9 @@ export function App() {
       lastActivityRef.current = Date.now();
     };
     const events = ["mousemove", "keydown", "mousedown", "wheel"] as const;
-    events.forEach((ev) => window.addEventListener(ev, touch, { passive: true }));
+    events.forEach((ev) =>
+      window.addEventListener(ev, touch, { passive: true }),
+    );
     const timer = window.setInterval(() => {
       const idleMs = Date.now() - lastActivityRef.current;
       if (idleMs >= appLockStatus.idle_timeout_minutes * 60_000) {
@@ -414,43 +423,11 @@ export function App() {
     };
   }, [appLockStatus, appLocked]);
 
-  useEffect(() => {
-    if (
-      updateCheckedRef.current ||
-      !isTauriRuntime() ||
-      settings.auto_check_updates === false
-    ) {
-      return;
-    }
-    updateCheckedRef.current = true;
-    const t = window.setTimeout(() => {
-      void checkAppUpdates(settings.update_channel === "prerelease")
-        .then((res) => {
-          if (
-            res.has_update &&
-            res.latest_version !== settings.skipped_update_version
-          ) {
-            setStatusMessage(
-              `Versi baru Yomiri ${res.latest_version} tersedia. Buka Pengaturan → Pembaruan Aplikasi untuk mengunduh.`,
-            );
-          }
-        })
-        .catch(() => undefined);
-    }, 4500);
-    return () => window.clearTimeout(t);
-  }, [
-    setStatusMessage,
-    settings.auto_check_updates,
-    settings.skipped_update_version,
-    settings.update_channel,
-  ]);
-
-  // Listen for background sync & deep-link auth events emitted by the desktop host
+  // Personal sync status
   useEffect(() => {
     if (!isTauriRuntime()) return;
     let disposed = false;
     let unlistenSync: (() => void) | null = null;
-    let unlistenAuth: (() => void) | null = null;
 
     void onSyncUpdated((payload) => {
       if (!disposed) void handleSyncEvent(payload);
@@ -459,22 +436,11 @@ export function App() {
       else unlistenSync = fn;
     });
 
-    void onAuthUpdated((status) => {
-      if (!disposed) {
-        setAuthStatus(status);
-        setStatusMessage("Sesi akun Yomiri Cloud berhasil diperbarui.");
-      }
-    }).then((fn) => {
-      if (disposed) fn();
-      else unlistenAuth = fn;
-    });
-
     return () => {
       disposed = true;
       unlistenSync?.();
-      unlistenAuth?.();
     };
-  }, [handleSyncEvent, setAuthStatus, setStatusMessage]);
+  }, [handleSyncEvent]);
 
   // Native OS Drag-and-Drop file import via Tauri v2 Webview events
   useEffect(() => {
@@ -694,6 +660,9 @@ export function App() {
     void (async () => {
       let created = false;
       for (const b of pending) {
+        const { generateMissingPdfCover } = await import(
+          "./lib/pdfCoverGenerator"
+        );
         if (await generateMissingPdfCover(b.id, protocolOrigin)) created = true;
       }
       if (created) await refreshLibrary();
@@ -783,11 +752,11 @@ export function App() {
           ? "Tandai buku dengan ikon hati lewat menu ••• pada sampulnya."
           : activeNav === "recent"
             ? "Buku yang Anda buka akan tampil di sini."
-              : activeShelfId
-                ? "Tambahkan buku ke rak ini lewat menu ••• pada sampulnya."
-                : isMobile
-                  ? "Ketuk tombol Impor di kanan atas untuk menambahkan buku pertama Anda."
-                  : "Seret berkas ke jendela ini, atau impor buku pertama Anda.";
+            : activeShelfId
+              ? "Tambahkan buku ke rak ini lewat menu ••• pada sampulnya."
+              : isMobile
+                ? "Ketuk tombol Impor di kanan atas untuk menambahkan buku pertama Anda."
+                : "Seret berkas ke jendela ini, atau impor buku pertama Anda.";
 
   const activeMobileTitle = activeShelfId
     ? shelves.find((s) => s.id === activeShelfId)?.name || "Rak"
@@ -800,7 +769,7 @@ export function App() {
           : activeNav === "stats"
             ? "Statistik Baca"
             : activeNav === "sync"
-              ? "Cloud & Sinkron"
+              ? "Penyimpanan"
               : activeNav === "settings"
                 ? "Pengaturan"
                 : activeNav === "trash"
@@ -931,7 +900,8 @@ export function App() {
               Lepaskan berkas untuk menambahkannya ke perpustakaan
             </div>
             <div className="text-xs" style={{ color: "var(--hr-text-muted)" }}>
-              EPUB · PDF · MOBI/AZW3 · DOCX · RTF · Komik · DjVu · XPS · PPTX · TXT · HDZ
+              EPUB · PDF · MOBI/AZW3 · DOCX · RTF · Komik · DjVu · XPS · PPTX ·
+              TXT · HDZ
             </div>
           </div>
         </div>
@@ -1039,7 +1009,7 @@ export function App() {
                   title={
                     syncActive
                       ? syncCfg?.last_sync_status || "Sinkronkan sekarang"
-                      : "Cloud & Sinkronisasi"
+                      : "Penyimpanan"
                   }
                   className="hr-icon-btn relative"
                   style={{ width: 40, height: 40 }}
@@ -1109,280 +1079,293 @@ export function App() {
         </header>
       ) : !(isMobile && activeBookTab) ? (
         <header className="flex h-14 shrink-0 items-center gap-3 px-3">
-        <button
-          type="button"
-          onClick={toggleSidebar}
-          title="Tampilkan / sembunyikan sidebar"
-          className="hr-icon-btn"
-          style={{ width: 38, height: 38 }}
-        >
-          <PanelLeft className="h-5 w-5" />
-        </button>
+          <button
+            type="button"
+            onClick={toggleSidebar}
+            title="Tampilkan / sembunyikan sidebar"
+            className="hr-icon-btn"
+            style={{ width: 38, height: 38 }}
+          >
+            <PanelLeft className="h-5 w-5" />
+          </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            setActiveTab("library");
-            setActiveNav("all");
-          }}
-          className="inline-flex shrink-0 items-center gap-2.5 px-1 text-[25px] leading-none italic"
-          style={{
-            fontFamily:
-              '"Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif',
-            letterSpacing: "-0.02em",
-            color: "var(--hr-text)",
-          }}
-          title="Ke Pustaka"
-        >
-          <BrandMark theme={theme} size={28} />
-          <span>Yomiri</span>
-        </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab("library");
+              setActiveNav("all");
+            }}
+            className="inline-flex shrink-0 items-center gap-2.5 px-1 text-[25px] leading-none italic"
+            style={{
+              fontFamily:
+                '"Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif',
+              letterSpacing: "-0.02em",
+              color: "var(--hr-text)",
+            }}
+            title="Ke Pustaka"
+          >
+            <BrandMark theme={theme} size={28} />
+            <span>Yomiri</span>
+          </button>
 
-        {openTabs.length > 0 && (
-          <div className="ml-2 flex min-w-0 max-w-[48%] items-center gap-1.5 overflow-x-auto">
-            <button
-              type="button"
-              onClick={() => setActiveTab("library")}
-              className="flex h-8 shrink-0 items-center gap-2 rounded-full px-4 text-[13px] font-medium"
-              style={{
-                backgroundColor:
-                  activeTabId === "library"
-                    ? "var(--hr-selected)"
-                    : "transparent",
-                color:
-                  activeTabId === "library"
-                    ? "var(--hr-text)"
-                    : "var(--hr-text-muted)",
-              }}
-            >
-              <Library className="h-4 w-4" />
-              Pustaka
-            </button>
-            {openTabs.map((tab) => {
-              const isActive = activeTabId === tab.bookId;
-              return (
-                <div
-                  key={tab.bookId}
-                  className="flex h-8 max-w-52 shrink-0 items-center gap-1 rounded-full pr-1.5 pl-4 text-[13px]"
-                  style={{
-                    backgroundColor: isActive
-                      ? "var(--hr-selected)"
-                      : "transparent",
-                    color: isActive ? "var(--hr-text)" : "var(--hr-text-muted)",
-                  }}
-                >
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab(tab.bookId)}
-                    className="min-w-0 flex-1 truncate text-left"
-                    title={tab.session.metadata.title}
-                  >
-                    {tab.session.metadata.title}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void closeBookTab(tab.bookId)}
-                    className="flex h-5 w-5 items-center justify-center rounded-full hover:bg-[var(--hr-hover)]"
-                    title="Tutup tab"
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        )}
-
-        <div className="flex min-w-0 flex-1 items-center justify-center">
-          {showGridChrome && (
-            <label
-              className="flex h-10 w-full max-w-[420px] items-center gap-2 rounded-full px-4"
-              style={{ backgroundColor: "var(--hr-surface)" }}
-            >
-              <Search
-                className="h-4 w-4 shrink-0"
-                style={{ color: "var(--hr-text-faint)" }}
-              />
-              <input
-                value={searchQuery}
-                onChange={(e) => void setSearchQuery(e.target.value)}
-                placeholder="Cari judul, penulis, atau ISBN"
-                className="min-w-0 flex-1 bg-transparent text-[14px] outline-none placeholder:text-[var(--hr-text-faint)]"
-                style={{ color: "var(--hr-text)" }}
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => void setSearchQuery("")}
-                  style={{ color: "var(--hr-text-faint)" }}
-                  title="Hapus pencarian"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              )}
-            </label>
-          )}
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1">
-          {showGridChrome && (
-            <div ref={sortRef} className="relative">
+          {openTabs.length > 0 && (
+            <div className="ml-2 flex min-w-0 max-w-[48%] items-center gap-1.5 overflow-x-auto">
               <button
                 type="button"
-                onClick={() => setSortOpen((v) => !v)}
-                title="Urutkan"
-                className="hr-icon-btn"
-                data-active={sortOpen}
-                style={{ width: 38, height: 38 }}
+                onClick={() => setActiveTab("library")}
+                className="flex h-8 shrink-0 items-center gap-2 rounded-full px-4 text-[13px] font-medium"
+                style={{
+                  backgroundColor:
+                    activeTabId === "library"
+                      ? "var(--hr-selected)"
+                      : "transparent",
+                  color:
+                    activeTabId === "library"
+                      ? "var(--hr-text)"
+                      : "var(--hr-text-muted)",
+                }}
               >
-                <ArrowUpDown className="h-5 w-5" />
+                <Library className="h-4 w-4" />
+                Pustaka
               </button>
-              {sortOpen && (
-                <div className="hr-menu absolute top-11 right-0">
-                  {SORT_OPTIONS.map((opt) => (
+              {openTabs.map((tab) => {
+                const isActive = activeTabId === tab.bookId;
+                return (
+                  <div
+                    key={tab.bookId}
+                    className="flex h-8 max-w-52 shrink-0 items-center gap-1 rounded-full pr-1.5 pl-4 text-[13px]"
+                    style={{
+                      backgroundColor: isActive
+                        ? "var(--hr-selected)"
+                        : "transparent",
+                      color: isActive
+                        ? "var(--hr-text)"
+                        : "var(--hr-text-muted)",
+                    }}
+                  >
                     <button
-                      key={opt.id}
                       type="button"
-                      className="hr-menu-item"
-                      onClick={() => {
-                        setSortBy(opt.id);
-                        setSortOpen(false);
-                      }}
+                      onClick={() => setActiveTab(tab.bookId)}
+                      className="min-w-0 flex-1 truncate text-left"
+                      title={tab.session.metadata.title}
                     >
-                      <span className="flex h-4 w-4 items-center justify-center">
-                        {sortBy === opt.id && <Check className="h-4 w-4" />}
-                      </span>
-                      {opt.label}
+                      {tab.session.metadata.title}
                     </button>
-                  ))}
-                </div>
-              )}
+                    <button
+                      type="button"
+                      onClick={() => void closeBookTab(tab.bookId)}
+                      className="flex h-5 w-5 items-center justify-center rounded-full hover:bg-[var(--hr-hover)]"
+                      title="Tutup tab"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           )}
 
-          <button
-            type="button"
-            disabled={syncing}
-            onClick={() => {
-              if (!syncActive) {
-                setActiveTab("library");
-                setActiveNav("sync");
-              } else {
-                void runSyncNow();
-              }
-            }}
-            title={
-              syncActive
-                ? syncCfg?.last_sync_status || "Sinkronkan sekarang"
-                : "Atur Cloud & Sinkronisasi"
-            }
-            className="hr-icon-btn relative"
-            style={{ width: 38, height: 38 }}
-          >
-            <RefreshCw
-              className={`h-[18px] w-[18px] ${syncing ? "animate-spin" : ""}`}
-            />
-            {syncDotColor && (
-              <span
-                className="absolute right-2 bottom-2 h-2 w-2 rounded-full"
-                style={{ backgroundColor: syncDotColor }}
-              />
+          <div className="flex min-w-0 flex-1 items-center justify-center">
+            {showGridChrome && (
+              <label
+                className="flex h-10 w-full max-w-[420px] items-center gap-2 rounded-full px-4"
+                style={{ backgroundColor: "var(--hr-surface)" }}
+              >
+                <Search
+                  className="h-4 w-4 shrink-0"
+                  style={{ color: "var(--hr-text-faint)" }}
+                />
+                <input
+                  value={searchQuery}
+                  onChange={(e) => void setSearchQuery(e.target.value)}
+                  placeholder="Cari judul, penulis, atau ISBN"
+                  className="min-w-0 flex-1 bg-transparent text-[14px] outline-none placeholder:text-[var(--hr-text-faint)]"
+                  style={{ color: "var(--hr-text)" }}
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => void setSearchQuery("")}
+                    style={{ color: "var(--hr-text-faint)" }}
+                    title="Hapus pencarian"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                )}
+              </label>
             )}
-          </button>
+          </div>
 
-          <button
-            type="button"
-            onClick={() => setCommandPaletteOpen(true)}
-            title="Palet perintah (Ctrl+K)"
-            className="hr-icon-btn"
-            style={{ width: 38, height: 38 }}
-          >
-            <Command className="h-5 w-5" />
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            {showGridChrome && (
+              <div ref={sortRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setSortOpen((v) => !v)}
+                  title="Urutkan"
+                  className="hr-icon-btn"
+                  data-active={sortOpen}
+                  style={{ width: 38, height: 38 }}
+                >
+                  <ArrowUpDown className="h-5 w-5" />
+                </button>
+                {sortOpen && (
+                  <div className="hr-menu absolute top-11 right-0">
+                    {SORT_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        className="hr-menu-item"
+                        onClick={() => {
+                          setSortBy(opt.id);
+                          setSortOpen(false);
+                        }}
+                      >
+                        <span className="flex h-4 w-4 items-center justify-center">
+                          {sortBy === opt.id && <Check className="h-4 w-4" />}
+                        </span>
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
-          {appLockStatus?.enabled && appLockStatus.has_secret && (
             <button
               type="button"
-              onClick={() => setAppLocked(true)}
-              title="Kunci aplikasi sekarang"
+              disabled={syncing}
+              onClick={() => {
+                if (!syncActive) {
+                  setActiveTab("library");
+                  setActiveNav("sync");
+                } else {
+                  void runSyncNow();
+                }
+              }}
+              title={
+                syncActive
+                  ? syncCfg?.last_sync_status || "Sinkronkan sekarang"
+                  : "Atur Penyimpanan"
+              }
+              className="hr-icon-btn relative"
+              style={{ width: 38, height: 38 }}
+            >
+              <RefreshCw
+                className={`h-[18px] w-[18px] ${syncing ? "animate-spin" : ""}`}
+              />
+              {syncDotColor && (
+                <span
+                  className="absolute right-2 bottom-2 h-2 w-2 rounded-full"
+                  style={{ backgroundColor: syncDotColor }}
+                />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setCommandPaletteOpen(true)}
+              title="Palet perintah (Ctrl+K)"
               className="hr-icon-btn"
               style={{ width: 38, height: 38 }}
             >
-              <Lock className="h-[18px] w-[18px]" />
+              <Command className="h-5 w-5" />
             </button>
-          )}
 
-          <button
-            type="button"
-            onClick={cycleTheme}
-            title={`Tema: ${themeLabel} (klik untuk mengganti)`}
-            className="hr-icon-btn"
-            style={{ width: 38, height: 38 }}
-          >
-            <ThemeIcon className="h-5 w-5" />
-          </button>
-
-          <div ref={importRef} className="relative ml-2 flex items-center">
-            <button
-              type="button"
-              disabled={importing}
-              onClick={() => void importViaDialog()}
-              className="hr-btn-primary disabled:opacity-60"
-              style={{ borderRadius: "999px 0 0 999px", paddingRight: 14 }}
-            >
-              {importing ? "Mengimpor…" : "Impor"}
-            </button>
-            <button
-              type="button"
-              onClick={() => setImportMenuOpen((v) => !v)}
-              title="Opsi impor"
-              className="hr-btn-primary"
-              style={{
-                borderRadius: "0 999px 999px 0",
-                padding: "0 10px 0 8px",
-                borderLeft:
-                  "1px solid color-mix(in srgb, var(--hr-accent-fg) 25%, transparent)",
-              }}
-            >
-              <ChevronDown className="h-4 w-4" />
-            </button>
-            {importMenuOpen && (
-              <div className="hr-menu absolute top-11 right-0">
-                <button
-                  type="button"
-                  className="hr-menu-item"
-                  onClick={() => {
-                    setImportMenuOpen(false);
-                    void importViaDialog();
-                  }}
-                >
-                  <FilePlus2 className="h-4 w-4" />
-                  Impor buku
-                </button>
-                <button
-                  type="button"
-                  className="hr-menu-item"
-                  onClick={() => {
-                    setImportMenuOpen(false);
-                    void handlePickAndImportHdz();
-                  }}
-                >
-                  <Package className="h-4 w-4" />
-                  Impor paket .hdz
-                </button>
-              </div>
+            {appLockStatus?.enabled && appLockStatus.has_secret && (
+              <button
+                type="button"
+                onClick={() => setAppLocked(true)}
+                title="Kunci aplikasi sekarang"
+                className="hr-icon-btn"
+                style={{ width: 38, height: 38 }}
+              >
+                <Lock className="h-[18px] w-[18px]" />
+              </button>
             )}
+
+            <button
+              type="button"
+              onClick={cycleTheme}
+              title={`Tema: ${themeLabel} (klik untuk mengganti)`}
+              className="hr-icon-btn"
+              style={{ width: 38, height: 38 }}
+            >
+              <ThemeIcon className="h-5 w-5" />
+            </button>
+
+            <div ref={importRef} className="relative ml-2 flex items-center">
+              <button
+                type="button"
+                disabled={importing}
+                onClick={() => void importViaDialog()}
+                className="hr-btn-primary disabled:opacity-60"
+                style={{ borderRadius: "999px 0 0 999px", paddingRight: 14 }}
+              >
+                {importing ? "Mengimpor…" : "Impor"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setImportMenuOpen((v) => !v)}
+                title="Opsi impor"
+                className="hr-btn-primary"
+                style={{
+                  borderRadius: "0 999px 999px 0",
+                  padding: "0 10px 0 8px",
+                  borderLeft:
+                    "1px solid color-mix(in srgb, var(--hr-accent-fg) 25%, transparent)",
+                }}
+              >
+                <ChevronDown className="h-4 w-4" />
+              </button>
+              {importMenuOpen && (
+                <div className="hr-menu absolute top-11 right-0">
+                  <button
+                    type="button"
+                    className="hr-menu-item"
+                    onClick={() => {
+                      setImportMenuOpen(false);
+                      void importViaDialog();
+                    }}
+                  >
+                    <FilePlus2 className="h-4 w-4" />
+                    Impor buku
+                  </button>
+                  <button
+                    type="button"
+                    className="hr-menu-item"
+                    onClick={() => {
+                      setImportMenuOpen(false);
+                      void handlePickAndImportHdz();
+                    }}
+                  >
+                    <Package className="h-4 w-4" />
+                    Impor paket .hdz
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
-        </div>
         </header>
       ) : null}
 
       {/* Reader or Library */}
       {activeBookTab ? (
-        <ReaderWorkspace
-          tab={activeBookTab}
-          webSearchUrl={settings.web_search_url}
-        />
+        <Suspense
+          fallback={
+            <div
+              role="status"
+              className="grid flex-1 place-items-center text-sm text-[var(--hr-text-muted)]"
+            >
+              Membuka buku…
+            </div>
+          }
+        >
+          <ReaderWorkspace
+            tab={activeBookTab}
+            webSearchUrl={settings.web_search_url}
+          />
+        </Suspense>
       ) : (
         <div className="flex min-h-0 flex-1">
           {!isMobile && sidebarOpen && (
@@ -1493,7 +1476,9 @@ export function App() {
                         className="hr-nav-item"
                       >
                         <Plus className="h-[18px] w-[18px]" />
-                        <span className="min-w-0 flex-1 truncate">Rak Baru</span>
+                        <span className="min-w-0 flex-1 truncate">
+                          Rak Baru
+                        </span>
                       </button>
                     )}
                   </>
@@ -1655,7 +1640,7 @@ export function App() {
                 />
               </div>
             ) : activeNav === "sync" && !activeShelfId ? (
-              <CloudSyncWorkspace />
+              <StorageWorkspace />
             ) : activeNav === "settings" && !activeShelfId ? (
               <div className="flex-1 overflow-y-auto p-4 sm:p-6">
                 <SettingsPanel
@@ -1841,9 +1826,7 @@ export function App() {
               }}
               className="flex min-h-[58px] flex-col items-center justify-center gap-1 text-[10.5px] transition-colors"
               style={{
-                color: item.active
-                  ? "var(--hr-text)"
-                  : "var(--hr-text-muted)",
+                color: item.active ? "var(--hr-text)" : "var(--hr-text-muted)",
                 fontWeight: item.active ? 600 : 500,
               }}
             >
@@ -2088,7 +2071,9 @@ export function App() {
                     data-active={active}
                   >
                     {item.icon}
-                    <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                    <span className="min-w-0 flex-1 truncate">
+                      {item.label}
+                    </span>
                   </button>
                 );
               })}
@@ -2221,7 +2206,9 @@ export function App() {
 
       <CommandPalette
         onRequestImportHdz={() => void handlePickAndImportHdz()}
-        lockEnabled={Boolean(appLockStatus?.enabled && appLockStatus.has_secret)}
+        lockEnabled={Boolean(
+          appLockStatus?.enabled && appLockStatus.has_secret,
+        )}
         onLockNow={() => setAppLocked(true)}
       />
 

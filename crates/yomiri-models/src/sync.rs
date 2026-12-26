@@ -19,8 +19,8 @@ pub enum ConflictStrategy {
 #[serde(rename_all = "snake_case")]
 pub enum SyncProviderKind {
     #[default]
+    #[serde(alias = "yomiri_cloud")]
     None,
-    YomiriCloud,
     WebDav,
     // Keep the existing serialized provider ID for saved settings and IPC.
     #[serde(rename = "s3_r2")]
@@ -48,31 +48,17 @@ pub struct SyncReport {
     pub status_message: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct UserDevice {
-    pub id: String,
-    pub user_id: String,
-    pub device_name: String,
-    pub platform: String,
-    pub app_version: String,
-    pub last_seen_at: DateTime<Utc>,
-    #[serde(default)]
-    pub is_current: bool,
-}
-
 /// Non-secret sync configuration persisted in local `kv_settings`.
-/// Sensitive secrets (passwords, S3 secret key, SMTP app password, JWT tokens)
+/// Sensitive secrets (passwords, S3 secret key, SMTP app password)
 /// are stored exclusively in OS Keyring via `yomiri.vault`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SyncConfig {
     pub provider: SyncProviderKind,
-    #[serde(default = "default_gateway_url")]
-    pub gateway_url: String,
     #[serde(default)]
     pub conflict_strategy: ConflictStrategy,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub auto_sync_on_startup: bool,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub auto_sync_on_book_close: bool,
     #[serde(default)]
     pub auto_sync_interval_minutes: u32,
@@ -123,10 +109,9 @@ impl Default for SyncConfig {
     fn default() -> Self {
         Self {
             provider: SyncProviderKind::None,
-            gateway_url: default_gateway_url(),
             conflict_strategy: ConflictStrategy::LastWriteWins,
-            auto_sync_on_startup: true,
-            auto_sync_on_book_close: true,
+            auto_sync_on_startup: false,
+            auto_sync_on_book_close: false,
             auto_sync_interval_minutes: 0,
             auto_upload_books: true,
             auto_download_books: false,
@@ -148,10 +133,6 @@ impl Default for SyncConfig {
             last_error: None,
         }
     }
-}
-
-fn default_gateway_url() -> String {
-    "http://127.0.0.1:8787".to_string()
 }
 
 fn default_webdav_root() -> String {
@@ -183,14 +164,12 @@ pub struct SyncConfigView {
 /// Ephemeral secrets resolved from OS Keyring only; never persisted to SQLite.
 #[derive(Debug, Clone, Default)]
 pub struct SyncSecrets {
-    pub access_token: Option<String>,
-    pub refresh_token: Option<String>,
     pub webdav_password: Option<String>,
     pub s3_secret_key: Option<String>,
     pub smtp_app_password: Option<String>,
 }
 
-/// Full row-level delta bundle exchanged between SQLite, `yomiri-server`, and BYO drivers.
+/// Full row-level delta bundle exchanged between SQLite and personal storage drivers.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SyncDeltaBundle {
     pub device_id: String,
@@ -247,31 +226,6 @@ impl SyncDeltaBundle {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SyncPushRequest {
-    pub device_id: String,
-    pub bundle: SyncDeltaBundle,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct SyncPushResponse {
-    pub server_time: DateTime<Utc>,
-    pub accepted_records: usize,
-    pub skipped_conflicts: usize,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SyncPullRequest {
-    pub since: Option<DateTime<Utc>>,
-    pub device_id: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SyncPullResponse {
-    pub server_time: DateTime<Utc>,
-    pub bundle: SyncDeltaBundle,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConnectionTestResult {
     pub ok: bool,
     pub provider: SyncProviderKind,
@@ -309,7 +263,6 @@ pub struct MetadataCandidate {
 #[serde(rename_all = "snake_case")]
 pub enum SendToKindleMode {
     #[default]
-    Gateway,
     PersonalSmtp,
 }
 
@@ -326,4 +279,28 @@ pub struct SendToKindleResult {
     pub ok: bool,
     pub recipient_email: String,
     pub message: String,
+}
+
+#[cfg(test)]
+mod migration_tests {
+    use super::*;
+    #[test]
+    fn previous_account_is_local_and_personal_targets_are_retained() {
+        let mut saved = serde_json::to_value(SyncConfig::default()).unwrap();
+        saved["provider"] = "yomiri_cloud".into();
+        saved["gateway_url"] = "https://example.invalid".into();
+        let local: SyncConfig = serde_json::from_value(saved.clone()).unwrap();
+        assert_eq!(local.provider, SyncProviderKind::None);
+        assert!(
+            serde_json::to_value(local)
+                .unwrap()
+                .get("gateway_url")
+                .is_none()
+        );
+        for provider in ["web_dav", "s3_r2", "local_folder"] {
+            saved["provider"] = provider.into();
+            let cfg: SyncConfig = serde_json::from_value(saved.clone()).unwrap();
+            assert_ne!(cfg.provider, SyncProviderKind::None);
+        }
+    }
 }

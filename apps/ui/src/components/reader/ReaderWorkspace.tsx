@@ -1,3 +1,4 @@
+import { openWebSearch as launchSearch } from "../../lib/tauri";
 import {
   useCallback,
   useEffect,
@@ -217,7 +218,9 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     typeof window !== "undefined" ? window.innerWidth >= 768 : true,
   );
   const [mobileChromeVisible, setMobileChromeVisible] = useState(true);
-  const touchStartRef = useRef<{ x: number; y: number; t: number } | null>(null);
+  const touchStartRef = useRef<{ x: number; y: number; t: number } | null>(
+    null,
+  );
   const [paperTurn, setPaperTurn] = useState<PaperTurnSnapshot | null>(null);
   const paginatedHostRef = useRef<HTMLDivElement | null>(null);
   const paperTurnIdRef = useRef(0);
@@ -385,7 +388,11 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
 
   useEffect(() => {
     setPdfViewMode("fixed");
-    setPdfReflowMeta({ isScannedLikely: false, usedOcr: false, scanning: false });
+    setPdfReflowMeta({
+      isScannedLikely: false,
+      usedOcr: false,
+      scanning: false,
+    });
   }, [bookId]);
 
   // Merge effective typography: global + per-book sparse override when enabled
@@ -465,7 +472,9 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
       return;
     }
     if (stageRef.current) {
-      const computed = window.getComputedStyle(stageRef.current).backgroundColor;
+      const computed = window.getComputedStyle(
+        stageRef.current,
+      ).backgroundColor;
       if (computed && computed !== "rgba(0, 0, 0, 0)") {
         paperBgRef.current = computed;
         return;
@@ -500,14 +509,13 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
         ? opts.direction === "prev"
         : opts.direction === "next";
       const id = ++paperTurnIdRef.current;
-      const resolvedBg =
-        effectivePaperColors.bg.startsWith("#")
-          ? effectivePaperColors.bg
-          : theme === "obsidian_dark"
-            ? "#18181a"
-            : theme === "warm_sepia"
-              ? "#f3ede2"
-              : "#f6f6f4";
+      const resolvedBg = effectivePaperColors.bg.startsWith("#")
+        ? effectivePaperColors.bg
+        : theme === "obsidian_dark"
+          ? "#18181a"
+          : theme === "warm_sepia"
+            ? "#f3ede2"
+            : "#f6f6f4";
 
       if (opts.playAudio && pageTurnSoundEnabled) {
         paperSound.playTurn({
@@ -545,12 +553,8 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
         pm.viewportHeight,
         Math.round(hostRect?.height ?? pm.viewportHeight),
       );
-      const contentOffsetX = hostRect
-        ? scrollerRect.left - hostRect.left
-        : 0;
-      const contentOffsetY = hostRect
-        ? scrollerRect.top - hostRect.top
-        : 0;
+      const contentOffsetX = hostRect ? scrollerRect.left - hostRect.left : 0;
+      const contentOffsetY = hostRect ? scrollerRect.top - hostRect.top : 0;
 
       setPaperTurn({
         id,
@@ -716,10 +720,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
         Math.floor(doubleCanvas * 0.16),
       );
       const availW = Math.max(380, doubleCanvas - padX * 2);
-      const colGap = Math.max(
-        24,
-        Math.min(96, typography.page_gap_px || 56),
-      );
+      const colGap = Math.max(24, Math.min(96, typography.page_gap_px || 56));
       const colWidth = Math.max(160, Math.floor((availW - colGap) / 2));
       const viewportWidth = colWidth * 2 + colGap;
       const colStep = colWidth + colGap;
@@ -1202,7 +1203,14 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     return () => {
       cancelled = true;
     };
-  }, [bookId, currentSection, isPdfReflow, isReflowable, pdfReflowTick, protocolOrigin]);
+  }, [
+    bookId,
+    currentSection,
+    isPdfReflow,
+    isReflowable,
+    pdfReflowTick,
+    protocolOrigin,
+  ]);
 
   const handleRunOcrForReflowPage = useCallback(async () => {
     if (!isPdfReflow || pdfReflowMeta.scanning) return;
@@ -1216,7 +1224,13 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
         currentSection + 1,
         2.2,
       );
-      const res = await ocrPdfPageBytes(bookId, currentSection, bytes, null, null);
+      const res = await ocrPdfPageBytes(
+        bookId,
+        currentSection,
+        bytes,
+        null,
+        null,
+      );
       setStatusMessage(
         res.plainText.trim()
           ? `Teks halaman ${currentSection + 1} berhasil dikenali (${res.lines.length} baris).`
@@ -1785,7 +1799,9 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
       const url = template.includes("{query}")
         ? template.replace("{query}", encodeURIComponent(clean))
         : `${template}${encodeURIComponent(clean)}`;
-      window.open(url, "_blank", "noopener,noreferrer");
+      void launchSearch(url).catch((e) =>
+        useYomiriStore.getState().setStatusMessage(String(e)),
+      );
     },
     [effectiveWebSearchUrl],
   );
@@ -1802,11 +1818,14 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
       savingSelectionRef.current = true;
       try {
         const chapterIdx =
-          sel.mode === "pdf" ? (sel.pageIndex ?? currentSection) : currentSection;
+          sel.mode === "pdf"
+            ? (sel.pageIndex ?? currentSection)
+            : currentSection;
         const chapterTitle =
           sel.mode === "pdf"
             ? `Halaman ${chapterIdx + 1}`
-            : (session.sections[chapterIdx]?.title ?? `Bagian ${chapterIdx + 1}`);
+            : (session.sections[chapterIdx]?.title ??
+              `Bagian ${chapterIdx + 1}`);
         const rangeJson =
           sel.mode === "pdf"
             ? JSON.stringify(sel.pdfRange)
@@ -2171,7 +2190,9 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
         }
         readAloudPendingContinueRef.current = false;
         setReadAloudPlaying(false);
-        setStatusMessage("Belum ada teks yang dapat dibacakan pada halaman ini.");
+        setStatusMessage(
+          "Belum ada teks yang dapat dibacakan pada halaman ini.",
+        );
         return;
       }
 
@@ -2521,7 +2542,12 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
 
   const handleStagePointerDown = useCallback(
     (e: React.PointerEvent<HTMLElement>) => {
-      if (isMobile || !isPaginated || pageTurnMode !== "curl" || e.button !== 0) {
+      if (
+        isMobile ||
+        !isPaginated ||
+        pageTurnMode !== "curl" ||
+        e.button !== 0
+      ) {
         return;
       }
       const target = e.target as HTMLElement | null;
@@ -2539,7 +2565,8 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
       else if (relX <= 0.16) direction = isRtl ? "next" : "prev";
       if (!direction) return;
 
-      const targetPage = direction === "next" ? currentPage + 1 : currentPage - 1;
+      const targetPage =
+        direction === "next" ? currentPage + 1 : currentPage - 1;
       if (targetPage < 0 || targetPage >= totalPages) return;
 
       const fromScrollLeft = scroller.scrollLeft;
@@ -2639,8 +2666,8 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
         0,
         Math.min(
           1,
-          (((drag.direction === "next" && !isRtl) ||
-            (drag.direction === "prev" && isRtl))
+          ((drag.direction === "next" && !isRtl) ||
+          (drag.direction === "prev" && isRtl)
             ? -dx
             : dx) / dragWidth,
         ),
@@ -3047,7 +3074,10 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     const fs = Math.max(12, Math.min(36, typography.font_size_px || 19));
     const lh = Math.max(1.2, Math.min(2.6, typography.line_height || 1.8));
     const ls = Math.max(-1, Math.min(4, typography.letter_spacing_px || 0));
-    const pGap = Math.max(0, Math.min(40, typography.paragraph_spacing_px ?? 16));
+    const pGap = Math.max(
+      0,
+      Math.min(40, typography.paragraph_spacing_px ?? 16),
+    );
     const align = typography.text_align === "justify" ? "justify" : "left";
     const fg = effectivePaperColors.fg;
     const s = ".hr-book-scope.hr-reader-prose";
@@ -3606,55 +3636,55 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                   </select>
                 </div>
                 <div className="flex-1 overflow-y-auto px-2.5 pb-3">
-                {filteredBookmarks.length === 0 ? (
-                  <div
-                    className="px-2 py-8 text-center text-xs"
-                    style={{ color: "var(--hr-text-faint)" }}
-                  >
-                    {bookBookmarks.length === 0
-                      ? "Belum ada bookmark. Tekan Ctrl+D untuk menandai posisi saat ini."
-                      : "Tidak ada bookmark yang cocok."}
-                  </div>
-                ) : (
-                  <div className="flex flex-col gap-1.5">
-                    {filteredBookmarks.map((bm) => (
-                      <div
-                        key={bm.id}
-                        className="group flex items-start justify-between gap-1.5 rounded-xl p-2.5 text-xs transition-colors hover:bg-[var(--hr-hover)]"
-                        style={{ backgroundColor: "var(--hr-bg)" }}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => handleJumpToBookmark(bm)}
-                          className="min-w-0 flex-1 text-left"
+                  {filteredBookmarks.length === 0 ? (
+                    <div
+                      className="px-2 py-8 text-center text-xs"
+                      style={{ color: "var(--hr-text-faint)" }}
+                    >
+                      {bookBookmarks.length === 0
+                        ? "Belum ada bookmark. Tekan Ctrl+D untuk menandai posisi saat ini."
+                        : "Tidak ada bookmark yang cocok."}
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-1.5">
+                      {filteredBookmarks.map((bm) => (
+                        <div
+                          key={bm.id}
+                          className="group flex items-start justify-between gap-1.5 rounded-xl p-2.5 text-xs transition-colors hover:bg-[var(--hr-hover)]"
+                          style={{ backgroundColor: "var(--hr-bg)" }}
                         >
-                          <div className="line-clamp-2 text-[12px] font-medium">
-                            {bm.label || bm.chapter_title}
-                          </div>
-                          <div
-                            className="mt-1 text-[11px] tabular-nums"
-                            style={{ color: "var(--hr-text-faint)" }}
+                          <button
+                            type="button"
+                            onClick={() => handleJumpToBookmark(bm)}
+                            className="min-w-0 flex-1 text-left"
                           >
-                            {bm.chapter_title} • {bm.percentage.toFixed(1)}%
-                          </div>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void deleteBookmark(bm.id);
-                            setBookBookmarks((prev) =>
-                              prev.filter((x) => x.id !== bm.id),
-                            );
-                          }}
-                          className="rounded-full p-1 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-[var(--hr-surface)]"
-                          style={{ color: "var(--hr-red)" }}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                            <div className="line-clamp-2 text-[12px] font-medium">
+                              {bm.label || bm.chapter_title}
+                            </div>
+                            <div
+                              className="mt-1 text-[11px] tabular-nums"
+                              style={{ color: "var(--hr-text-faint)" }}
+                            >
+                              {bm.chapter_title} • {bm.percentage.toFixed(1)}%
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void deleteBookmark(bm.id);
+                              setBookBookmarks((prev) =>
+                                prev.filter((x) => x.id !== bm.id),
+                              );
+                            }}
+                            className="rounded-full p-1 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-[var(--hr-surface)]"
+                            style={{ color: "var(--hr-red)" }}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </>
             ) : (
@@ -3692,64 +3722,66 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                   </select>
                 </div>
                 <div className="flex-1 overflow-y-auto px-2.5 pb-3">
-                {filteredBookNotes.length === 0 ? (
-                  <div
-                    className="px-2 py-8 text-center text-xs"
-                    style={{ color: "var(--hr-text-faint)" }}
-                  >
-                    {visibleBookNotes.length === 0
-                      ? "Sorot teks pada halaman buku untuk membuat sorotan atau catatan."
-                      : "Tidak ada catatan yang cocok."}
-                  </div>
-                ) : (
-                  <div className="flex flex-col gap-1.5">
-                    {filteredBookNotes.map((note) => (
-                      <div
-                        key={note.id}
-                        className="rounded-xl p-2.5 text-xs transition-colors"
-                        style={{
-                          backgroundColor: "var(--hr-bg)",
-                          borderLeft: `3px solid ${note.color_hex}`,
-                        }}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => handleJumpToNote(note)}
-                          className="block w-full text-left"
-                        >
-                          <div className="line-clamp-3 text-[12px] leading-snug italic">
-                            “{note.quote_text}”
-                          </div>
-                          {note.note_content && (
-                            <div
-                              className="mt-1.5 line-clamp-2 text-[11px]"
-                              style={{ color: "var(--hr-text-muted)" }}
-                            >
-                              {note.note_content}
-                            </div>
-                          )}
-                        </button>
+                  {filteredBookNotes.length === 0 ? (
+                    <div
+                      className="px-2 py-8 text-center text-xs"
+                      style={{ color: "var(--hr-text-faint)" }}
+                    >
+                      {visibleBookNotes.length === 0
+                        ? "Sorot teks pada halaman buku untuk membuat sorotan atau catatan."
+                        : "Tidak ada catatan yang cocok."}
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-1.5">
+                      {filteredBookNotes.map((note) => (
                         <div
-                          className="mt-2 flex items-center justify-between text-[11px]"
-                          style={{ color: "var(--hr-text-faint)" }}
+                          key={note.id}
+                          className="rounded-xl p-2.5 text-xs transition-colors"
+                          style={{
+                            backgroundColor: "var(--hr-bg)",
+                            borderLeft: `3px solid ${note.color_hex}`,
+                          }}
                         >
-                          <span className="tabular-nums">{note.percentage.toFixed(1)}%</span>
                           <button
                             type="button"
-                            onClick={() => {
-                              setEditingNote(note);
-                              setInspectorOpen(false);
-                            }}
-                            className="rounded-full px-2 py-0.5 font-medium hover:bg-[var(--hr-hover)]"
-                            style={{ color: "var(--hr-text)" }}
+                            onClick={() => handleJumpToNote(note)}
+                            className="block w-full text-left"
                           >
-                            Edit
+                            <div className="line-clamp-3 text-[12px] leading-snug italic">
+                              “{note.quote_text}”
+                            </div>
+                            {note.note_content && (
+                              <div
+                                className="mt-1.5 line-clamp-2 text-[11px]"
+                                style={{ color: "var(--hr-text-muted)" }}
+                              >
+                                {note.note_content}
+                              </div>
+                            )}
                           </button>
+                          <div
+                            className="mt-2 flex items-center justify-between text-[11px]"
+                            style={{ color: "var(--hr-text-faint)" }}
+                          >
+                            <span className="tabular-nums">
+                              {note.percentage.toFixed(1)}%
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingNote(note);
+                                setInspectorOpen(false);
+                              }}
+                              className="rounded-full px-2 py-0.5 font-medium hover:bg-[var(--hr-hover)]"
+                              style={{ color: "var(--hr-text)" }}
+                            >
+                              Edit
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                      ))}
+                    </div>
+                  )}
                 </div>
               </>
             )}
@@ -3860,9 +3892,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                     >
                       <ScanText className="h-3.5 w-3.5" />
                       <span>
-                        {pdfReflowMeta.scanning
-                          ? "Membaca…"
-                          : "Kenali teks"}
+                        {pdfReflowMeta.scanning ? "Membaca…" : "Kenali teks"}
                       </span>
                     </button>
                   )}
@@ -4007,7 +4037,10 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                         disabled={zenParagraphIndex <= 0}
                         onClick={() => stepZenParagraph(-1)}
                         className="hr-pill-btn disabled:opacity-35"
-                        style={{ backgroundColor: "var(--hr-bg)", color: "var(--hr-text)" }}
+                        style={{
+                          backgroundColor: "var(--hr-bg)",
+                          color: "var(--hr-text)",
+                        }}
                       >
                         <ChevronLeft className="h-3.5 w-3.5" />
                         <span>Sebelumnya</span>
@@ -4021,7 +4054,10 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                         disabled={zenParagraphIndex >= zenParagraphs.length - 1}
                         onClick={() => stepZenParagraph(1)}
                         className="hr-pill-btn disabled:opacity-35"
-                        style={{ backgroundColor: "var(--hr-bg)", color: "var(--hr-text)" }}
+                        style={{
+                          backgroundColor: "var(--hr-bg)",
+                          color: "var(--hr-text)",
+                        }}
                       >
                         <span>Berikutnya</span>
                         <ChevronRight className="h-3.5 w-3.5" />
@@ -4313,7 +4349,9 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
       {chromeShown && (
         <div
           className={`flex shrink-0 items-center gap-3 border-t text-[12px] ${
-            isMobile ? "hr-safe-bottom hr-safe-x min-h-11 px-4 pt-1" : "h-10 px-5"
+            isMobile
+              ? "hr-safe-bottom hr-safe-x min-h-11 px-4 pt-1"
+              : "h-10 px-5"
           }`}
           style={{
             backgroundColor: "var(--hr-bg)",
@@ -4321,51 +4359,53 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
             color: "var(--hr-text-muted)",
           }}
         >
-        <span className="shrink-0 font-medium tabular-nums">
-          {computedProgressPct.toFixed(1)}%
-        </span>
-        <input
-          type="range"
-          min={0}
-          max={
-            isPaginated && totalUnits === 1
-              ? Math.max(totalPages - 1, 0)
-              : Math.max(totalUnits - 1, 0)
-          }
-          value={isPaginated && totalUnits === 1 ? currentPage : currentSection}
-          onChange={(e) => {
-            const val = Number(e.target.value);
-            if (isPaginated && totalUnits === 1) {
-              scrollToPageIndex(val, false);
-            } else {
-              goToSection(val, { pageGoal: "start" });
-            }
-          }}
-          className="flex-1"
-        />
-        {etaLabel && (
-          <span
-            className="hidden shrink-0 text-[11px] md:inline"
-            style={{ color: "var(--hr-text-muted)" }}
-          >
-            {etaLabel}
+          <span className="shrink-0 font-medium tabular-nums">
+            {computedProgressPct.toFixed(1)}%
           </span>
-        )}
-        <span
-          className="hidden shrink-0 text-[11px] tabular-nums sm:inline"
-          style={{ color: "var(--hr-text-faint)" }}
-          title="Durasi sesi baca aktif"
-        >
-          Sesi {formatDurationCompact(sessionSeconds)}
-        </span>
-        <span className="shrink-0 tabular-nums">
-          {isPaginated
-            ? isMobile
-              ? `${currentPage + 1}/${totalPages}`
-              : `Hal ${currentPage + 1}/${totalPages} · ${currentSection + 1}/${totalUnits}`
-            : `${currentSection + 1}/${totalUnits}`}
-        </span>
-      </div>
+          <input
+            type="range"
+            min={0}
+            max={
+              isPaginated && totalUnits === 1
+                ? Math.max(totalPages - 1, 0)
+                : Math.max(totalUnits - 1, 0)
+            }
+            value={
+              isPaginated && totalUnits === 1 ? currentPage : currentSection
+            }
+            onChange={(e) => {
+              const val = Number(e.target.value);
+              if (isPaginated && totalUnits === 1) {
+                scrollToPageIndex(val, false);
+              } else {
+                goToSection(val, { pageGoal: "start" });
+              }
+            }}
+            className="flex-1"
+          />
+          {etaLabel && (
+            <span
+              className="hidden shrink-0 text-[11px] md:inline"
+              style={{ color: "var(--hr-text-muted)" }}
+            >
+              {etaLabel}
+            </span>
+          )}
+          <span
+            className="hidden shrink-0 text-[11px] tabular-nums sm:inline"
+            style={{ color: "var(--hr-text-faint)" }}
+            title="Durasi sesi baca aktif"
+          >
+            Sesi {formatDurationCompact(sessionSeconds)}
+          </span>
+          <span className="shrink-0 tabular-nums">
+            {isPaginated
+              ? isMobile
+                ? `${currentPage + 1}/${totalPages}`
+                : `Hal ${currentPage + 1}/${totalPages} · ${currentSection + 1}/${totalUnits}`
+              : `${currentSection + 1}/${totalUnits}`}
+          </span>
+        </div>
       )}
 
       {/* Floating Selection Popover */}
@@ -4459,9 +4499,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                 color: "var(--hr-text-muted)",
               }}
             >
-              <span>
-                Pilih Sorotan ({overlapPicker.notes.length})
-              </span>
+              <span>Pilih Sorotan ({overlapPicker.notes.length})</span>
               <button
                 type="button"
                 onClick={() => setOverlapPicker(null)}
@@ -4491,7 +4529,9 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                     }}
                   />
                   <div className="min-w-0 flex-1">
-                    <div className="line-clamp-2 text-[12px] italic">“{n.quote_text}”</div>
+                    <div className="line-clamp-2 text-[12px] italic">
+                      “{n.quote_text}”
+                    </div>
                     {n.note_content && (
                       <div
                         className="mt-0.5 line-clamp-1 text-[11px]"

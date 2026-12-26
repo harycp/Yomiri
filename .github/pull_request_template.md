@@ -18,3 +18,4 @@ installations. Include migration and recovery steps if needed.
 - [ ] I tested the change and noted relevant limitations above.
 - [ ] I checked the diff for credentials, personal data and private book content.
 - [ ] I updated relevant tests, documentation and lockfiles where needed.
+- [ ] I checked offline behavior and documented any new data shared outside the device.

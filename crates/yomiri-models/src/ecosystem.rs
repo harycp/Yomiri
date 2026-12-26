@@ -98,6 +98,15 @@ pub struct OpdsCatalogView {
     pub has_password: bool,
 }
 
+/// Recent successful catalog imports. No request URLs, credentials or paths.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CatalogDownload {
+    pub book_id: String,
+    pub title: String,
+    pub source: String,
+    pub downloaded_at: String,
+}
+
 /// Normalized link inside an OPDS feed or entry.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OpdsLink {
@@ -314,6 +323,8 @@ pub struct AppLockStatus {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UpdateCheckResult {
+    #[serde(default)]
+    pub downloads: Vec<String>,
     pub current_version: String,
     pub latest_version: String,
     pub has_update: bool,

@@ -19,39 +19,38 @@ const SNAPSHOT_PREFIX: &str = "yomiri-snapshot-";
 const VAULT_BACKUP_DIRS: [&str; 4] = ["books", "covers", "fonts", "dicts"];
 
 impl StorageEngine {
-    /// Creates a WAL-safe compressed snapshot of `yomiri.db` using `VACUUM INTO`
-    /// and prunes oldest snapshots beyond `max_snapshots`.
+    fn write_database(&self, zip: &mut ZipWriter<File>) -> YomiriResult<()> {
+        let cache = self
+            .vault()
+            .validate_child_path(&self.vault().cache_dir())?;
+        let temp = tempfile::NamedTempFile::new_in(cache)?;
+        self.lock_conn()?
+            .execute("VACUUM INTO ?1", [temp.path().to_string_lossy().as_ref()])
+            .map_err(|_| {
+                YomiriError::StorageError(
+                    "Ruang untuk salinan database tidak mencukupi atau database sedang dipakai."
+                        .into(),
+                )
+            })?;
+        write_member(zip, "yomiri.db", temp.reopen()?)
+    }
+
+    /// Only publish a complete snapshot. Keep existing snapshots on a failed write.
     pub fn create_snapshot(&self, max_snapshots: u32) -> YomiriResult<SnapshotInfo> {
         let now = Utc::now();
-        let stamp = now.format("%Y%m%d-%H%M%S-%3f").to_string();
-        let temp_db = self.vault().cache_dir().join(format!("vacuum_{stamp}.db"));
-        let _ = fs::remove_file(&temp_db);
-
-        {
-            let conn = self.lock_conn()?;
-            let escaped_path = temp_db.to_string_lossy().replace('\'', "''");
-            conn.execute_batch(&format!("VACUUM INTO '{escaped_path}';"))
-                .map_err(|e| YomiriError::StorageError(format!("VACUUM INTO gagal: {e}")))?;
-        }
-
+        let stamp = now.format("%Y%m%d-%H%M%S-%9f").to_string();
         let file_name = format!("{SNAPSHOT_PREFIX}{stamp}.zip");
-        let zip_path = self.vault().snapshots_dir().join(&file_name);
-
-        let db_bytes = fs::read(&temp_db)?;
-        let _ = fs::remove_file(&temp_db);
-
-        {
-            let f = File::create(&zip_path)?;
-            let mut zip = ZipWriter::new(f);
-            let options =
-                SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-            zip.start_file("yomiri.db", options)
-                .map_err(|e| YomiriError::StorageError(e.to_string()))?;
-            zip.write_all(&db_bytes)?;
-            zip.finish()
-                .map_err(|e| YomiriError::StorageError(e.to_string()))?;
-        }
-
+        let folder = self
+            .vault()
+            .validate_child_path(&self.vault().snapshots_dir())?;
+        let zip_path = folder.join(&file_name);
+        let staged = tempfile::NamedTempFile::new_in(folder)?;
+        let mut zip = ZipWriter::new(staged.reopen()?);
+        self.write_database(&mut zip)?;
+        zip.finish()
+            .map_err(|e| YomiriError::StorageError(e.to_string()))?
+            .sync_all()?;
+        staged.persist_noclobber(&zip_path).map_err(|e| e.error)?;
         let size_bytes = fs::metadata(&zip_path).map(|m| m.len()).unwrap_or(0);
         self.prune_old_snapshots(max_snapshots.max(1) as usize)?;
 
@@ -118,40 +117,25 @@ impl StorageEngine {
 
     /// Exports a full vault backup ZIP containing WAL-safe `yomiri.db`, `books/`, `covers/`, `fonts/`, and `dicts/`.
     pub fn export_full_vault_backup(&self, dest_path: &Path) -> YomiriResult<u64> {
-        let temp_db = self
-            .vault()
-            .cache_dir()
-            .join(format!("backup_{}.db", Utc::now().timestamp_millis()));
-        let _ = fs::remove_file(&temp_db);
-
-        {
-            let conn = self.lock_conn()?;
-            let escaped = temp_db.to_string_lossy().replace('\'', "''");
-            conn.execute_batch(&format!("VACUUM INTO '{escaped}';"))
-                .map_err(|e| YomiriError::StorageError(format!("VACUUM INTO gagal: {e}")))?;
-        }
-
-        let f = File::create(dest_path)?;
-        let mut zip = ZipWriter::new(f);
-        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-
-        let db_bytes = fs::read(&temp_db)?;
-        let _ = fs::remove_file(&temp_db);
-        zip.start_file("yomiri.db", options)
-            .map_err(|e| YomiriError::StorageError(e.to_string()))?;
-        zip.write_all(&db_bytes)?;
-
+        let parent = dest_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let staged = tempfile::NamedTempFile::new_in(parent)?;
+        let mut zip = ZipWriter::new(staged.reopen()?);
+        self.write_database(&mut zip)?;
         for dir_name in VAULT_BACKUP_DIRS {
-            let dir_path = self.vault().root().join(dir_name);
-            if !dir_path.is_dir() {
-                continue;
-            }
-            write_dir_recursive_to_zip(&dir_path, dir_name, &mut zip, options)?;
+            let folder = self.vault().root().join(dir_name);
+            write_dir_recursive_to_zip(self.vault(), &folder, dir_name, &mut zip)?;
         }
-
-        zip.finish()
+        let file = zip
+            .finish()
             .map_err(|e| YomiriError::StorageError(e.to_string()))?;
-        Ok(fs::metadata(dest_path).map(|m| m.len()).unwrap_or(0))
+        file.sync_all()?;
+        let size = file.metadata()?.len();
+        drop(file);
+        staged.persist(dest_path).map_err(|e| e.error)?;
+        Ok(size)
     }
 
     /// Restores a full vault backup ZIP with strict path-traversal guards, integrity check, and online DB restoration.
@@ -161,7 +145,14 @@ impl StorageEngine {
             .map_err(|e| YomiriError::ParseError(format!("Backup ZIP tidak valid: {e}")))?;
 
         let (_temp, source) = self.prepare_restore(&mut archive)?;
-        self.create_snapshot(30)?;
+        let cache = self
+            .vault()
+            .validate_child_path(&self.vault().cache_dir())?;
+        let staging = tempfile::Builder::new()
+            .prefix("restore-")
+            .tempdir_in(cache)?;
+        let mut prepared = Vec::new();
+        let mut destinations = std::collections::HashSet::new();
         for i in 0..archive.len() {
             let mut entry = archive
                 .by_index(i)
@@ -182,10 +173,17 @@ impl StorageEngine {
             let segments: Vec<&str> = rel_path.split('/').collect();
             if segments.is_empty()
                 || (dir_name != "dicts" && segments.len() > 1)
-                || segments.len() > 3
+                || segments.len() > 16
                 || segments.iter().any(|s| validate_safe_filename(s).is_err())
             {
-                continue;
+                return Err(YomiriError::ParseError(
+                    "Nama berkas cadangan tidak didukung.".into(),
+                ));
+            }
+            if !destinations.insert(name.to_ascii_lowercase()) {
+                return Err(YomiriError::ParseError(
+                    "Nama berkas cadangan ganda.".into(),
+                ));
             }
             let mut parent = self
                 .vault()
@@ -200,12 +198,21 @@ impl StorageEngine {
                 }
                 parent = self.vault().validate_child_path(&path)?;
             }
-            // Replace only after decompression and CRC verification, without following a destination link.
-            let mut staged = tempfile::NamedTempFile::new_in(&parent)?;
+            let target = parent.join(filename);
+            if target.try_exists()? && !target.symlink_metadata()?.is_file() {
+                return Err(YomiriError::ValidationError(
+                    "Tujuan pemulihan bukan berkas biasa.".into(),
+                ));
+            }
+            let path = staging.path().join(format!("new-{i}"));
+            let mut staged = File::create_new(&path)?;
             std::io::copy(&mut entry, &mut staged)?;
-            staged.persist(parent.join(filename)).map_err(|e| e.error)?;
+            staged.sync_all()?;
+            prepared.push((path, target));
         }
-        self.replace_live_db(&source)
+        drop(archive);
+        self.create_snapshot(30)?;
+        apply_staged_files(staging, prepared, || self.replace_live_db(&source))
     }
 
     fn prepare_restore(
@@ -230,10 +237,8 @@ impl StorageEngine {
         temp.write_all(&magic)?;
         std::io::copy(&mut entry, &mut temp)?;
         let src_conn =
-            Connection::open_with_flags(temp.path(), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-                .map_err(|e| {
-                    YomiriError::StorageError(format!("Gagal membuka snapshot DB: {e}"))
-                })?;
+            Connection::open_with_flags(temp.path(), rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
+                .map_err(|e| YomiriError::StorageError(format!("Gagal membuka snapshot DB: {e}")))?;
         let integrity: String = src_conn
             .query_row("PRAGMA integrity_check;", [], |r| r.get(0))
             .map_err(|e| {
@@ -250,7 +255,64 @@ impl StorageEngine {
             .map_err(|_| {
                 YomiriError::ParseError("Skema database cadangan tidak dikenali".to_owned())
             })?;
+        crate::migrations::run_migrations(&src_conn)?;
+        self.prepare_device_data(&src_conn).map_err(|e| {
+            YomiriError::StorageError(format!("Gagal menyiapkan data perangkat: {e}"))
+        })?;
         Ok((temp, src_conn))
+    }
+
+    /// Keep credentials paired with this device's own settings. A portable database
+    /// must never redirect an existing credential or disable the current app lock.
+    fn prepare_device_data(&self, source: &Connection) -> rusqlite::Result<()> {
+        let current = self
+            .lock_conn()
+            .map_err(|_| rusqlite::Error::InvalidQuery)?;
+        let tx = source.unchecked_transaction()?;
+        for key in [
+            "local_device_id",
+            "sync_config",
+            "integrations_config",
+            "opds_catalogs",
+            "koreader_config",
+            "app_lock_config",
+        ] {
+            use rusqlite::OptionalExtension;
+            let row = current
+                .query_row(
+                    "SELECT value_json,updated_at FROM kv_settings WHERE key=?1",
+                    [key],
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                )
+                .optional()?;
+            tx.execute("DELETE FROM kv_settings WHERE key=?1", [key])?;
+            if let Some((json, updated)) = row {
+                tx.execute(
+                    "INSERT INTO kv_settings(key,value_json,updated_at) VALUES (?1,?2,?3)",
+                    (key, json, updated),
+                )?;
+            }
+        }
+        tx.execute("DELETE FROM sync_state", [])?;
+        // Rebase both Windows and Android paths using safe vault filenames only.
+        let mut books =
+            tx.prepare("SELECT id,local_path FROM books WHERE local_path IS NOT NULL")?;
+        for row in books.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+            let (id, old) = row?;
+            let name = old.rsplit(['/', '\\']).next().unwrap_or_default();
+            let relative = validate_safe_filename(name).is_ok()
+                && name.rsplit_once('.').is_some_and(|(stem, _)| stem == id);
+            let new_path = relative.then(|| {
+                self.vault()
+                    .books_dir()
+                    .join(name)
+                    .to_string_lossy()
+                    .into_owned()
+            });
+            tx.execute("UPDATE books SET local_path=?1 WHERE id=?2", (new_path, id))?;
+        }
+        drop(books);
+        tx.commit()
     }
 
     fn replace_live_db(&self, src_conn: &Connection) -> YomiriResult<()> {
@@ -263,7 +325,6 @@ impl StorageEngine {
                 .run_to_completion(100, Duration::from_millis(5), None)
                 .map_err(|e| YomiriError::StorageError(format!("Restore DB gagal: {e}")))?;
         }
-        crate::migrations::run_migrations(&dst_conn)?;
         Ok(())
     }
 
@@ -276,13 +337,70 @@ impl StorageEngine {
     }
 }
 
+/// Keep original files on the same volume until SQLite commits the replacement.
+fn apply_staged_files(
+    staging: tempfile::TempDir,
+    files: Vec<(std::path::PathBuf, std::path::PathBuf)>,
+    commit: impl FnOnce() -> YomiriResult<()>,
+) -> YomiriResult<()> {
+    let mut undo = Vec::new();
+    let result = (|| {
+        for (i, (new, target)) in files.into_iter().enumerate() {
+            let original = if target.try_exists()? {
+                let old = staging.path().join(format!("old-{i}"));
+                fs::rename(&target, &old)?;
+                Some(old)
+            } else {
+                None
+            };
+            undo.push((target.clone(), original));
+            fs::rename(new, target)?;
+        }
+        commit()
+    })();
+    if let Err(error) = result {
+        let mut failed = false;
+        for (target, original) in undo.into_iter().rev() {
+            if let Some(old) = original {
+                failed |= fs::rename(old, target).is_err();
+            } else if let Err(e) = fs::remove_file(target) {
+                failed |= e.kind() != std::io::ErrorKind::NotFound;
+            }
+        }
+        if failed {
+            let saved = staging.keep();
+            return Err(YomiriError::StorageError(format!(
+                "Pemulihan terhenti. Simpan salinan lama di cache/{}.",
+                saved.file_name().unwrap_or_default().to_string_lossy()
+            )));
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn write_member(zip: &mut ZipWriter<File>, name: &str, mut file: File) -> YomiriResult<()> {
+    let options = SimpleFileOptions::default()
+        .large_file(file.metadata()?.len() >= u32::MAX as u64)
+        .compression_method(CompressionMethod::Deflated);
+    zip.start_file(name, options)
+        .map_err(|e| YomiriError::StorageError(e.to_string()))?;
+    std::io::copy(&mut file, zip)?;
+    Ok(())
+}
+
 fn write_dir_recursive_to_zip(
+    vault: &crate::LocalVault,
     dir_path: &Path,
     prefix: &str,
     zip: &mut ZipWriter<File>,
-    options: SimpleFileOptions,
 ) -> YomiriResult<()> {
-    for entry in fs::read_dir(dir_path)? {
+    if prefix.matches('/').count() >= 16 || dir_path.symlink_metadata()?.is_symlink() {
+        return Err(YomiriError::ValidationError(
+            "Folder cadangan tidak aman.".into(),
+        ));
+    }
+    for entry in fs::read_dir(vault.validate_child_path(dir_path)?)? {
         let entry = entry?;
         let path = entry.path();
         let Some(fname) = path.file_name().and_then(|s| s.to_str()) else {
@@ -292,13 +410,15 @@ fn write_dir_recursive_to_zip(
             continue;
         }
         let zip_name = format!("{prefix}/{fname}");
-        if path.is_dir() && prefix.starts_with("dicts") {
-            write_dir_recursive_to_zip(&path, &zip_name, zip, options)?;
-        } else if path.is_file() {
-            let bytes = fs::read(&path)?;
-            zip.start_file(zip_name, options)
-                .map_err(|e| YomiriError::StorageError(e.to_string()))?;
-            zip.write_all(&bytes)?;
+        let kind = entry.file_type()?;
+        if kind.is_dir() && prefix.starts_with("dicts") {
+            write_dir_recursive_to_zip(vault, &path, &zip_name, zip)?;
+        } else if kind.is_file() {
+            write_member(
+                zip,
+                &zip_name,
+                File::open(vault.validate_child_path(&path)?)?,
+            )?;
         }
     }
     Ok(())
@@ -310,6 +430,107 @@ mod tests {
     use yomiri_models::{Book, BookFormat};
 
     use super::*;
+
+    #[test]
+    fn full_disk_does_not_replace_saved_settings() {
+        let root = tempdir().unwrap();
+        let storage = StorageEngine::open_in_vault(root.path()).unwrap();
+        let mut prefs = storage.get_settings().unwrap();
+        prefs.custom_app_css = "original".into();
+        storage.save_settings(&prefs).unwrap();
+        {
+            let conn = storage.lock_conn().unwrap();
+            let pages: i64 = conn
+                .query_row("PRAGMA page_count", [], |row| row.get(0))
+                .unwrap();
+            conn.pragma_update(None, "max_page_count", pages).unwrap();
+        }
+        prefs.custom_app_css = "x".repeat(2 * 1024 * 1024);
+        assert!(storage.save_settings(&prefs).is_err());
+        drop(storage);
+        let reopened = StorageEngine::open_in_vault(root.path()).unwrap();
+        assert_eq!(reopened.get_settings().unwrap().custom_app_css, "original");
+    }
+
+    #[test]
+    fn interrupted_transaction_reopens_at_last_commit() {
+        const KEY: &str = "YOMIRI_QA_CRASH_CHILD_DIR";
+        if let Some(path) = std::env::var_os(KEY) {
+            let root = std::path::PathBuf::from(path);
+            assert!(
+                root.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("yomiri-wal-test-")
+            );
+            assert_eq!(root.parent(), Some(std::env::temp_dir().as_path()));
+            let storage = StorageEngine::open_in_vault(root).unwrap();
+            let book = Book::new("Committed", "Author", "testhash", BookFormat::Epub);
+            storage.upsert_book(&book).unwrap();
+            let conn = storage.lock_conn().unwrap();
+            conn.execute_batch("BEGIN IMMEDIATE; UPDATE books SET title='Uncommitted';")
+                .unwrap();
+            std::process::exit(37);
+        }
+        let root = tempfile::Builder::new()
+            .prefix("yomiri-wal-test-")
+            .tempdir()
+            .unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("interrupted_transaction_reopens_at_last_commit")
+            .env(KEY, root.path())
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(37));
+        let reopened = StorageEngine::open_in_vault(root.path()).unwrap();
+        let books = reopened.list_books(false).unwrap();
+        assert_eq!(books.len(), 1);
+        assert_eq!(books[0].title, "Committed");
+    }
+
+    #[test]
+    fn failed_restore_rolls_back_replacements_and_new_books() {
+        let root = tempdir().unwrap();
+        let original = root.path().join("book.epub");
+        let added = root.path().join("other.epub");
+        fs::write(&original, b"old").unwrap();
+        for interrupted in [true, false] {
+            let temp = tempfile::tempdir_in(root.path()).unwrap();
+            let a = temp.path().join("a");
+            let b = temp.path().join("b");
+            fs::write(&a, b"new").unwrap();
+            if !interrupted {
+                fs::write(&b, b"added").unwrap();
+            }
+            let result = apply_staged_files(
+                temp,
+                vec![(a, original.clone()), (b, added.clone())],
+                || {
+                    Err(YomiriError::StorageError(
+                        "simulated database failure".into(),
+                    ))
+                },
+            );
+            assert!(result.is_err());
+            assert_eq!(fs::read(&original).unwrap(), b"old");
+            assert!(!added.exists());
+        }
+    }
+
+    #[test]
+    fn failed_export_preserves_the_previous_archive() {
+        let root = tempdir().unwrap();
+        let storage = StorageEngine::open_in_vault(root.path()).unwrap();
+        let dest = root.path().join("backup.zip");
+        fs::write(&dest, b"previous").unwrap();
+        fs::remove_dir(storage.vault().dicts_dir()).unwrap();
+        assert!(storage.export_full_vault_backup(&dest).is_err());
+        assert_eq!(fs::read(dest).unwrap(), b"previous");
+        assert_eq!(
+            fs::read_dir(storage.vault().cache_dir()).unwrap().count(),
+            0
+        );
+    }
 
     #[test]
     fn rejects_inconsistent_zip_headers_before_import() {
@@ -356,7 +577,17 @@ mod tests {
         let dir = tempdir().unwrap();
         let storage = StorageEngine::open_in_vault(dir.path()).unwrap();
 
-        let book1 = Book::new("Original Book", "Author A", "md5-1", BookFormat::Epub);
+        let mut book1 = Book::new("Original Book", "Author A", "md5-1", BookFormat::Epub);
+        let orig = dir.path().join("test.epub");
+        fs::write(&orig, b"local book").unwrap();
+        book1.local_path = Some(
+            storage
+                .vault()
+                .import_book_file(&book1.id, "epub", &orig)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
+        );
         storage.upsert_book(&book1).unwrap();
 
         let snap = storage.create_snapshot(2).unwrap();
@@ -385,7 +616,20 @@ mod tests {
 
         let dir2 = tempdir().unwrap();
         let storage2 = StorageEngine::open_in_vault(dir2.path()).unwrap();
+        let device = storage2.get_or_create_device_id().unwrap();
         storage2.restore_full_vault_backup(&backup_zip).unwrap();
+        assert_eq!(storage2.get_or_create_device_id().unwrap(), device);
+        let restored = storage2
+            .get_book(&book1.id)
+            .unwrap()
+            .unwrap()
+            .local_path
+            .unwrap();
+        let local = storage2
+            .vault()
+            .validate_child_path(Path::new(&restored))
+            .unwrap();
+        assert_eq!(fs::read(local).unwrap(), b"local book");
         assert_eq!(storage2.list_books(false).unwrap().len(), 1);
         assert_eq!(storage2.list_custom_fonts().unwrap().len(), 1);
         assert!(storage2.vault().find_font_file("MyFont.woff2").is_some());

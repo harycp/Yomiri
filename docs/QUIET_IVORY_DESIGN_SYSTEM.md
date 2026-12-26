@@ -96,7 +96,7 @@ Bila membutuhkan variasi opasitas dari warna tema aktif, gunakan `color-mix(in s
 | **UI Sans (Default)**           | `"Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif`                                   | Seluruh teks antarmuka, tombol, tab, menu, badge, form, statistik, dan readout angka.                                                                                                                                                                       |
 | **Brand Wordmark**              | `"Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif` (italic, `letter-spacing: -0.02em`) | Wordmark `Yomiri` di header (`25px`) dan tanda tangan editorial pada kartu kutipan (`QuoteCardModal`).                                                                                                                                                      |
 | **Editorial Empty Cover**       | `Georgia, "Times New Roman", serif`                                                                    | Judul buku pada `EmptyCover` saat buku tidak memiliki gambar sampul.                                                                                                                                                                                        |
-| **Monospace (`.font-mono-hr`)** | `"JetBrains Mono", "Cascadia Code", "Fira Code", Consolas, monospace`                                  | **KHUSUS** `<textarea>` CSS Kustom (di `SettingsPanel` & `TypographyInspector`) dan blok `pre`/`code` di dalam `.hr-reader-prose`. **DILARANG** dipakai untuk badge pintasan (`Ctrl+F`), angka halaman, persentase, kode OTP/kredensial, atau statistik UI. |
+| **Monospace (`.font-mono-hr`)** | `"JetBrains Mono", "Cascadia Code", "Fira Code", Consolas, monospace`                                  | **KHUSUS** `<textarea>` CSS Kustom (di `SettingsPanel` & `TypographyInspector`) dan blok `pre`/`code` di dalam `.hr-reader-prose`. **DILARANG** dipakai untuk badge pintasan (`Ctrl+F`), angka halaman, persentase, kredensial, atau statistik UI. |
 
 ### 3.2 Hirarki Ukuran & Angka Tabular
 
@@ -105,7 +105,7 @@ Bila membutuhkan variasi opasitas dari warna tema aktif, gunakan `color-mix(in s
 - **Skala Tipografi UI**:
   - `10px–11px`: Metadata tersier, status sinkron/chapter, sub-label kontrol, badge format uppercase (`tracking-wide uppercase`).
   - `12px–12.5px`: Tombol toolbar (`.hr-btn-ghost`, `.hr-pill-btn`, `.hr-segment-btn`), subjudul kartu, meta buku di grid.
-  - `13px–14px`: Input, menu item, item navigasi sidebar (`.hr-nav-item`), judul kartu buku (`.hr-cover` caption), teks body pengaturan & cloud sync.
+  - `13px–14px`: Input, menu item, item navigasi sidebar (`.hr-nav-item`), judul kartu buku (`.hr-cover` caption), teks body pengaturan dan sinkronisasi pribadi.
   - `15px–20px`: Judul modal & section heading (`font-semibold`).
   - `22px–26px`: Angka KPI utama (`tabular-nums font-semibold`) & wordmark `Yomiri`.
 
@@ -134,7 +134,7 @@ Konsistensi bentuk di **Quiet Ivory** mengikuti tingkat kedekatan dan ukuran ele
 | **Item Menu, List Buku & Halaman PDF**   | `8px` (`rounded-lg`)          | `.hr-menu-item`, `BookCard` (list), halaman `PdfCanvasViewer`                                                                           |
 | **Input, Select & Segmented Track**      | `10px`                        | `.hr-input`, `.hr-select`, `.hr-segment`                                                                                                |
 | **Menu, Card Inset & Sub-Kartu Sidebar** | `12px` (`rounded-xl`)         | `.hr-menu`, `.hr-card-inset`, kartu pencarian/catatan/bookmark di sidebar, kandidat metadata, daftar perangkat aktif, `BookCard` (card) |
-| **Kartu Konten Utama**                   | `14px`–`16px` (`rounded-2xl`) | `.hr-card`, KPI stats, kartu Cloud & Sinkronisasi, note card di `NotesWorkspace`, Zen Focus Card                                        |
+| **Kartu Konten Utama**                   | `14px`–`16px` (`rounded-2xl`) | `.hr-card`, KPI stats, kartu Penyimpanan, note card di `NotesWorkspace`, Zen Focus Card                                        |
 | **Popover & Modal Dialog**               | `16px` (`rounded-2xl`)        | `.hr-popover`, `CommandPalette`, `QuoteCardModal`, `BookMetadataModal`, `SendToKindleModal`, modal konflik `.hdz`                       |
 | **Rail Navigasi Kiri**                   | `0 999px 999px 0`             | `.hr-nav-item` (rata tepi kiri, kapsul di kanan)                                                                                        |
 | **Tombol, Pill, Search Bar & Tab**       | `999px` (`rounded-full`)      | `.hr-btn-primary`, `.hr-btn-primary-sm`, `.hr-pill-btn`, `.hr-btn-ghost`, `.hr-icon-btn`, search pill, reader tab pill                  |
@@ -179,7 +179,7 @@ Konsistensi bentuk di **Quiet Ivory** mengikuti tingkat kedekatan dan ukuran ele
 ### 5.2 Navigasi, Segmented Control & Prinsip Anti-Rumit (_Progressive Disclosure_)
 
 - **Rail Kiri (`.hr-nav-item`)**: Tinggi `40px`, `font-size: 13.5px`, `line-height: 1.45` (menjaga ekor huruf `p`, `g`, `y` tetap utuh), `white-space: nowrap`, ikon `flex-shrink: 0`, radius kapsul hanya di sisi kanan (`0 999px 999px 0`). Item aktif memakai latar `var(--hr-selected)` dan `font-weight: 600` (tanpa garis aksen vertikal warna-warni di kiri). Kelompok utama, **Rak Buku**, dan grup bawah (**Statistik Baca · Sinkronisasi · Pengaturan**) dipisahkan garis halus `var(--hr-border-subtle)` agar hierarki langsung terbaca.
-- **Segmented Control (`.hr-segment` & `.hr-segment-full`)**: Jalur luar berlatar `var(--hr-bg)` (`padding: 3px`, `radius: 10px`), tombol dalam `h: 28px`, `radius: 7px`. Wajib gunakan **`.hr-segment-full`** (`display: flex; width: 100%` dengan tombol `flex: 1; white-space: nowrap`) untuk seluruh kontrol tab/mode selebar penuh agar setiap opsi simetris tanpa ruang kosong maupun label patah 2 baris (`Tampilan | Halaman | Bantu`, `Umum | Baca | Data | Integrasi`, `Ringkasan | Akun | Otomasi`, `Tunggal | Dua | Gulir`, `Gulung | Geser | Mati`, `Isi | Cari | Bookmark | Catatan`, `Masuk | Daftar | Kode Email | Reset Sandi`, `Yomiri Cloud | Email Pribadi`).
+- **Segmented Control (`.hr-segment` & `.hr-segment-full`)**: Jalur luar berlatar `var(--hr-bg)` (`padding: 3px`, `radius: 10px`), tombol dalam `h: 28px`, `radius: 7px`. Wajib gunakan **`.hr-segment-full`** (`display: flex; width: 100%` dengan tombol `flex: 1; white-space: nowrap`) untuk seluruh kontrol tab/mode selebar penuh agar setiap opsi simetris tanpa ruang kosong maupun label patah 2 baris (`Tampilan | Halaman | Bantu`, `Umum | Baca | Data | Integrasi`, `Lokal | Sinkronisasi | Email`, `Tunggal | Dua | Gulir`, `Gulung | Geser | Mati`, `Isi | Cari | Bookmark | Catatan`).
 - **Prinsip Progressive Disclosure (Anti-Rumit)**:
   1. **Tab 1-Kata & Maksimal 3–4 Tab**: Hindari halaman gulir panjang yang menumpuk semua pengaturan sekaligus; kelompokkan secara tematis dengan label 1 kata yang tidak pernah terpotong.
   2. **Preset 1-Klik Sebelum Slider Detail**: Sediakan pilihan cepat yang langsung pas (mis. *Kenyamanan baca*: `Ringkas | Nyaman | Lega`; *Target baca*: `15 | 30 | 45 | 60 mnt`; 6 warna kertas favorit) sebelum menyodorkan slider halus atau 20 opsi lengkap.
@@ -214,10 +214,10 @@ Konsistensi bentuk di **Quiet Ivory** mengikuti tingkat kedekatan dan ukuran ele
 - **Identitas Logo Resmi (Yomiri Stamp)**
   - Gunakan SVG asli berukuran 280 × 280 di `apps/ui/src/assets/brand/`. Pertahankan kemiringan, tepi bergerigi dan bidang merah jingga pada prangko. Warna ini khusus untuk logo.
   - Komponen **`<BrandMark />`** dan kartu kutipan memakai `yomiri-mark-light.svg` untuk latar terang atau sepia dan `yomiri-mark-dark.svg` untuk latar gelap. Favicon mengikuti tema sistem.
-  - Ikon sistem menggunakan stamp terang. Foreground adaptif Android memiliki ruang untuk masker peluncur. Logo email memakai latar gading yang menyatu dengan PNG agar warnanya terjaga pada mode gelap otomatis.
+  - Ikon sistem menggunakan stamp terang. Foreground adaptif Android memiliki ruang untuk masker peluncur.
   - Jalankan `node apps/ui/scripts/generate-icons.mjs` dari akar proyek setelah mengganti SVG Light atau membuat ulang proyek Android. Skrip memakai CLI Tauri dari dependensi UI dan memperbarui `apps/desktop/icons/` serta ikon peluncur di `apps/desktop/gen/android/` jika tersedia.
   - **Titik Tampil**: Layar Intro Pembuka (`SplashIntro.tsx`, `<BrandMark />` polos berukuran besar `136px` langsung di atas kanvas tanpa kotak/latar + wordmark `Yomiri` `34px` + tagline *"Your books. Your quiet place."* + bar progres tipis `2px`, tampil `~1.15s` sambil memuat pustaka lalu memudar halus), Header Desktop (`28px` + wordmark `Yomiri` serif italic), Header & Drawer Mobile (`26px` + wordmark), Layar Kunci Aplikasi (`56px` polos), serta tanda tangan Kartu Kutipan.
-- **Header**: Toggle sidebar (`38px`), `<BrandMark />` + wordmark `Yomiri` serif italic (`25px`), pil tab buku terbuka (`Pustaka` + judul buku ringkas), search pill di tengah (`max-w-[420px]`), tombol status & pemicu **Sinkronisasi** (`RefreshCw`/`Cloud` dengan titik status semantik `--hr-green` / `--hr-amber` bila perlu masuk ulang), tombol cepat **Kunci Aplikasi** (saat kunci aktif), dan ikon `Urutkan`, `Palet Perintah`, `Tema` + tombol split-pill `Impor` di kanan.
+- **Header**: Toggle sidebar (`38px`), `<BrandMark />` + wordmark `Yomiri` serif italic (`25px`), pil tab buku terbuka (`Pustaka` + judul buku ringkas), search pill di tengah (`max-w-[420px]`), akses cepat **Penyimpanan** untuk cadangan lokal dan sinkronisasi pribadi, tombol cepat **Kunci Aplikasi** (saat kunci aktif), dan ikon `Urutkan`, `Palet Perintah`, `Tema` + tombol split-pill `Impor` di kanan.
 - **Cover Grid (Default)**:
   - Grid responsif `repeat(auto-fill, minmax(coverSize, 1fr))` dengan `coverSize` `110px`–`230px` dan `gap: 30px 26px`.
   - Sampul `aspect-[2/3.05]` diletakkan langsung di atas `--hr-bg` tanpa kotak kartu. Memiliki guratan punggung kiri halus (`.hr-cover::after`) dan efek terangkat `translateY(-3px)` saat hover.
@@ -256,31 +256,30 @@ Konsistensi bentuk di **Quiet Ivory** mengikuti tingkat kedekatan dan ukuran ele
   - `Integrasi`: Obsidian, Anki, dan KOReader — masing-masing bergantung pada sakelar `.hr-switch` di header sehingga form hanya muncul saat fitur diaktifkan.
 - **Studio Kartu Kutipan (`QuoteCardModal.tsx`)**: Modal `.hr-popover` dengan 5 palet editorial tenang (`Obsidian`, `Editorial`, `Sepia`, `Graphite`, `Sage` — nol gradien neon), `.hr-segment-full` rasio aspek (`1:1 | 4:5 | 16:9 | Auto`), sakelar `.hr-switch` untuk visibilitas catatan/sampul/progres, dan tanda tangan `Yomiri` serif italic.
 
-### 6.4 Sinkronisasi, Metadata & Pengiriman (`CloudSyncWorkspace`, `BookMetadataModal`, `SendToKindleModal`)
+### 6.4 Sinkronisasi, Metadata & Pengiriman (`StorageWorkspace`, `BookMetadataModal`, `SendToKindleModal`)
 
-- **Sinkronisasi (`CloudSyncWorkspace.tsx`)**:
-  - Ditata menjadi **3 tab 1-kata** (`.hr-segment-full`: **`Ringkasan | Akun | Otomasi`**) di atas kartu `.hr-card rounded-2xl` tanpa border berat dan nol aksen biru.
-  - **`Ringkasan`**: Kartu status sinkronisasi + tombol **Uji Koneksi** & **Sinkronkan Sekarang**, banner non-destruktif `--hr-amber` saat perlu masuk ulang, laporan angka `tabular-nums`, serta pemilih 5 **Metode Penyimpanan** (`Lokal Saja | Yomiri Cloud | WebDAV | S3 / B2 | Folder Lokal`) yang hanya menampilkan isian kontekstual sesuai metode aktif.
-  - **`Akun`**: `.hr-segment-full` (`Masuk | Daftar | Kode Email | Reset Sandi`), profil ringkas + daftar perangkat aktif `.hr-card-inset` dengan tombol cabut sesi (`data-danger="true"`), dan **Alamat server pribadi** dilipat rapi secara opsional.
-  - **`Otomasi`**: Pilihan penyelesaian perbedaan data, jadwal otomatis, 5 sakelar `.hr-switch` Quiet Ivory, dan lipatan opsional **Email Pribadi untuk Kirim ke Kindle**.
+- **Penyimpanan** memakai tiga tab Lokal, Sinkronisasi dan Email. Gunakan kartu untuk ukuran berkas lokal, daftar buku yang hilang, snapshot dan cadangan lengkap. Aksi sinkronisasi dijalankan manual.
+- **Privasi** memakai sakelar per layanan beserta keterangan data yang dibagikan. Sediakan tombol Matikan semua.
+- **Pembaruan** menawarkan pemeriksaan manual, format yang sesuai, progres dan hasil verifikasi. Jangan membuka installer secara otomatis.
+- **Katalog** menampilkan direktori lokal yang bisa dicari sebelum pengguna memilih sumber. Pencarian lintas koleksi dibuka sesuai kebutuhan dengan pilihan maksimal tiga sumber. Riwayat unduhan berada dalam bagian terlipat. Tampilkan kategori, nama dan deskripsi setiap sumber. Pratinjau sampul dimuat atas permintaan.
 - **Edit & Cari Metadata (`BookMetadataModal.tsx`)**:
   - Modal `.hr-popover rounded-2xl` dua kolom berisi form edit detail buku (`.hr-input`) + pratinjau sampul dan panel pencarian online berdasarkan ISBN, judul, atau penulis.
   - Daftar kandidat disajikan dalam `.hr-card-inset rounded-xl` dengan sampul mini, badge sumber editorial netral, dan tombol `Terapkan` yang langsung memperbarui metadata serta mengunduh sampul tervalidasi secara lokal.
 - **Kirim ke Kindle (`SendToKindleModal.tsx`)**:
-  - Modal `.hr-popover rounded-2xl` berisi pratinjau buku + indikator ukuran terhadap batas `50 MB`, input alamat `@kindle.com` + sakelar `.hr-switch` simpan sebagai bawaan, `.hr-segment-full` jalur pengiriman (`Yomiri Cloud | Email Pribadi`), dan umpan balik status semantik `--hr-green` / `--hr-red`.
+  - Tampilkan ukuran berkas, batas 50 MB dan tujuan Kindle. Gunakan email pribadi yang dikonfigurasi di Penyimpanan.
 
 ### 6.5 Ekosistem Lokal & Keamanan (`VocabWorkspace`, `OpdsCatalogWorkspace`, `Phase5SettingsSections`, `AppLockOverlay`)
 
 - **Kosakata (`VocabWorkspace.tsx`)**: Pencarian kapsul, filter per buku, kartu entri `.hr-card rounded-2xl` menampilkan kata, arti, konteks kalimat, dan tautan lompat ke buku, plus tombol ekspor **CSV** dan kirim langsung ke **Anki** (`.hr-pill-btn`).
-- **Katalog Buku (`OpdsCatalogWorkspace.tsx`)**: Panel daftar katalog di kiri (termasuk preset katalog buku publik gratis + dialog tambah katalog kustom `.hr-popover`), serta daftar/kisi buku di kanan dengan tombol **Unduh** langsung ke pustaka (`tabular-nums` ukuran & progres).
-- **Bagian Pengaturan Ekosistem (`Phase5SettingsSections.tsx`)**: Kartu `.hr-card rounded-2xl` terpisah dan rapi untuk **Kamus Lokal** (impor `.mdx`/`.ifo`, aktif/nonaktif, hapus), **Integrasi Catatan** (folder Markdown/Obsidian + auto-sinkron & koneksi Anki lokal), **Sinkron Progres KOReader**, **Pintasan Keyboard** (perekam tombol interaktif + deteksi bentrok + kembalikan bawaan), **Kunci Aplikasi** (PIN/Kata Sandi + kunci otomatis saat diam), dan **Pembaruan Aplikasi** (periksa rilis resmi + lewati versi).
+- **Katalog Buku (`OpdsCatalogWorkspace.tsx`)**: Direktori koleksi publik dengan tombol katalog tersimpan yang dapat digulir, dialog tambah katalog pribadi `.hr-popover`, dan daftar buku dengan tombol **Unduh** langsung ke pustaka (`tabular-nums` ukuran & progres).
+- **Bagian Pengaturan Ekosistem (`Phase5SettingsSections.tsx`)**: Kartu `.hr-card rounded-2xl` terpisah dan rapi untuk **Kamus Lokal** (impor `.mdx`/`.ifo`, aktif/nonaktif, hapus), **Integrasi Catatan** (folder Markdown/Obsidian + auto-sinkron & koneksi Anki lokal), **Sinkron Progres KOReader**, **Pintasan Keyboard** (perekam tombol interaktif + deteksi bentrok + kembalikan bawaan), **Kunci Aplikasi** (PIN/Kata Sandi + kunci otomatis saat diam), dan **Pembaruan Aplikasi** (periksa rilis resmi dan unduh installer).
 - **Layar Kunci Aplikasi (`AppLockOverlay.tsx`)**: Layar penuh netral `var(--hr-bg)` dengan kartu tengah `.hr-card rounded-2xl`, input PIN/Kata Sandi monokrom, serta hitungan mundur cooldown yang tenang bila salah berkali-kali.
 
 ### 6.6 Antarmuka Mobile Android (`useIsMobile.ts`, `App.tsx`, `ReaderWorkspace.tsx`)
 
 - **Safe-Area & Edge-to-Edge**: Memakai `viewport-fit=cover` serta utilitas `.hr-safe-top`, `.hr-safe-bottom`, dan `.hr-safe-x` agar status bar, *notch*, dan bilah gestur Android tidak pernah menumpuk di atas header, navigasi, atau scrubber baca.
 - **Header Ringkas & Pocket Bookshelf**: Header `h-14` menampilkan wordmark `Yomiri` / judul halaman aktif, tombol pencarian yang meluas menjadi pil penuh, indikator sinkron, tema, dan tombol pil **`+ Impor`**. Grid sampul ponsel otomatis menampilkan **3 sampul buku per baris** (`minmax(102px, 1fr)`) dengan sub-bar filter ringkas tanpa slider berdesakan.
-- **Navigasi Bawah 5 Tab & Slide-Over Drawer**: Bilah bawah monokrom `var(--hr-tab-bar)` berisi **`Buku` | `Catatan` | `Kosakata` | `Katalog` | `Menu`** dengan kapsul aktif halus `var(--hr-selected)` (tanpa biru aksen). Tab `Menu` membuka drawer samping (`.hr-drawer-left`) berisi *Terakhir Dibaca*, *Favorit*, *Rak Buku*, *Statistik Baca*, *Cloud & Sinkronisasi*, *Pengaturan*, *Sampah*, dan *Kunci Aplikasi*.
+- **Navigasi Bawah 5 Tab & Slide-Over Drawer**: Bilah bawah monokrom `var(--hr-tab-bar)` berisi **`Buku` | `Catatan` | `Kosakata` | `Katalog` | `Menu`** dengan kapsul aktif halus `var(--hr-selected)` (tanpa biru aksen). Tab `Menu` membuka drawer samping (`.hr-drawer-left`) berisi *Terakhir Dibaca*, *Favorit*, *Rak Buku*, *Statistik Baca*, *Penyimpanan*, *Pengaturan*, *Sampah*, dan *Kunci Aplikasi*.
 - **Ruang Baca Imersif & Bottom Sheet**: Saat membuka buku di ponsel, bilah bawah disembunyikan, margin halaman disesuaikan (`16–26px`), mode dua kolom otomatis menjadi satu kolom, dan header/scrubber disembunyikan otomatis (ketuk zona tengah untuk tampil/sembunyi, ketuk tepi kiri/kanan atau geser horizontal untuk pindah halaman). Panel *Isi/Cari/Bookmark/Catatan* tampil sebagai slide-over drawer, sedangkan `TypographyInspector` (`Aa`) dan `NoteEditorDrawer` tampil sebagai *bottom sheet* `rounded-t-2xl` (`.hr-sheet-up`).
 
 ---

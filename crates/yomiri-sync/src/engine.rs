@@ -1,27 +1,23 @@
-//! Dual-mode Delta Sync Engine (`yomiri Cloud` Gateway <-> PostgreSQL/B2 AND portable BYO
-//! `WebDAV` / `S3/B2` / `LocalFolder` with advisory lock, two-phase cursor commit, & binary sync).
+//! Incremental sync to a personal folder, WebDAV or S3.
 
 use std::{
     collections::{HashMap, HashSet},
-    path::{Path, PathBuf},
+    path::Path,
     sync::Arc,
     time::Instant,
 };
 
 use chrono::{DateTime, Duration, Utc};
+use serde::{Deserialize, Serialize};
 use yomiri_models::{
     Book, BookStyleOverride, Bookmark, Collection, CollectionBookLink, ConflictStrategy,
-    ConnectionTestResult, YomiriError, YomiriResult, Note, PluginRecord, ReadingProgress,
-    ReadingSession, Shelf, ShelfBookLink, SyncConfig, SyncCursor, SyncDeltaBundle,
-    SyncProviderKind, SyncPullRequest, SyncPushRequest, SyncReport, SyncSecrets, TextRule,
-    VocabWord,
+    ConnectionTestResult, Note, PluginRecord, ReadingProgress, ReadingSession, Shelf,
+    ShelfBookLink, SyncConfig, SyncCursor, SyncDeltaBundle, SyncProviderKind, SyncReport,
+    SyncSecrets, TextRule, VocabWord, YomiriError, YomiriResult,
 };
-use yomiri_services::{ApiGatewayConfig, YomiriApiClient, download_verified_cover_bytes};
 use yomiri_storage::StorageEngine;
-use serde::{Deserialize, Serialize};
-use tokio::fs;
 
-use crate::drivers::{LocalFolderStore, RemoteObjectStore, S3Store, WebDavStore, gateway_b2};
+use crate::drivers::{LocalFolderStore, RemoteObjectStore, S3Store, WebDavStore};
 
 const MANIFEST_KEY: &str = "manifest.json";
 const LOCK_KEY: &str = "yomiri.lock";
@@ -92,11 +88,9 @@ pub fn build_byo_store(
             )?;
             Ok(Arc::new(store))
         }
-        SyncProviderKind::None | SyncProviderKind::YomiriCloud => {
-            Err(YomiriError::ValidationError(
-                "Provider ini tidak memakai BYO object store langsung".to_string(),
-            ))
-        }
+        SyncProviderKind::None => Err(YomiriError::ValidationError(
+            "Provider ini tidak memakai BYO object store langsung".to_string(),
+        )),
     }
 }
 
@@ -104,7 +98,6 @@ pub fn build_byo_store(
 pub async fn test_sync_connection(
     config: &SyncConfig,
     secrets: &SyncSecrets,
-    device_id: &str,
 ) -> YomiriResult<ConnectionTestResult> {
     let started = Instant::now();
     match config.provider {
@@ -114,25 +107,9 @@ pub async fn test_sync_connection(
             latency_ms: 0,
             message: "Mode sinkronisasi belum diaktifkan (Lokal saja)".to_string(),
         }),
-        SyncProviderKind::YomiriCloud => {
-            let token = secrets.access_token.as_deref().unwrap_or("");
-            if token.trim().is_empty() {
-                return Err(YomiriError::Unauthorized(
-                    "Silakan masuk ke akun Yomiri terlebih dahulu".to_string(),
-                ));
-            }
-            let api = YomiriApiClient::new(ApiGatewayConfig {
-                api_base_url: config.gateway_url.clone(),
-            });
-            let user = api.get_me(token, device_id).await?;
-            Ok(ConnectionTestResult {
-                ok: true,
-                provider: SyncProviderKind::YomiriCloud,
-                latency_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-                message: format!("Terhubung ke Yomiri Cloud sebagai {}", user.email),
-            })
-        }
-        SyncProviderKind::WebDav | SyncProviderKind::S3Compatible | SyncProviderKind::LocalFolder => {
+        SyncProviderKind::WebDav
+        | SyncProviderKind::S3Compatible
+        | SyncProviderKind::LocalFolder => {
             let store = build_byo_store(config, secrets)?;
             let message = store.verify_connection().await?;
             Ok(ConnectionTestResult {
@@ -157,185 +134,13 @@ pub async fn run_sync_cycle(
             status_message: "Sinkronisasi tidak aktif (mode lokal)".to_string(),
             ..Default::default()
         }),
-        SyncProviderKind::YomiriCloud => run_gateway_sync(storage, config, secrets).await,
-        SyncProviderKind::WebDav | SyncProviderKind::S3Compatible | SyncProviderKind::LocalFolder => {
+        SyncProviderKind::WebDav
+        | SyncProviderKind::S3Compatible
+        | SyncProviderKind::LocalFolder => {
             let store = build_byo_store(config, secrets)?;
             run_byo_store_sync(storage, store.as_ref(), config).await
         }
     }
-}
-
-async fn run_gateway_sync(
-    storage: &StorageEngine,
-    config: &SyncConfig,
-    secrets: &SyncSecrets,
-) -> YomiriResult<SyncReport> {
-    let access_token = secrets
-        .access_token
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| YomiriError::Unauthorized("Token sesi yomiri tidak tersedia".to_string()))?;
-
-    let api = YomiriApiClient::new(ApiGatewayConfig {
-        api_base_url: config.gateway_url.clone(),
-    });
-    let device_id = storage.get_or_create_device_id()?;
-    let mut cursor = storage.get_global_sync_cursor()?;
-
-    // Phase 1: Pull remote delta first & apply atomically to local SQLite
-    let pull_resp = api
-        .pull_sync_delta(
-            access_token,
-            &SyncPullRequest {
-                since: cursor.last_pulled_at,
-                device_id: device_id.clone(),
-            },
-        )
-        .await?;
-
-    let (applied_pulled, conflicts) =
-        storage.apply_remote_sync_delta(&pull_resp.bundle, config.conflict_strategy)?;
-
-    // Optional Phase 1b: Download missing book files & covers referenced remotely
-    let mut downloaded_files = 0usize;
-    if config.auto_download_books {
-        let books = storage.list_books(false)?;
-        for book in &books {
-            let needs_binary = !has_valid_local_file(book.local_path.as_deref());
-            if needs_binary && book.remote_object_key.is_some() {
-                let target_path = storage.vault().books_dir().join(format!(
-                    "{}.{}",
-                    book.id,
-                    book.format.as_str()
-                ));
-                if gateway_b2::download_book_via_gateway(
-                    &api,
-                    access_token,
-                    &book.id,
-                    book.remote_object_key.as_deref(),
-                    Some(book.format.as_str()),
-                    &target_path,
-                )
-                .await
-                .is_ok()
-                {
-                    let _ = storage
-                        .attach_downloaded_book_path(&book.id, &target_path.to_string_lossy());
-                    downloaded_files += 1;
-                }
-            }
-
-            if storage.vault().find_cover_file(&book.id).is_none()
-                && let Some(ref cover_url) = book.cover_url
-                && let Ok((ext, bytes)) = download_verified_cover_bytes(cover_url).await
-            {
-                let _ = storage.vault().save_cover_bytes(&book.id, &ext, &bytes);
-            }
-        }
-    }
-
-    // Phase 2: Upload missing book binaries & covers before pushing DB delta so remote_object_key
-    // & cover_url are captured in the outgoing SQLite delta.
-    let mut uploaded_files = 0usize;
-    if config.auto_upload_books || config.auto_upload_covers {
-        let books = storage.list_books(false)?;
-        for book in &books {
-            if config.auto_upload_books
-                && book.remote_object_key.is_none()
-                && let Some(ref lp) = book.local_path
-                && Path::new(lp).is_file()
-            {
-                match gateway_b2::upload_book_via_gateway(
-                    &api,
-                    access_token,
-                    &book.id,
-                    book.format.as_str(),
-                    Path::new(lp),
-                )
-                .await
-                {
-                    Ok(object_key) => {
-                        storage.update_book_remote_refs(&book.id, Some(&object_key), None, None)?;
-                        uploaded_files += 1;
-                    }
-                    Err(YomiriError::Unauthorized(msg)) => {
-                        return Err(YomiriError::Unauthorized(msg));
-                    }
-                    Err(_) => {
-                        // Server B2 may be unconfigured on free-tier self-host; preserve local integrity
-                        // and continue metadata sync cleanly without advancing false references.
-                    }
-                }
-            }
-
-            if config.auto_upload_covers
-                && book.cover_url.is_none()
-                && let Some(cover_path) = storage.vault().find_cover_file(&book.id)
-            {
-                match gateway_b2::upload_cover_via_cloudinary(
-                    &api,
-                    access_token,
-                    &book.id,
-                    &cover_path,
-                )
-                .await
-                {
-                    Ok((secure_url, public_id)) => {
-                        let _ = api
-                            .commit_cover_metadata(access_token, &book.id, &secure_url, &public_id)
-                            .await;
-                        storage.update_book_remote_refs(
-                            &book.id,
-                            None,
-                            Some(&secure_url),
-                            Some(&public_id),
-                        )?;
-                        uploaded_files += 1;
-                    }
-                    Err(YomiriError::Unauthorized(msg)) => {
-                        return Err(YomiriError::Unauthorized(msg));
-                    }
-                    Err(_) => {}
-                }
-            }
-        }
-    }
-
-    // Phase 3: Export dirty local delta & push to Gateway PostgreSQL
-    let local_delta = storage.export_sync_delta_since(cursor.last_pushed_at)?;
-    let outgoing_count = local_delta.record_count();
-    let push_server_time = if outgoing_count > 0 {
-        let push_resp = api
-            .push_sync_delta(
-                access_token,
-                &SyncPushRequest {
-                    device_id,
-                    bundle: local_delta,
-                },
-            )
-            .await?;
-        push_resp.server_time
-    } else {
-        pull_resp.server_time
-    };
-
-    // Two-Phase Cursor Commit: ONLY committed after pull + binary sync + push all succeed!
-    cursor.last_pulled_at = Some(pull_resp.server_time);
-    cursor.last_pushed_at = Some(push_server_time);
-    storage.save_sync_cursor(&cursor)?;
-
-    Ok(SyncReport {
-        pushed_records: outgoing_count,
-        pulled_records: applied_pulled,
-        conflicts_resolved: conflicts,
-        uploaded_files,
-        downloaded_files,
-        synced_at: Some(push_server_time),
-        status_message: format!(
-            "Sinkronisasi selesai ({outgoing_count} dikirim, {applied_pulled} diterima)"
-        ),
-    })
 }
 
 /// Portable BYO sync against any `RemoteObjectStore` (`WebDavStore`, `S3Store`, `LocalFolderStore`).
@@ -414,6 +219,9 @@ async fn execute_byo_sync_inner(
 
     let books = storage.list_books(false)?;
     for book in &books {
+        let target_path = storage
+            .vault()
+            .sync_target(&book.id, book.format.as_str(), false)?;
         let book_key = format!("books/{}.{}", book.id, book.format.as_str());
 
         // Upload missing local binary to BYO store
@@ -422,8 +230,12 @@ async fn execute_byo_sync_inner(
             && let Some(ref lp) = book.local_path
             && Path::new(lp).is_file()
         {
+            let source = storage.vault().validate_child_path(Path::new(lp))?;
+            if source.parent() != target_path.parent() {
+                return Err(YomiriError::Unauthorized("Buku di luar folder buku".into()));
+            }
             store
-                .put_file(&book_key, Path::new(lp), "application/octet-stream")
+                .put_file(&book_key, &source, "application/octet-stream")
                 .await?;
             storage.update_book_remote_refs(&book.id, Some(&book_key), None, None)?;
             uploaded_files += 1;
@@ -443,11 +255,6 @@ async fn execute_byo_sync_inner(
                     }
                 });
             if let Some(key) = candidate_key {
-                let target_path = storage.vault().books_dir().join(format!(
-                    "{}.{}",
-                    book.id,
-                    book.format.as_str()
-                ));
                 store.get_file(&key, &target_path).await?;
                 storage.attach_downloaded_book_path(&book.id, &target_path.to_string_lossy())?;
                 downloaded_files += 1;
@@ -483,10 +290,13 @@ async fn execute_byo_sync_inner(
                     .extension()
                     .and_then(|e| e.to_str())
                     .unwrap_or("jpg");
-                let target_cover = storage
-                    .vault()
-                    .covers_dir()
-                    .join(format!("{}.{ext}", book.id));
+                if !matches!(
+                    ext.to_ascii_lowercase().as_str(),
+                    "jpg" | "jpeg" | "png" | "webp" | "gif" | "avif"
+                ) {
+                    continue;
+                }
+                let target_cover = storage.vault().sync_target(&book.id, ext, true)?;
                 if store.get_file(cover_key, &target_cover).await.is_ok() {
                     downloaded_files += 1;
                 }
@@ -533,12 +343,6 @@ async fn execute_byo_sync_inner(
 
 fn has_valid_local_file(local_path: Option<&str>) -> bool {
     local_path.is_some_and(|p| Path::new(p).is_file())
-}
-
-/// Ensures missing book file check is async-friendly where needed without extra allocations.
-#[allow(dead_code)]
-async fn async_file_exists(path: &PathBuf) -> bool {
-    fs::try_exists(path).await.unwrap_or(false)
 }
 
 fn merge_delta_bundles(

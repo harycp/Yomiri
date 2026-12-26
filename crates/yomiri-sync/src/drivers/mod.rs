@@ -1,6 +1,5 @@
-//! Remote object storage drivers for portable BYO cloud/folder targets and Gateway B2.
+//! Remote object storage drivers for portable BYO cloud/folder targets.
 
-pub mod gateway_b2;
 pub mod local_folder;
 pub mod s3;
 pub mod webdav;
@@ -8,8 +7,8 @@ pub mod webdav;
 use std::path::Path;
 
 use async_trait::async_trait;
-use yomiri_models::{YomiriError, YomiriResult};
 use uuid::Uuid;
+use yomiri_models::{YomiriError, YomiriResult};
 
 pub use local_folder::LocalFolderStore;
 pub use s3::S3Store;

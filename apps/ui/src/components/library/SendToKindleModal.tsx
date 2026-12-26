@@ -1,11 +1,6 @@
 import { useState } from "react";
 import { AlertTriangle, CheckCircle2, Mail, Send, X } from "lucide-react";
-import {
-  type Book,
-  type SendToKindleMode,
-  buildYomiriUrl,
-  sendToKindle,
-} from "../../lib/tauri";
+import { type Book, buildYomiriUrl, sendToKindle } from "../../lib/tauri";
 import { useYomiriStore } from "../../store/useYomiriStore";
 import { EmptyCover } from "./EmptyCover";
 
@@ -29,7 +24,6 @@ export function SendToKindleModal({
   onClose,
 }: SendToKindleModalProps) {
   const settings = useYomiriStore((s) => s.settings);
-  const authStatus = useYomiriStore((s) => s.authStatus);
   const syncConfigView = useYomiriStore((s) => s.syncConfigView);
   const updateSettings = useYomiriStore((s) => s.updateSettings);
   const setActiveNav = useYomiriStore((s) => s.setActiveNav);
@@ -44,13 +38,6 @@ export function SendToKindleModal({
   const [recipientEmail, setRecipientEmail] = useState(
     settings.kindle_email || "",
   );
-  const [mode, setMode] = useState<SendToKindleMode>(
-    authStatus?.authenticated
-      ? "gateway"
-      : hasPersonalSmtp
-        ? "personal_smtp"
-        : "gateway",
-  );
   const [saveDefault, setSaveDefault] = useState(true);
   const [sending, setSending] = useState(false);
   const [feedback, setFeedback] = useState<{
@@ -61,7 +48,7 @@ export function SendToKindleModal({
   const overSizeLimit = book.file_size > MAX_KINDLE_BYTES;
   const coverUrl = book.cover_hash
     ? buildYomiriUrl(protocolOrigin, `cover/${book.id}?v=${book.cover_hash}`)
-    : book.cover_url;
+    : null;
 
   const handleOpenSyncSetup = () => {
     onClose();
@@ -72,10 +59,10 @@ export function SendToKindleModal({
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanEmail = recipientEmail.trim();
-    if (!cleanEmail) {
+    if (!/^[^@\s]+@(?:free\.)?kindle\.com$/i.test(cleanEmail)) {
       setFeedback({
         ok: false,
-        message: "Masukkan alamat email @kindle.com tujuan.",
+        message: "Gunakan alamat @kindle.com atau @free.kindle.com.",
       });
       return;
     }
@@ -86,7 +73,7 @@ export function SendToKindleModal({
         {
           book_id: book.id,
           recipient_email: cleanEmail,
-          mode,
+          mode: "personal_smtp",
         },
         saveDefault,
       );
@@ -221,45 +208,9 @@ export function SendToKindleModal({
               className="text-xs font-medium"
               style={{ color: "var(--hr-text-muted)" }}
             >
-              Jalur Pengiriman
+              Email pribadi
             </div>
-            <div className="hr-segment-full">
-              <button
-                type="button"
-                onClick={() => setMode("gateway")}
-                className="hr-segment-btn"
-                data-active={mode === "gateway"}
-              >
-                Yomiri Cloud
-              </button>
-              <button
-                type="button"
-                onClick={() => setMode("personal_smtp")}
-                className="hr-segment-btn"
-                data-active={mode === "personal_smtp"}
-              >
-                Email Pribadi
-              </button>
-            </div>
-
-            {mode === "gateway" && !authStatus?.authenticated && (
-              <div
-                className="hr-card-inset flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-[11px]"
-                style={{ color: "var(--hr-text-muted)" }}
-              >
-                <span>Masuk ke akun Yomiri Cloud untuk mengirim.</span>
-                <button
-                  type="button"
-                  onClick={handleOpenSyncSetup}
-                  className="shrink-0 font-semibold hover:underline"
-                  style={{ color: "var(--hr-text)" }}
-                >
-                  Buka Akun
-                </button>
-              </div>
-            )}
-
-            {mode === "personal_smtp" && !hasPersonalSmtp && (
+            {!hasPersonalSmtp && (
               <div
                 className="hr-card-inset flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-[11px]"
                 style={{ color: "var(--hr-text-muted)" }}
@@ -281,9 +232,7 @@ export function SendToKindleModal({
             <div
               className="hr-card-inset flex items-start gap-2 rounded-xl p-3 text-xs"
               style={{
-                borderColor: feedback.ok
-                  ? "var(--hr-green)"
-                  : "var(--hr-red)",
+                borderColor: feedback.ok ? "var(--hr-green)" : "var(--hr-red)",
                 color: feedback.ok ? "var(--hr-green)" : "var(--hr-red)",
               }}
             >

@@ -44,7 +44,7 @@ below show a development build. You can also [build the desktop app](#developmen
 | Study a PDF | Switch between original pages and reflow, draw on the page, or run offline text recognition on scans. |
 | Keep a passage | Highlight text, add a note, or share a quote card as PNG or SVG. |
 | Learn a word | Look it up in a local dictionary, save it to your vocabulary list, and export it to Anki. |
-| Take your notes elsewhere | Export Markdown, PDF, HTML, JSON, CSV, or plain text. Back up the whole library as a snapshot. |
+| Take your notes elsewhere | Export Markdown, PDF, HTML, JSON, CSV, or plain text. Create a database snapshot or a full ZIP backup with books. |
 
 ## Screenshots
 
@@ -80,16 +80,14 @@ screen. Encrypted books may need a DRM-free copy.
 
 ## Storage and sync
 
-Yomiri keeps a local SQLite database and a vault for book files. Choose the
-setup that suits your library.
+The 0.2 development line opens your local library without a Yomiri account, hosted API or environment file. Published 0.1.x installers still have the previous behavior. Before upgrading, download any remote-only files with the previous version and export a full backup.
 
-- **One device** — Read, annotate, search, and back up your library locally.
-- **Your own storage** — Sync through a local folder, WebDAV, or S3-compatible storage such as Backblaze B2.
-- **Self-hosted Gateway** — Run the optional Rust API for account access, sync, cover storage, and email delivery. See [infrastructure setup](docs/INFRASTRUCTURE_SETUP.md).
+- **Storage** shows estimated vault usage and lists missing book files. Snapshots include the database. A full ZIP adds local books, covers, fonts and dictionaries.
+- **Personal sync** runs on request. Choose a desktop folder, WebDAV or S3-compatible storage. Connected folders may be uploaded by another application.
+- **Catalogs** include 11 collections. Browse [Wikisumber Indonesia](https://id.wikisource.org/) alongside Project Gutenberg, Wikisource in four other languages, Unglue.it, ManyBooks, Wolne Lektury, Bibliothèque numérique romande and The Anarchist Library. Search up to three saved collections together, or add your own OPDS feed. See the [directory](apps/ui/src/lib/catalogs.json). Availability and reuse rights vary by title and country.
+- **Updates** are manual. Check GitHub in Settings, choose a compatible installer and save it after SHA-256 verification. Review the installer before opening it.
 
-Online features such as catalog browsing, metadata lookup and email delivery
-contact their respective providers. The Gateway container is a server component.
-It does not install the reader.
+See [offline use and recovery](docs/OFFLINE_GUIDE.md) and [privacy and permissions](PRIVACY.md). The old self-hosted service remains available at [v0.1.1](https://github.com/harycp/Yomiri/tree/v0.1.1).
 
 ## Development
 
@@ -105,10 +103,7 @@ Set-Location apps/desktop
 ..\ui\node_modules\.bin\tauri.cmd dev
 ```
 
-The desktop host starts the UI development server. No Gateway credentials
-are needed for local reading. For work on the server, start with the
-[Gateway setup guide](docs/INFRASTRUCTURE_SETUP.md) and run
-`cargo run --locked -p yomiri-server --bin api` from the repository root.
+The desktop host starts the development server locally. Build dependencies require network access on a clean machine. See [architecture](docs/ARCHITECTURE.md).
 
 ## Contributing
 

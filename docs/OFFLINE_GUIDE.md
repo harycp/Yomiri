@@ -1,0 +1,33 @@
+# Reading offline and moving a library
+
+## Before leaving 0.1.1
+
+Open each important book while still using the old version. Download missing books from your configured service and export a **full ZIP**. Keep your original installation, vault and archive until the replacement passes your checks. A record alone cannot reconstruct a missing book. The [previous release](https://github.com/harycp/Yomiri/releases/tag/v0.1.1) retains the legacy service code.
+
+## Read and protect your books
+
+1. Import a file from the device. Turn off the network and verify a page, a note, a bookmark and search after restarting.
+2. Open **Penyimpanan → Lokal**. Check the missing-file list. Size estimates cover named vault folders and the database file. SQLite journals and system overhead can consume additional space.
+3. Use a **snapshot** to save database state. Daily snapshots are local and subject to retention. A snapshot cannot recover lost book binaries.
+4. Use **Ekspor cadangan** for the full ZIP. It includes the database and local books, covers, fonts and dictionaries. Keep a second copy off the device. For individual books use HDZ export and review the import preview on the receiving device.
+5. To restore, close open books, create a separate full backup of the destination and open **Pengaturan → Data**. Choose a trusted archive. Ensure space for the archive, extracted files and a safety snapshot. Wait for manual sync to finish and close all book tabs. The app checks the database and extracts the archive into temporary storage before replacing files. If a write or database replacement fails, it attempts to restore the previous files. Keep your separate backup until verification is complete. Power loss during the final file changes can interrupt that rollback. If the app reports a recovery folder in the cache, preserve it before attempting another restore.
+6. Restart, check book counts and local availability, open a sample of books and verify progress, notes, fonts and dictionaries. Reconfigure integrations on a new device. Keep the old vault until verification is complete.
+
+## Optional features
+
+Use **Katalog** to choose a collection. Adding a source saves its address. Opening the directory itself does not load any feeds. Filter long pages by title or author without sending another request. Use the catalog search box for provider-side search when available. Results depend on the provider and some titles require an account. Select a cover to fetch it. Check local copyright rules before downloading.
+
+### Find and save books
+
+1. Choose **Tambahkan & buka** on the directory. **Wikisumber Indonesia** starts with a search for *Hikayat*. Type another title into the search box and press Enter. Some results are individual pages or chapters.
+2. Return to **Semua koleksi**. Open **Cari judul di beberapa koleksi** and choose up to three saved sources. Only the selected sources are contacted. A collection without a search endpoint filters its first page locally. Open a result group to browse. Other groups remain available if one request fails.
+3. Choose a format. The app shows the bytes received, plus the total if supplied. A transfer that fails must restart. An identical file uses the existing book ID. A different edition or regenerated EPUB with different bytes can be a separate book.
+4. **Riwayat unduhan** lists up to 50 recent successful imports. **Hapus riwayat saja** leaves the books in the library.
+
+### Personal sync
+
+Under **Penyimpanan → Sinkronisasi** choose a separate desktop folder or a personal WebDAV or S3 destination. When changing an endpoint or user, re-enter the credential or select its removal checkbox before saving. Save, test, then sync manually. Use a new empty destination for your first test. Avoid editing the same book on two devices before both have synced. Review conflict preferences and make a backup first. Android users can use HDZ, a ZIP or their own remote storage. Folder sync currently requires desktop.
+
+### Updates
+
+For manual updates, open **Pengaturan → Umum → Pembaruan Aplikasi**. Select a channel and check GitHub. Save a compatible package under a new filename. Verification checks the GitHub digest and size, not the publisher identity. Windows x64 supports EXE and MSI. Android ARM64 requires a published APK. Never install an unexpected package. If the app is offline, continue using the installed version.

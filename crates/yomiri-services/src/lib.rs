@@ -1,5 +1,4 @@
-//! Client-side HTTP adapters for `yomiri-server` Gateway API, direct OpenLibrary/Google Books
-//! metadata lookup fallback, verified cover image downloader, native offline OCR, and free-tier BYO AI presets.
+//! Local reading tools and optional user-initiated integrations.
 
 pub mod anki;
 pub mod app_lock;
@@ -11,498 +10,12 @@ pub mod updater;
 
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
-use yomiri_models::{
-    AuthTokens, AuthUser, CloudinaryUploadSignature, YomiriError, YomiriResult, LoginPayload,
-    LogoutPayload, MetadataCandidate, RefreshTokenPayload, RegisterPayload, ResetPasswordPayload,
-    SendOtpPayload, SyncPullRequest, SyncPullResponse, SyncPushRequest, SyncPushResponse,
-    UserDevice, VerifyOtpPayload,
-};
-use reqwest::{Client, StatusCode};
-use serde::{Deserialize, Serialize};
+use reqwest::Client;
+use yomiri_models::{MetadataCandidate, YomiriError, YomiriResult};
 
 const MAX_COVER_DOWNLOAD_BYTES: usize = 5 * 1024 * 1024;
 
-/// Unified JSON response envelope matching `yomiri-server`'s `pkg::response::ApiResponse<T>`.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ApiEnvelope<T> {
-    pub success: bool,
-    pub code: u16,
-    pub status: serde_json::Value,
-    pub message: String,
-    pub correlation_id: String,
-    pub data: Option<T>,
-}
-
-/// Client configuration pointing strictly to the yomiri Gateway API.
-/// Database credentials, JWT secrets, Gmail SMTP, Upstash Redis, Cloudinary API secret,
-/// and Backblaze B2 secrets live exclusively server-side in `yomiri-server`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ApiGatewayConfig {
-    pub api_base_url: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct MetadataLookupRequest {
-    pub isbn: Option<String>,
-    pub title: Option<String>,
-    pub author: Option<String>,
-    #[serde(default)]
-    pub limit: Option<u8>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GatewayMetadataCandidate {
-    pub source: String,
-    pub title: String,
-    pub author: String,
-    pub description: Option<String>,
-    pub publisher: Option<String>,
-    pub published_at: Option<String>,
-    pub isbn: Option<String>,
-    pub language: Option<String>,
-    pub subject: Option<String>,
-    pub cover_url: Option<String>,
-}
-
-impl From<GatewayMetadataCandidate> for MetadataCandidate {
-    fn from(c: GatewayMetadataCandidate) -> Self {
-        Self {
-            source: c.source,
-            title: c.title,
-            author: c.author,
-            description: c.description,
-            publisher: c.publisher,
-            published_at: c.published_at,
-            isbn: c.isbn,
-            language: c.language,
-            subject: c.subject,
-            cover_url: c.cover_url,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MetadataLookupResponse {
-    pub source: String,
-    pub cached: bool,
-    pub title: Option<String>,
-    pub author: Option<String>,
-    pub publisher: Option<String>,
-    pub description: Option<String>,
-    pub isbn: Option<String>,
-    pub cover_url: Option<String>,
-    #[serde(default)]
-    pub candidates: Vec<GatewayMetadataCandidate>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SendToKindleRequest {
-    pub kindle_email: String,
-    pub filename: String,
-    pub mime_type: String,
-    pub content_base64: String,
-}
-
-pub use yomiri_models::B2PresignResponse;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct VerifyOtpResult {
-    pub verified: bool,
-    pub purpose: String,
-    pub tokens: Option<AuthTokens>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ActionOkResponse {
-    pub ok: bool,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct GatewayUserDevice {
-    id: String,
-    user_id: String,
-    device_name: String,
-    platform: String,
-    app_version: String,
-    last_seen_at: DateTime<Utc>,
-    #[serde(default)]
-    is_current: bool,
-}
-
-impl From<GatewayUserDevice> for UserDevice {
-    fn from(d: GatewayUserDevice) -> Self {
-        Self {
-            id: d.id,
-            user_id: d.user_id,
-            device_name: d.device_name,
-            platform: d.platform,
-            app_version: d.app_version,
-            last_seen_at: d.last_seen_at,
-            is_current: d.is_current,
-        }
-    }
-}
-
-/// Unified client for yomiri Gateway API:
-/// - Manual JWT/OTP Auth & Device management
-/// - Cloudinary signed cover uploads & cover metadata commit
-/// - Backblaze B2 presigned book binary sync
-/// - PostgreSQL row-level Delta Sync (`/api/v1/sync/{push,pull}`)
-/// - Cached metadata lookup & Send-to-Kindle
-#[derive(Clone)]
-pub struct YomiriApiClient {
-    http: Client,
-    config: ApiGatewayConfig,
-}
-
-impl YomiriApiClient {
-    #[must_use]
-    pub fn new(config: ApiGatewayConfig) -> Self {
-        let http = Client::builder()
-            .timeout(Duration::from_secs(30))
-            .user_agent("yomiri-desktop/0.1")
-            .build()
-            .unwrap_or_else(|_| Client::new());
-        Self { http, config }
-    }
-
-    fn endpoint(&self, path: &str) -> String {
-        format!(
-            "{}/{}",
-            self.config.api_base_url.trim_end_matches('/'),
-            path.trim_start_matches('/')
-        )
-    }
-
-    pub async fn register(&self, payload: &RegisterPayload) -> YomiriResult<AuthTokens> {
-        let resp = self
-            .http
-            .post(self.endpoint("/api/v1/auth/register"))
-            .json(payload)
-            .send()
-            .await
-            .map_err(|e| YomiriError::ServiceError(e.to_string()))?;
-        unwrap_envelope(resp, "auth/register").await
-    }
-
-    pub async fn login(&self, payload: &LoginPayload) -> YomiriResult<AuthTokens> {
-        let resp = self
-            .http
-            .post(self.endpoint("/api/v1/auth/login"))
-            .json(payload)
-            .send()
-            .await
-            .map_err(|e| YomiriError::ServiceError(e.to_string()))?;
-        unwrap_envelope(resp, "auth/login").await
-    }
-
-    pub async fn send_otp(&self, payload: &SendOtpPayload) -> YomiriResult<serde_json::Value> {
-        let resp = self
-            .http
-            .post(self.endpoint("/api/v1/auth/send-otp"))
-            .json(payload)
-            .send()
-            .await
-            .map_err(|e| YomiriError::ServiceError(e.to_string()))?;
-        unwrap_envelope(resp, "auth/send-otp").await
-    }
-
-    pub async fn verify_otp(&self, payload: &VerifyOtpPayload) -> YomiriResult<VerifyOtpResult> {
-        let resp = self
-            .http
-            .post(self.endpoint("/api/v1/auth/verify-otp"))
-            .json(payload)
-            .send()
-            .await
-            .map_err(|e| YomiriError::ServiceError(e.to_string()))?;
-        unwrap_envelope(resp, "auth/verify-otp").await
-    }
-
-    pub async fn reset_password(&self, payload: &ResetPasswordPayload) -> YomiriResult<()> {
-        let resp = self
-            .http
-            .post(self.endpoint("/api/v1/auth/reset-password"))
-            .json(payload)
-            .send()
-            .await
-            .map_err(|e| YomiriError::ServiceError(e.to_string()))?;
-        let _: ActionOkResponse = unwrap_envelope(resp, "auth/reset-password").await?;
-        Ok(())
-    }
-
-    pub async fn refresh_token(&self, payload: &RefreshTokenPayload) -> YomiriResult<AuthTokens> {
-        let resp = self
-            .http
-            .post(self.endpoint("/api/v1/auth/refresh"))
-            .json(payload)
-            .send()
-            .await
-            .map_err(|e| YomiriError::ServiceError(e.to_string()))?;
-        unwrap_envelope(resp, "auth/refresh").await
-    }
-
-    pub async fn logout(
-        &self,
-        access_token: Option<&str>,
-        payload: &LogoutPayload,
-    ) -> YomiriResult<()> {
-        let mut req = self.http.post(self.endpoint("/api/v1/auth/logout"));
-        if let Some(tok) = access_token
-            && !tok.trim().is_empty()
-        {
-            req = req.bearer_auth(tok);
-        }
-        let resp = req
-            .json(payload)
-            .send()
-            .await
-            .map_err(|e| YomiriError::ServiceError(e.to_string()))?;
-        let _: ActionOkResponse = unwrap_envelope(resp, "auth/logout").await?;
-        Ok(())
-    }
-
-    pub async fn get_me(&self, access_token: &str, device_id: &str) -> YomiriResult<AuthUser> {
-        let resp = self
-            .http
-            .get(self.endpoint("/api/v1/auth/me"))
-            .bearer_auth(access_token)
-            .header("x-device-id", device_id)
-            .send()
-            .await
-            .map_err(|e| YomiriError::ServiceError(e.to_string()))?;
-        unwrap_envelope(resp, "auth/me").await
-    }
-
-    pub async fn list_devices(
-        &self,
-        access_token: &str,
-        device_id: &str,
-    ) -> YomiriResult<Vec<UserDevice>> {
-        let resp = self
-            .http
-            .get(self.endpoint("/api/v1/auth/devices"))
-            .bearer_auth(access_token)
-            .header("x-device-id", device_id)
-            .send()
-            .await
-            .map_err(|e| YomiriError::ServiceError(e.to_string()))?;
-        let devices: Vec<GatewayUserDevice> = unwrap_envelope(resp, "auth/devices").await?;
-        Ok(devices.into_iter().map(Into::into).collect())
-    }
-
-    pub async fn revoke_device(
-        &self,
-        access_token: &str,
-        target_device_id: &str,
-    ) -> YomiriResult<()> {
-        let resp = self
-            .http
-            .delete(self.endpoint(&format!("/api/v1/auth/devices/{target_device_id}")))
-            .bearer_auth(access_token)
-            .send()
-            .await
-            .map_err(|e| YomiriError::ServiceError(e.to_string()))?;
-        let _: ActionOkResponse = unwrap_envelope(resp, "auth/revoke-device").await?;
-        Ok(())
-    }
-
-    pub async fn request_cover_upload_signature(
-        &self,
-        access_token: &str,
-        book_id: &str,
-    ) -> YomiriResult<CloudinaryUploadSignature> {
-        let resp = self
-            .http
-            .post(self.endpoint("/api/v1/media/cloudinary-sign"))
-            .bearer_auth(access_token)
-            .json(&serde_json::json!({ "bookId": book_id }))
-            .send()
-            .await
-            .map_err(|e| YomiriError::ServiceError(e.to_string()))?;
-        unwrap_envelope(resp, "media/cloudinary-sign").await
-    }
-
-    pub async fn commit_cover_metadata(
-        &self,
-        access_token: &str,
-        book_id: &str,
-        cover_url: &str,
-        cover_public_id: &str,
-    ) -> YomiriResult<()> {
-        let resp = self
-            .http
-            .post(self.endpoint("/api/v1/media/cover-commit"))
-            .bearer_auth(access_token)
-            .json(&serde_json::json!({
-                "bookId": book_id,
-                "coverUrl": cover_url,
-                "coverPublicId": cover_public_id,
-            }))
-            .send()
-            .await
-            .map_err(|e| YomiriError::ServiceError(e.to_string()))?;
-        let _: ActionOkResponse = unwrap_envelope(resp, "media/cover-commit").await?;
-        Ok(())
-    }
-
-    pub async fn request_b2_presign_upload(
-        &self,
-        access_token: &str,
-        book_id: &str,
-        extension: &str,
-    ) -> YomiriResult<B2PresignResponse> {
-        let resp = self
-            .http
-            .post(self.endpoint("/api/v1/storage/b2-presign-upload"))
-            .bearer_auth(access_token)
-            .json(&serde_json::json!({ "bookId": book_id, "extension": extension }))
-            .send()
-            .await
-            .map_err(|e| YomiriError::ServiceError(e.to_string()))?;
-        unwrap_envelope(resp, "storage/b2-presign-upload").await
-    }
-
-    pub async fn request_b2_presign_download(
-        &self,
-        access_token: &str,
-        book_id: &str,
-        object_key: Option<&str>,
-        extension: Option<&str>,
-    ) -> YomiriResult<B2PresignResponse> {
-        let resp = self
-            .http
-            .post(self.endpoint("/api/v1/storage/b2-presign-download"))
-            .bearer_auth(access_token)
-            .json(&serde_json::json!({
-                "bookId": book_id,
-                "objectKey": object_key,
-                "extension": extension,
-            }))
-            .send()
-            .await
-            .map_err(|e| YomiriError::ServiceError(e.to_string()))?;
-        unwrap_envelope(resp, "storage/b2-presign-download").await
-    }
-
-    pub async fn push_sync_delta(
-        &self,
-        access_token: &str,
-        req: &SyncPushRequest,
-    ) -> YomiriResult<SyncPushResponse> {
-        let resp = self
-            .http
-            .post(self.endpoint("/api/v1/sync/push"))
-            .bearer_auth(access_token)
-            .json(req)
-            .send()
-            .await
-            .map_err(|e| YomiriError::ServiceError(e.to_string()))?;
-        unwrap_envelope(resp, "sync/push").await
-    }
-
-    pub async fn pull_sync_delta(
-        &self,
-        access_token: &str,
-        req: &SyncPullRequest,
-    ) -> YomiriResult<SyncPullResponse> {
-        let resp = self
-            .http
-            .post(self.endpoint("/api/v1/sync/pull"))
-            .bearer_auth(access_token)
-            .json(req)
-            .send()
-            .await
-            .map_err(|e| YomiriError::ServiceError(e.to_string()))?;
-        unwrap_envelope(resp, "sync/pull").await
-    }
-
-    pub async fn lookup_book_metadata(
-        &self,
-        access_token: &str,
-        req: &MetadataLookupRequest,
-    ) -> YomiriResult<MetadataLookupResponse> {
-        let resp = self
-            .http
-            .post(self.endpoint("/api/v1/books/metadata-lookup"))
-            .bearer_auth(access_token)
-            .json(req)
-            .send()
-            .await
-            .map_err(|e| YomiriError::ServiceError(e.to_string()))?;
-        unwrap_envelope(resp, "books/metadata-lookup").await
-    }
-
-    pub async fn send_to_kindle(
-        &self,
-        access_token: &str,
-        req: &SendToKindleRequest,
-    ) -> YomiriResult<serde_json::Value> {
-        let resp = self
-            .http
-            .post(self.endpoint("/api/v1/mail/send-to-kindle"))
-            .bearer_auth(access_token)
-            .json(req)
-            .send()
-            .await
-            .map_err(|e| YomiriError::ServiceError(e.to_string()))?;
-        unwrap_envelope(resp, "mail/send-to-kindle").await
-    }
-}
-
-async fn unwrap_envelope<T: serde::de::DeserializeOwned>(
-    resp: reqwest::Response,
-    label: &str,
-) -> YomiriResult<T> {
-    let status = resp.status();
-    let body = resp.text().await.unwrap_or_default();
-
-    if let Ok(envelope) = serde_json::from_str::<ApiEnvelope<T>>(&body) {
-        if envelope.success
-            && let Some(data) = envelope.data
-        {
-            return Ok(data);
-        }
-        let msg = format!(
-            "{label} failed ({} / {} [cid={}]): {}",
-            envelope.code, envelope.status, envelope.correlation_id, envelope.message
-        );
-        if status == StatusCode::UNAUTHORIZED
-            || status == StatusCode::FORBIDDEN
-            || envelope.code == 401
-            || envelope.code == 403
-        {
-            return Err(YomiriError::Unauthorized(msg));
-        }
-        return Err(YomiriError::ServiceError(msg));
-    }
-
-    if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
-        return Err(YomiriError::Unauthorized(format!(
-            "{label} tidak terotorisasi ({status}): {body}"
-        )));
-    }
-
-    if !status.is_success() {
-        return Err(YomiriError::ServiceError(format!(
-            "{label} gateway error ({status}): {body}"
-        )));
-    }
-
-    serde_json::from_str::<T>(&body).map_err(|e| YomiriError::ServiceError(e.to_string()))
-}
-
-/// Searches OpenLibrary & Google Books directly from the desktop client when offline/unauthenticated
-/// from `yomiri-server`, normalizing & deduplicating results into `Vec<MetadataCandidate>`.
+/// Search public book indexes when requested by the reader.
 pub async fn search_metadata_direct(
     isbn: Option<&str>,
     title: Option<&str>,
@@ -847,23 +360,19 @@ async fn fetch_google_books_direct(
 /// Returns `(extension, bytes)` on success.
 pub async fn download_verified_cover_bytes(url: &str) -> YomiriResult<(String, Vec<u8>)> {
     let trimmed = url.trim();
-    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+    if !trimmed.starts_with("https://") {
         return Err(YomiriError::ValidationError(
             "URL sampul harus menggunakan http:// atau https://".to_string(),
         ));
     }
 
-    let client = Client::builder()
-        .timeout(Duration::from_secs(15))
-        .user_agent("yomiri-desktop/0.1")
-        .build()
-        .map_err(|e| YomiriError::ServiceError(e.to_string()))?;
-
-    let resp = client
-        .get(trimmed)
-        .send()
-        .await
-        .map_err(|e| YomiriError::ServiceError(e.to_string()))?;
+    let auth = opds::OpdsAuth {
+        catalog_root_url: trimmed,
+        username: "",
+        password: None,
+        allow_local_network: false,
+    };
+    let (mut resp, _) = opds::send_opds_get(trimmed, &auth, "image/*").await?;
     if !resp.status().is_success() {
         return Err(YomiriError::ServiceError(format!(
             "Gagal mengunduh gambar sampul (HTTP {})",
@@ -879,10 +388,19 @@ pub async fn download_verified_cover_bytes(url: &str) -> YomiriResult<(String, V
         ));
     }
 
-    let bytes = resp
-        .bytes()
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp
+        .chunk()
         .await
-        .map_err(|e| YomiriError::ServiceError(e.to_string()))?;
+        .map_err(|_| YomiriError::ServiceError("Gambar tidak dapat dimuat.".into()))?
+    {
+        if bytes.len() + chunk.len() > MAX_COVER_DOWNLOAD_BYTES {
+            return Err(YomiriError::ValidationError(
+                "Gambar melebihi 5 MiB.".into(),
+            ));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
     if bytes.is_empty() || bytes.len() > MAX_COVER_DOWNLOAD_BYTES {
         return Err(YomiriError::ValidationError(
             "Data gambar sampul kosong atau terlalu besar".to_string(),
@@ -895,7 +413,7 @@ pub async fn download_verified_cover_bytes(url: &str) -> YomiriResult<(String, V
         )
     })?;
 
-    Ok((ext.to_string(), bytes.to_vec()))
+    Ok((ext.to_string(), bytes))
 }
 
 #[must_use]
@@ -913,51 +431,6 @@ pub fn detect_image_magic_ext(bytes: &[u8]) -> Option<&'static str> {
         return Some("gif");
     }
     None
-}
-
-/// Built-in free-tier BYO AI provider presets (OpenAI-compatible SSE).
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AiProviderPreset {
-    pub id: &'static str,
-    pub display_name: &'static str,
-    pub base_url: &'static str,
-    pub default_model: &'static str,
-    pub free_tier_note: &'static str,
-}
-
-#[must_use]
-pub fn default_free_ai_presets() -> Vec<AiProviderPreset> {
-    vec![
-        AiProviderPreset {
-            id: "gemini",
-            display_name: "Google Gemini (OpenAI Compat)",
-            base_url: "https://generativelanguage.googleapis.com/v1beta/openai",
-            default_model: "gemini-2.5-flash",
-            free_tier_note: "Free tier via Google AI Studio API Key",
-        },
-        AiProviderPreset {
-            id: "groq",
-            display_name: "Groq Cloud",
-            base_url: "https://api.groq.com/openai/v1",
-            default_model: "llama-3.3-70b-versatile",
-            free_tier_note: "Free tier ultra-cepat dengan limit harian",
-        },
-        AiProviderPreset {
-            id: "openrouter",
-            display_name: "OpenRouter",
-            base_url: "https://openrouter.ai/api/v1",
-            default_model: "meta-llama/llama-3.3-70b-instruct:free",
-            free_tier_note: "Banyak model berlabel :free",
-        },
-        AiProviderPreset {
-            id: "ollama",
-            display_name: "Ollama (Local Offline)",
-            base_url: "http://127.0.0.1:11434/v1",
-            default_model: "qwen2.5:7b",
-            free_tier_note: "100% lokal, gratis & privat",
-        },
-    ]
 }
 
 #[cfg(test)]
@@ -980,5 +453,22 @@ mod tests {
         );
         assert_eq!(detect_image_magic_ext(b"GIF89a..."), Some("gif"));
         assert_eq!(detect_image_magic_ext(b"<html>404</html>"), None);
+    }
+}
+
+#[cfg(test)]
+mod cover_policy_tests {
+    #[tokio::test]
+    async fn reject_cleartext_and_local_covers() {
+        for url in [
+            "http://example.org/test.jpg",
+            "https://127.0.0.1/cover.jpg",
+            "https://[::1]/cover.png",
+        ] {
+            assert!(matches!(
+                super::download_verified_cover_bytes(url).await,
+                Err(super::YomiriError::ValidationError(_) | super::YomiriError::Unauthorized(_))
+            ));
+        }
     }
 }

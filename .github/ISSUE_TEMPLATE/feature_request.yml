@@ -24,7 +24,7 @@ body:
       options:
         - Windows
         - Android
-        - Self-hosted Gateway
+        - Local backups and optional integrations
         - Other desktop build
     validations:
       required: true

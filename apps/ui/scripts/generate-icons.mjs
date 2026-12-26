@@ -1,4 +1,4 @@
-// Regenerate native icons and the inline logo used by the Gateway mailer.
+// Regenerate native application icons.
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -16,25 +16,6 @@ const wrap = (content) =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="280" height="280" viewBox="0 0 280 280">${content}</svg>`;
 const centeredStamp = (scale) =>
   `<g transform="translate(140 140) scale(${scale}) translate(-140 -140)">${mark}</g>`;
-
-// Keep the paper gradient inside the PNG. Automatic dark mode can invert flat
-// icons in email clients that strip the logo's color-scheme style.
-const mail = wrap(`
-  <defs>
-    <linearGradient id="mailPaper" x2="100%" y2="100%">
-      <stop offset="0" stop-color="#FFFDF8"/>
-      <stop offset="1" stop-color="#E1CBAE"/>
-    </linearGradient>
-  </defs>
-  <rect width="280" height="280" fill="url(#mailPaper)"/>
-  ${mark}
-`);
-writeFileSync(join(cache, "mail.svg"), mail);
-execFileSync(process.execPath, [
-  cli, "icon", join(cache, "mail.svg"), "-o", cache, "--png", "180",
-], { cwd: cache, stdio: "inherit" });
-cpSync(join(cache, "180x180.png"), join(ui, "../../crates/yomiri-server/src/pkg/mailer/yomiri-mark.png"));
-if (process.argv.includes("--mail-only")) process.exit(0);
 
 // The tilted stamp spans 224 units on a 280-unit canvas. Fit its diagonal
 // inside Android's 66/108 adaptive safe circle, including the perforations.

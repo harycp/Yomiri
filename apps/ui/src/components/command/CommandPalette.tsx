@@ -3,7 +3,7 @@ import {
   BarChart3,
   BookMarked,
   BookOpen,
-  Cloud,
+  HardDrive,
   Coffee,
   FilePlus2,
   Globe,
@@ -123,7 +123,7 @@ export function CommandPalette({
       {
         id: "sync-now",
         label: "Sinkronkan pustaka sekarang",
-        category: "Cloud",
+        category: "Penyimpanan",
         icon: <RefreshCw className="h-4 w-4" />,
         run: () => void runSyncNow(),
       },
@@ -150,9 +150,9 @@ export function CommandPalette({
       },
       {
         id: "nav-sync",
-        label: "Buka cloud & sinkronisasi",
+        label: "Buka penyimpanan & cadangan",
         category: "Navigasi",
-        icon: <Cloud className="h-4 w-4" />,
+        icon: <HardDrive className="h-4 w-4" />,
         run: () => setActiveNav("sync"),
       },
       {

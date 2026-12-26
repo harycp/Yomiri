@@ -26,8 +26,7 @@ pnpm --dir apps/ui install --frozen-lockfile
 ```
 
 See the [development guide](README.md#development) for tool versions and the
-desktop launch command. You can read local files without configuring the
-Gateway. Use a disposable database and test credentials for server work.
+desktop launch command. Use a test vault. No database service or credentials are required.
 
 ## Find the relevant code
 
@@ -38,11 +37,11 @@ Gateway. Use a disposable database and test credentials for server work.
 | Parsing, documents and shared types | [Formats](crates/yomiri-formats) and [models](crates/yomiri-models) |
 | Library, backups and synchronization | [Storage](crates/yomiri-storage) and [sync](crates/yomiri-sync) |
 | Network clients and offline services | [Services](crates/yomiri-services) |
-| Optional Gateway | [Server](crates/yomiri-server) and [PostgreSQL migrations](database/migrations) |
+| Network policy | [Device permissions](apps/desktop/src/permissions.rs) and [privacy](PRIVACY.md) |
 
 Read the relevant [engineering guidelines](AGENTS.md) before editing. Keep
 file access in Rust, route client credentials through the platform vault, and
-keep infrastructure secrets on the server. Preserve existing user libraries
+keep secrets out of backups and releases. Preserve existing user libraries
 and reading positions when changing storage or rendering.
 
 ## Verify your changes
@@ -50,13 +49,14 @@ and reading positions when changing storage or rendering.
 Select the checks for the code you touched. Run them from the workspace root.
 
 ```sh
-# Shared Rust crates and Gateway
+# Shared Rust crates
 cargo test --locked --workspace --exclude yomiri-desktop
-cargo fmt -p yomiri-server -- --check
-cargo clippy --locked -p yomiri-server --all-targets -- -D warnings
+python .github/scripts/offline-policy.py
+cargo clippy --locked --workspace --exclude yomiri-desktop --all-targets -- -D warnings
 
 # Desktop host
-cargo clippy --locked -p yomiri-desktop -- -D warnings
+cargo test --locked -p yomiri-desktop --lib
+cargo clippy --locked -p yomiri-desktop --all-targets -- -D warnings
 
 # TypeScript and production UI bundle
 pnpm --dir apps/ui build

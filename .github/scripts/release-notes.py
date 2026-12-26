@@ -66,13 +66,13 @@ Get-FileHash .\\Yomiri_{version}_x64-setup.exe -Algorithm SHA256
 
 - Use books and backups from trusted sources.{advisory} [Report a security issue privately]({root}SECURITY.md).
 - Back up an existing library before upgrading. The source archives are for developers.
-- This release includes Windows installers only. Android signing and a hosted Gateway are separate work.
+- This release includes Windows installers only. Android packages will appear only after signing and upgrade tests.
 
 ## What's in {tag}
 
 {changes}
 
-[View screenshots]({root}README.md#screenshots) · [Report a bug](https://github.com/harycp/Yomiri/issues/new?template=bug_report.yml)
+[Privacy and permissions]({root}PRIVACY.md) · [Backup guide]({root}docs/OFFLINE_GUIDE.md) · [View screenshots]({root}README.md#screenshots) · [Report a bug](https://github.com/harycp/Yomiri/issues/new?template=bug_report.yml)
 """
 
 

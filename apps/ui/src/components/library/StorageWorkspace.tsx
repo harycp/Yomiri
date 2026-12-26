@@ -1,0 +1,504 @@
+import { useEffect, useState } from "react";
+import { Archive, BookOpen, HardDrive, Mail, RefreshCw } from "lucide-react";
+import { useYomiriStore } from "../../store/useYomiriStore";
+import {
+  DEFAULT_SYNC_CONFIG,
+  createSnapshot,
+  exportFullBackup,
+  pickSyncFolder,
+  saveSyncConfig,
+  testSyncConnection,
+  resetSyncState,
+  storageReport,
+  type StorageReport,
+  type SyncProviderKind,
+} from "../../lib/tauri";
+import { QuietSwitch } from "./Phase5SettingsSections";
+
+const formatBytes = (bytes: number) =>
+  bytes < 1048576
+    ? Math.ceil(bytes / 1024) + " KB"
+    : bytes < 1073741824
+      ? (bytes / 1048576).toFixed(1) + " MB"
+      : (bytes / 1073741824).toFixed(2) + " GB";
+const providers = {
+  none: "Hanya perangkat ini",
+  local_folder: "Folder pribadi",
+  web_dav: "WebDAV",
+  s3_r2: "Penyimpanan S3",
+};
+export function StorageWorkspace() {
+  const view = useYomiriStore((s) => s.syncConfigView);
+  const info = useYomiriStore((s) => s.appInfo);
+  const setView = useYomiriStore((s) => s.setSyncConfigView);
+  const run = useYomiriStore((s) => s.runSyncNow);
+  const navigate = useYomiriStore((s) => s.setActiveNav);
+  const [cfg, set] = useState(view?.config ?? DEFAULT_SYNC_CONFIG);
+  const [report, setReport] = useState<StorageReport | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [notice, say] = useState("");
+  const [pwd, setPwd] = useState("");
+  const [key, setKey] = useState("");
+  const [smtp, setSmtp] = useState("");
+  const [cleared, setCleared] = useState<("webdav" | "s3" | "mail")[]>([]);
+  const [tab, setTab] = useState<"data" | "sync" | "mail">("data");
+  const reload = () =>
+    storageReport()
+      .then(setReport)
+      .catch((e) => say(String(e)));
+  useEffect(() => {
+    void reload();
+  }, []);
+  const task = async (work: () => Promise<string>) => {
+    setBusy(true);
+    say("");
+    try {
+      say(await work());
+    } catch (e) {
+      say(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const save = async () => {
+    const fresh = await saveSyncConfig(
+      {
+        ...cfg,
+        auto_sync_on_startup: false,
+        auto_sync_on_book_close: false,
+        auto_sync_interval_minutes: 0,
+      },
+      {
+        webdavPassword: cleared.includes("webdav") ? "" : pwd || null,
+        s3SecretKey: cleared.includes("s3") ? "" : key || null,
+        smtpAppPassword: cleared.includes("mail") ? "" : smtp || null,
+      },
+    );
+    setView(fresh);
+    set(fresh.config);
+    setCleared([]);
+    setPwd("");
+    setKey("");
+    setSmtp("");
+    return "Pengaturan tersimpan di perangkat ini.";
+  };
+  const field = (label: string, name: keyof typeof cfg) => (
+    <label className="grid gap-1 text-xs">
+      {label}
+      <input
+        className="hr-input w-full"
+        value={String(cfg[name] ?? "")}
+        onChange={(e) => set({ ...cfg, [name]: e.target.value })}
+      />
+    </label>
+  );
+  const secret = (
+    id: "webdav" | "s3" | "mail",
+    label: string,
+    value: string,
+    change: (s: string) => void,
+    saved?: boolean,
+  ) => (
+    <>
+      <label className="grid gap-1 text-xs">
+        {label}
+        <input
+          type="password"
+          disabled={cleared.includes(id)}
+          autoComplete="new-password"
+          className="hr-input w-full"
+          value={value}
+          placeholder={
+            saved ? "Tersimpan · kosongkan untuk mempertahankan" : ""
+          }
+          onChange={(e) => change(e.target.value)}
+        />
+      </label>
+      {saved && (
+        <label className="flex items-center gap-2 text-xs text-[var(--hr-text-muted)]">
+          <input
+            type="checkbox"
+            className="accent-[var(--hr-accent)]"
+            checked={cleared.includes(id)}
+            onChange={(e) => {
+              change("");
+              setCleared(
+                e.target.checked
+                  ? [...cleared, id]
+                  : cleared.filter((value) => value !== id),
+              );
+            }}
+          />
+          Hapus {label.toLowerCase()} tersimpan saat menyimpan perubahan
+        </label>
+      )}
+    </>
+  );
+  const dirty = !!(
+    cleared.length ||
+    key ||
+    pwd ||
+    smtp ||
+    JSON.stringify(cfg) !== JSON.stringify(view?.config ?? DEFAULT_SYNC_CONFIG)
+  );
+  return (
+    <div className="h-full overflow-y-auto px-4 py-6">
+      <div className="mx-auto max-w-2xl space-y-5 text-[13px]">
+        <header>
+          <h1 className="text-xl font-semibold">Penyimpanan & Cadangan</h1>
+          <p className="mt-1 text-[var(--hr-text-muted)]">
+            Pustaka Anda tersimpan di perangkat ini. Akun Yomiri tidak
+            diperlukan.
+          </p>
+        </header>
+        <div className="hr-segment-full">
+          {(["data", "sync", "mail"] as const).map((id, i) => (
+            <button
+              key={id}
+              type="button"
+              disabled={busy}
+              data-active={tab === id}
+              onClick={() => {
+                setTab(id);
+                say("");
+              }}
+            >
+              {["Lokal", "Sinkronisasi", "Email"][i]}
+            </button>
+          ))}
+        </div>
+        {tab === "data" ? (
+          <>
+            <section className="hr-card space-y-4 rounded-2xl p-5">
+              <h2 className="flex items-center gap-2 font-semibold">
+                <HardDrive size={17} />
+                Pustaka lokal
+              </h2>
+              {report && (
+                <>
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                    {Object.entries(report.sizes).map(([name, size]) => (
+                      <div key={name} className="hr-card-inset rounded-xl p-3">
+                        <div className="text-xs text-[var(--hr-text-muted)]">
+                          {name}
+                        </div>
+                        <strong className="text-base tabular-nums">
+                          {formatBytes(size)}
+                        </strong>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="flex items-center gap-2">
+                    <BookOpen size={16} />
+                    {report.total - report.missing.length} dari {report.total}{" "}
+                    buku tersedia secara lokal
+                  </p>
+                  {report.missing.length > 0 && (
+                    <details>
+                      <summary className="cursor-pointer">
+                        Berkas belum ditemukan ({report.missing.length})
+                      </summary>
+                      <p className="my-2">
+                        Pulihkan berkas aslinya sebelum memindahkan pustaka.
+                        Catatan tetap disimpan.
+                      </p>
+                      <ul>
+                        {report.missing.map((name, i) => (
+                          <li key={i}>{name}</li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
+                </>
+              )}
+              <p className="break-all text-xs text-[var(--hr-text-muted)]">
+                {info?.vault_path}
+              </p>
+              <button className="hr-pill-btn" onClick={() => void reload()}>
+                <RefreshCw size={14} />
+                Periksa ulang
+              </button>
+            </section>
+            <section className="hr-card space-y-3 rounded-2xl p-5">
+              <h2 className="flex items-center gap-2 font-semibold">
+                <Archive size={17} />
+                Lindungi koleksi
+              </h2>
+              <p>
+                Cadangan lengkap memuat data, berkas buku lokal, sampul, font
+                dan kamus. Simpan salinan di perangkat lain. Arsip ZIP tidak
+                dienkripsi.
+              </p>
+              <p className="text-xs text-[var(--hr-text-muted)]">
+                Snapshot hanya menyimpan database. Untuk memulihkan arsip, buka
+                Pengaturan → Data.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  disabled={busy}
+                  className="hr-btn-primary-sm"
+                  onClick={() =>
+                    void task(async () => {
+                      const n = await exportFullBackup();
+                      return n
+                        ? "Cadangan tersimpan · " + formatBytes(n)
+                        : "Dibatalkan.";
+                    })
+                  }
+                >
+                  Ekspor cadangan
+                </button>
+                <button
+                  disabled={busy}
+                  className="hr-pill-btn"
+                  onClick={() =>
+                    void task(async () => {
+                      await createSnapshot();
+                      await reload();
+                      return "Snapshot tersimpan.";
+                    })
+                  }
+                >
+                  Buat snapshot
+                </button>
+                <button
+                  className="hr-pill-btn"
+                  onClick={() => navigate("settings")}
+                >
+                  Pengaturan
+                </button>
+              </div>
+            </section>
+          </>
+        ) : (
+          <fieldset
+            disabled={busy}
+            className="hr-card min-w-0 space-y-4 rounded-2xl p-5"
+          >
+            {tab === "mail" ? (
+              <>
+                <h2 className="flex items-center gap-2 font-semibold">
+                  <Mail size={16} />
+                  Kirim ke Kindle
+                </h2>
+                <p>
+                  Gunakan email dan sandi aplikasi pribadi. Pengiriman hanya
+                  dilakukan saat Anda memilih buku dan penerima.
+                </p>
+                {field("Email pengirim", "smtp_email")}
+                {secret(
+                  "mail",
+                  "Sandi aplikasi",
+                  smtp,
+                  setSmtp,
+                  view?.has_smtp_password,
+                )}
+              </>
+            ) : (
+              <>
+                <label className="grid gap-2">
+                  Tujuan sinkronisasi manual
+                  <select
+                    className="hr-select w-full"
+                    value={cfg.provider}
+                    onChange={(e) =>
+                      set({
+                        ...cfg,
+                        provider: e.target.value as SyncProviderKind,
+                      })
+                    }
+                  >
+                    {Object.entries(providers)
+                      .filter(
+                        ([id]) =>
+                          id !== "local_folder" || info?.platform !== "android",
+                      )
+                      .map(([id, label]) => (
+                        <option key={id} value={id}>
+                          {label}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                {cfg.provider === "local_folder" && (
+                  <>
+                    <p className="break-all">
+                      {cfg.local_folder_path ||
+                        "Pilih folder terpisah dari pustaka."}
+                    </p>
+                    <button
+                      className="hr-pill-btn"
+                      onClick={() =>
+                        void task(async () => {
+                          const path = await pickSyncFolder();
+                          if (path) set({ ...cfg, local_folder_path: path });
+                          return "";
+                        })
+                      }
+                    >
+                      Pilih folder
+                    </button>
+                    <p>
+                      Folder terhubung dapat disalin oleh aplikasi lain ke
+                      internet.
+                    </p>
+                  </>
+                )}
+                {cfg.provider === "web_dav" && (
+                  <>
+                    {field("URL WebDAV", "webdav_url")}
+                    {field("Nama pengguna", "webdav_username")}
+                    {secret(
+                      "webdav",
+                      "Sandi",
+                      pwd,
+                      setPwd,
+                      view?.has_webdav_password,
+                    )}
+                    {field("Folder", "webdav_root_path")}
+                  </>
+                )}
+                {cfg.provider === "s3_r2" && (
+                  <>
+                    {field("Endpoint", "s3_endpoint")}
+                    {field("Region", "s3_region")}
+                    {field("Bucket", "s3_bucket")}
+                    {field("Access key ID", "s3_access_key_id")}
+                    {secret(
+                      "s3",
+                      "Secret key",
+                      key,
+                      setKey,
+                      view?.has_s3_secret_key,
+                    )}
+                    {field("Prefix", "s3_prefix")}
+                    <QuietSwitch
+                      label="Path style"
+                      checked={cfg.s3_force_path_style}
+                      onChange={(v) => set({ ...cfg, s3_force_path_style: v })}
+                    />{" "}
+                    Gunakan path style
+                  </>
+                )}
+                {cfg.provider !== "none" && (
+                  <>
+                    <label className="grid gap-2">
+                      Saat perubahan bertentangan
+                      <select
+                        className="hr-select"
+                        value={cfg.conflict_strategy}
+                        onChange={(e) =>
+                          set({
+                            ...cfg,
+                            conflict_strategy: e.target
+                              .value as typeof cfg.conflict_strategy,
+                          })
+                        }
+                      >
+                        <option value="lastwritewins">Paling baru</option>
+                        <option value="preferlocal">
+                          Utamakan perangkat ini
+                        </option>
+                        <option value="prefercloud">
+                          Utamakan penyimpanan tujuan
+                        </option>
+                      </select>
+                    </label>
+                    <p>
+                      Setiap sinkronisasi menyalin data pustaka dan anotasi.
+                      Pilih berkas tambahan yang ingin disertakan.
+                    </p>
+                    {(
+                      [
+                        "auto_upload_books",
+                        "auto_download_books",
+                        "auto_upload_covers",
+                      ] as const
+                    ).map((name, i) => {
+                      const label = [
+                        "Unggah buku",
+                        "Unduh buku yang belum tersedia",
+                        "Unggah sampul",
+                      ][i];
+                      return (
+                        <div key={name} className="flex justify-between">
+                          {label}
+                          <QuietSwitch
+                            label={label}
+                            checked={cfg[name]}
+                            onChange={(v) => set({ ...cfg, [name]: v })}
+                          />
+                        </div>
+                      );
+                    })}
+                    {view?.config.last_sync_status && (
+                      <p>{view.config.last_sync_status}</p>
+                    )}
+                  </>
+                )}
+              </>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <button
+                className="hr-btn-primary-sm"
+                onClick={() => void task(save)}
+              >
+                Simpan
+              </button>
+              {tab === "sync" && cfg.provider !== "none" && (
+                <>
+                  <button
+                    disabled={dirty}
+                    className="hr-pill-btn"
+                    onClick={() =>
+                      void task(
+                        async () => (await testSyncConnection()).message,
+                      )
+                    }
+                  >
+                    Uji koneksi
+                  </button>
+                  <button
+                    disabled={dirty}
+                    className="hr-pill-btn"
+                    onClick={() =>
+                      void task(
+                        async () =>
+                          (await run())?.status_message ??
+                          "Periksa pesan sinkronisasi.",
+                      )
+                    }
+                  >
+                    Sinkronkan
+                  </button>
+                  <button
+                    disabled={dirty}
+                    className="hr-btn-ghost"
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          "Periksa ulang seluruh perubahan saat sinkronisasi berikutnya?",
+                        )
+                      )
+                        void task(async () => {
+                          const v = await resetSyncState();
+                          setView(v);
+                          set(v.config);
+                          return "Penanda direset.";
+                        });
+                    }}
+                  >
+                    Reset penanda
+                  </button>
+                </>
+              )}
+            </div>
+          </fieldset>
+        )}
+        <p role="status" className="break-words">
+          {busy ? "Memproses…" : notice}
+        </p>
+      </div>
+    </div>
+  );
+}
