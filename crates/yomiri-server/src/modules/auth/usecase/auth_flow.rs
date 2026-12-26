@@ -12,12 +12,13 @@ use crate::{
     },
     modules::auth::ports::AuthStore,
     pkg::{
-        cache::CachePort,
+        cache::OtpCachePort,
+        constants::{OTP_TTL_SECS, OTP_VERIFY_LIMIT},
         error::{AppError, AppResult, ErrorReason, FieldViolation},
         security::{
             jwt::{generate_opaque_refresh_token, issue_access_token_with_device},
             otp::sha256_hex,
-            password::{hash_password, verify_password},
+            password::{hash_password, validate_password, verify_password},
         },
     },
 };
@@ -98,14 +99,13 @@ pub async fn login<A: AuthStore>(
     .await
 }
 
-pub async fn verify_otp<C: CachePort, A: AuthStore>(
+async fn claim_otp<C: OtpCachePort>(
     cache: &C,
-    auth_store: &A,
-    jwt_cfg: &JwtConfig,
-    input: VerifyOtpInput,
-) -> AppResult<VerifyOtpResponse> {
-    let email = normalize_email(&input.email)?;
-    let code = input.code.trim();
+    email: &str,
+    purpose: OtpPurpose,
+    code: &str,
+) -> AppResult<()> {
+    let code = code.trim();
     if code.len() != 6 || !code.chars().all(|c| c.is_ascii_digit()) {
         return Err(AppError::validation(vec![FieldViolation::new(
             "code",
@@ -113,23 +113,42 @@ pub async fn verify_otp<C: CachePort, A: AuthStore>(
         )]));
     }
 
-    let cache_key = format!("otp:{}:{email}", input.purpose.as_str());
-    let Some(expected_hash) = cache.get_str(&cache_key).await? else {
-        return Err(AppError::bad_request(
-            ErrorReason::InvalidOrExpiredOtp,
-            "Kode OTP tidak valid atau sudah kedaluwarsa",
-        ));
-    };
-
-    if !constant_time_str_eq(&sha256_hex(code), &expected_hash) {
-        return Err(AppError::bad_request(
-            ErrorReason::InvalidOrExpiredOtp,
-            "Kode OTP tidak cocok",
+    let key = format!("otp:{}:{email}", purpose.as_str());
+    let (allowed, _) = cache
+        .check_rate_limit(
+            &format!("rl:verify:{key}"),
+            OTP_VERIFY_LIMIT,
+            OTP_TTL_SECS as i64,
+        )
+        .await?;
+    if !allowed {
+        return Err(AppError::rate_limited(
+            "Batas verifikasi OTP tercapai. Silakan coba lagi nanti.",
         ));
     }
+    let invalid = || {
+        AppError::bad_request(
+            ErrorReason::InvalidOrExpiredOtp,
+            "Kode OTP tidak valid atau sudah kedaluwarsa",
+        )
+    };
+    let expected = cache.get_str(&key).await?.ok_or_else(invalid)?;
+    if !constant_time_str_eq(&sha256_hex(code), &expected)
+        || !cache.consume_otp(&key, &expected).await?
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
 
-    // Consume OTP immediately so it cannot be replayed within TTL window.
-    let _ = cache.set_str(&cache_key, "", 1).await;
+pub async fn verify_otp<C: OtpCachePort, A: AuthStore>(
+    cache: &C,
+    auth_store: &A,
+    jwt_cfg: &JwtConfig,
+    input: VerifyOtpInput,
+) -> AppResult<VerifyOtpResponse> {
+    let email = normalize_email(&input.email)?;
+    claim_otp(cache, &email, input.purpose, &input.code).await?;
 
     let tokens = match input.purpose {
         OtpPurpose::VerifyEmail => {
@@ -179,35 +198,14 @@ pub async fn verify_otp<C: CachePort, A: AuthStore>(
     })
 }
 
-pub async fn reset_password<C: CachePort, A: AuthStore>(
+pub async fn reset_password<C: OtpCachePort, A: AuthStore>(
     cache: &C,
     auth_store: &A,
     input: ResetPasswordInput,
 ) -> AppResult<ActionStatusResponse> {
     let email = normalize_email(&input.email)?;
-    let code = input.code.trim();
-    if code.len() != 6 || !code.chars().all(|c| c.is_ascii_digit()) {
-        return Err(AppError::validation(vec![FieldViolation::new(
-            "code",
-            "Kode OTP harus 6 digit angka",
-        )]));
-    }
-
-    let cache_key = format!("otp:{}:{email}", OtpPurpose::ResetPassword.as_str());
-    let Some(expected_hash) = cache.get_str(&cache_key).await? else {
-        return Err(AppError::bad_request(
-            ErrorReason::InvalidOrExpiredOtp,
-            "Kode OTP reset kata sandi tidak valid atau kedaluwarsa",
-        ));
-    };
-
-    if !constant_time_str_eq(&sha256_hex(code), &expected_hash) {
-        return Err(AppError::bad_request(
-            ErrorReason::InvalidOrExpiredOtp,
-            "Kode OTP reset kata sandi tidak cocok",
-        ));
-    }
-
+    validate_password(&input.new_password)?;
+    claim_otp(cache, &email, OtpPurpose::ResetPassword, &input.code).await?;
     let new_hash = hash_password(&input.new_password)?;
     let updated = auth_store
         .update_password_by_email(&email, &new_hash)
@@ -219,7 +217,6 @@ pub async fn reset_password<C: CachePort, A: AuthStore>(
         ));
     }
 
-    let _ = cache.set_str(&cache_key, "", 1).await;
     Ok(ActionStatusResponse { ok: true })
 }
 
@@ -470,6 +467,10 @@ mod tests {
 
     use super::*;
     use crate::modules::auth::ports::StoredRefreshSession;
+    use crate::{
+        config::UpstashConfig,
+        pkg::cache::{CachePort, HybridCache},
+    };
 
     #[derive(Clone, Default)]
     struct MockAuthState {
@@ -758,5 +759,29 @@ mod tests {
             .await
             .expect("list after revoke");
         assert!(after_revoke.is_empty());
+    }
+
+    #[tokio::test]
+    async fn otp_rejects_wrong_codes_and_replays_for_all_purposes() {
+        let cache = HybridCache::from_config(&UpstashConfig {
+            rest_url: None,
+            rest_token: None,
+        })
+        .unwrap();
+        let email = "reader@example.invalid";
+        for purpose in [
+            OtpPurpose::VerifyEmail,
+            OtpPurpose::LoginOtp,
+            OtpPurpose::ResetPassword,
+        ] {
+            let key = format!("otp:{}:{email}", purpose.as_str());
+            cache
+                .set_str(&key, &sha256_hex("123456"), OTP_TTL_SECS)
+                .await
+                .unwrap();
+            assert!(claim_otp(&cache, email, purpose, "654321").await.is_err());
+            claim_otp(&cache, email, purpose, "123456").await.unwrap();
+            assert!(claim_otp(&cache, email, purpose, "123456").await.is_err());
+        }
     }
 }

@@ -11,14 +11,14 @@ use std::{
 };
 
 use chrono::Utc;
-use yomiri_models::{
-    Book, BookFormat, BookStyleOverride, Bookmark, YomiriError, YomiriResult, HdzInspectReport,
-    ImportReport, LayoutMode, Note, NoteFilter, PdfInkPage, ReadingProgress, ReadingSession,
-    VocabWord,
-};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+use yomiri_models::{
+    Book, BookFormat, BookStyleOverride, Bookmark, HdzInspectReport, ImportReport, LayoutMode,
+    Note, NoteFilter, PdfInkPage, ReadingProgress, ReadingSession, VocabWord, YomiriError,
+    YomiriResult,
+};
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 use crate::{StorageEngine, migrations::deterministic_ink_uuid, parse_dt};
@@ -203,7 +203,7 @@ impl StorageEngine {
         let mut archive = ZipArchive::new(file)
             .map_err(|e| YomiriError::ParseError(format!("Arsip .hdz tidak valid: {e}")))?;
 
-        validate_hdz_entries(&mut archive)?;
+        crate::vault::validate_archive_entries(&mut archive)?;
 
         let manifest: HdzManifest = read_zip_json(&mut archive, "manifest.json")?;
         let notes: Vec<Note> =
@@ -248,7 +248,7 @@ impl StorageEngine {
             .map_err(|e| YomiriError::ParseError(format!("Arsip .hdz tidak valid: {e}")))?;
 
         // 1. Pre-validate all entries for path traversal and JSON integrity BEFORE any DB/FS write.
-        validate_hdz_entries(&mut archive)?;
+        crate::vault::validate_archive_entries(&mut archive)?;
 
         let manifest: HdzManifest = read_zip_json(&mut archive, "manifest.json")?;
         let notes: Vec<Note> =
@@ -760,21 +760,6 @@ impl StorageEngine {
     }
 }
 
-fn validate_hdz_entries(archive: &mut ZipArchive<File>) -> YomiriResult<()> {
-    for i in 0..archive.len() {
-        let entry = archive
-            .by_index(i)
-            .map_err(|e| YomiriError::ParseError(e.to_string()))?;
-        let name = entry.name();
-        if name.contains("..") || name.starts_with('/') || name.starts_with('\\') {
-            return Err(YomiriError::Unauthorized(format!(
-                "Entri arsip .hdz tidak aman: {name}"
-            )));
-        }
-    }
-    Ok(())
-}
-
 fn write_zip_json<T: Serialize>(
     zip: &mut ZipWriter<File>,
     name: &str,
@@ -825,8 +810,8 @@ fn read_zip_bytes(archive: &mut ZipArchive<File>, name: &str) -> YomiriResult<Ve
 
 #[cfg(test)]
 mod tests {
-    use yomiri_models::{HighlightStyle, NoteContentFormat};
     use tempfile::tempdir;
+    use yomiri_models::{HighlightStyle, NoteContentFormat};
 
     use super::*;
 

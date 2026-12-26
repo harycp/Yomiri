@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/yomiri-xml",
     "crates/yomiri-models",
     "crates/yomiri-formats",
     "crates/yomiri-storage",
@@ -11,16 +12,16 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 license = "AGPL-3.0-or-later"
 
 [workspace.dependencies]
-yomiri-models = { version = "0.1.0", path = "crates/yomiri-models" }
-yomiri-formats = { version = "0.1.0", path = "crates/yomiri-formats" }
-yomiri-storage = { version = "0.1.0", path = "crates/yomiri-storage" }
-yomiri-services = { version = "0.1.0", path = "crates/yomiri-services" }
-yomiri-sync = { version = "0.1.0", path = "crates/yomiri-sync" }
+yomiri-models = { version = "0.1.1", path = "crates/yomiri-models" }
+yomiri-formats = { version = "0.1.1", path = "crates/yomiri-formats" }
+yomiri-storage = { version = "0.1.1", path = "crates/yomiri-storage" }
+yomiri-services = { version = "0.1.1", path = "crates/yomiri-services" }
+yomiri-sync = { version = "0.1.1", path = "crates/yomiri-sync" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -28,11 +29,12 @@ thiserror = "2"
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4", "v5", "v7", "serde"] }
 async-trait = "0.1"
-rusqlite = { version = "0.34", features = ["bundled", "modern_sqlite", "backup"] }
+rusqlite = { version = "0.44", features = ["bundled", "backup"] }
+yomiri-xml = { version = "0.1.1", path = "crates/yomiri-xml" }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 directories = "6"
 tempfile = "3"
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 ammonia = "4"
 pulldown-cmark = "0.13"
 

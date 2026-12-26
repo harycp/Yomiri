@@ -4,9 +4,9 @@ use std::{collections::HashMap, fs, path::Path};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use yomiri_models::{
-    BookFormat, BookMetadata, YomiriError, YomiriResult, LayoutMode, SectionInfo, TocNode,
+    BookFormat, BookMetadata, LayoutMode, SectionInfo, TocNode, YomiriError, YomiriResult,
 };
-use quick_xml::{Reader, events::Event};
+use yomiri_xml::{Reader, events::Event};
 
 use crate::{
     AssetBytes, BookDocument, RenderedPage, SectionPayload,
@@ -27,8 +27,7 @@ impl Fb2Document {
         let raw_bytes = fs::read(path).map_err(|e| YomiriError::IoError(e.to_string()))?;
         let (xml, charset) = decode_text_auto(&raw_bytes);
 
-        let mut reader = Reader::from_str(&xml);
-        let mut buf = Vec::new();
+        let mut reader = Reader::new(&xml);
 
         let mut title = String::new();
         let mut author_first = String::new();
@@ -55,7 +54,7 @@ impl Fb2Document {
         let mut cur_chapter_html = String::new();
 
         loop {
-            match reader.read_event_into(&mut buf) {
+            match reader.read_event() {
                 Ok(Event::Start(e)) => {
                     let tag = local_name(e.name().as_ref()).to_ascii_lowercase();
                     match tag.as_str() {
@@ -86,7 +85,9 @@ impl Fb2Document {
                             let mut ctype = "image/jpeg".to_string();
                             for attr in e.attributes().flatten() {
                                 let k = local_name(attr.key.as_ref()).to_ascii_lowercase();
-                                if let Ok(v) = attr.unescape_value() {
+                                if let Ok(v) =
+                                    attr.normalized_value(yomiri_xml::XmlVersion::Implicit1_0)
+                                {
                                     if k == "id" {
                                         id = Some(v.to_string());
                                     } else if k == "content-type" {
@@ -106,7 +107,7 @@ impl Fb2Document {
                     if tag == "image" {
                         let href = e.attributes().flatten().find_map(|attr| {
                             if local_name(attr.key.as_ref()).eq_ignore_ascii_case("href") {
-                                attr.unescape_value()
+                                attr.normalized_value(yomiri_xml::XmlVersion::Implicit1_0)
                                     .ok()
                                     .map(|v| v.trim_start_matches('#').to_string())
                             } else {
@@ -128,7 +129,7 @@ impl Fb2Document {
                     }
                 }
                 Ok(Event::Text(e)) => {
-                    if let Ok(txt) = e.unescape() {
+                    if let Ok(txt) = yomiri_xml::unescape(&e) {
                         if current_binary_id.is_some() {
                             current_binary_b64.push_str(txt.trim());
                         } else if in_title_info {
@@ -230,7 +231,6 @@ impl Fb2Document {
                 }
                 _ => {}
             }
-            buf.clear();
         }
 
         if title.is_empty() {

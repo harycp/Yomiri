@@ -51,6 +51,7 @@ pub struct AppState {
 
 impl AppState {
     pub fn from_config(config: AppConfig) -> AppResult<Self> {
+        config.validate()?;
         let db = PgDatabase::from_optional_url(config.database_url.as_ref())?;
         let cache = HybridCache::from_config(&config.redis)?;
         let mailer = AppMailer::from_config(&config.smtp);

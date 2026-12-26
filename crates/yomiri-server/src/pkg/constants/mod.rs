@@ -13,6 +13,7 @@ pub const MAX_CORRELATION_ID_LEN: usize = 64;
 
 pub const EXTERNAL_HTTP_TIMEOUT_SECS: u64 = 15;
 pub const OTP_TTL_SECS: u64 = 600;
+pub const OTP_VERIFY_LIMIT: i64 = 10;
 pub const OTP_HOURLY_RATE_LIMIT: i64 = 5;
 pub const OTP_RATE_WINDOW_SECS: i64 = 3_600;
 pub const KINDLE_DAILY_RATE_LIMIT: i64 = 10;

@@ -219,6 +219,34 @@ pub(crate) fn validate_safe_filename(name: &str) -> YomiriResult<()> {
     Ok(())
 }
 
+/// Validate the entire index before importing a snapshot, backup or HDZ package.
+pub(crate) fn validate_archive_entries(
+    archive: &mut zip::ZipArchive<fs::File>,
+) -> YomiriResult<()> {
+    let invalid = |e: zip::result::ZipError| YomiriError::ParseError(e.to_string());
+    archive.validate_header_consistency().map_err(invalid)?;
+    let mut names = std::collections::HashSet::new();
+    for index in 0..archive.len() {
+        let entry = archive.by_index(index).map_err(invalid)?;
+        let name = entry.name().map_err(invalid)?;
+        if entry.is_symlink()
+            || entry.enclosed_name().is_none()
+            || name.contains(['\\', ':', '\0'])
+            || name
+                .strip_suffix('/')
+                .unwrap_or(&name)
+                .split('/')
+                .any(|part| matches!(part, "" | "." | ".."))
+            || !names.insert(name.into_owned())
+        {
+            return Err(YomiriError::Unauthorized(
+                "Entri arsip tidak aman atau duplikat".to_owned(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn sanitize_ext(ext: &str) -> String {
     let cleaned: String = ext
         .trim()

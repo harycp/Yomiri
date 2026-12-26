@@ -19,9 +19,9 @@ use std::{
     time::Duration,
 };
 
-use yomiri_models::{YomiriError, YomiriResult, OpdsEntry, OpdsFeed, OpdsLink};
-use quick_xml::{Reader, events::Event};
 use reqwest::{Client, Url, redirect::Policy};
+use yomiri_models::{OpdsEntry, OpdsFeed, OpdsLink, YomiriError, YomiriResult};
+use yomiri_xml::{Reader, events::Event};
 
 const MAX_FEED_BYTES: usize = 10 * 1024 * 1024;
 const MAX_BOOK_DOWNLOAD_BYTES: u64 = 500 * 1024 * 1024;
@@ -349,8 +349,8 @@ struct RawAtomEntry {
 }
 
 pub fn parse_opds1_atom(xml: &str, base_url: &Url) -> YomiriResult<OpdsFeed> {
-    let mut reader = Reader::from_str(xml);
-    reader.config_mut().trim_text(true);
+    let mut reader = Reader::new(xml);
+    reader.trim_text(true);
 
     let mut feed_title = String::new();
     let mut feed_base = base_url.clone();
@@ -361,10 +361,9 @@ pub fn parse_opds1_atom(xml: &str, base_url: &Url) -> YomiriResult<OpdsFeed> {
     let mut in_author = false;
     let mut cur_entry = RawAtomEntry::default();
     let mut cur_tag = String::new();
-    let mut buf = Vec::new();
 
     loop {
-        match reader.read_event_into(&mut buf) {
+        match reader.read_event() {
             Ok(Event::Start(ref e)) => {
                 let name = local_name(e.name().as_ref());
                 if name == "feed" {
@@ -406,9 +405,10 @@ pub fn parse_opds1_atom(xml: &str, base_url: &Url) -> YomiriResult<OpdsFeed> {
                 }
             }
             Ok(Event::Text(e)) => {
-                let txt = e.unescape().map(|c| c.into_owned()).unwrap_or_default();
+                let txt = yomiri_xml::unescape(&e)
+                    .map(|c| c.into_owned())
+                    .unwrap_or_default();
                 if txt.is_empty() {
-                    buf.clear();
                     continue;
                 }
                 if !in_entry {
@@ -467,7 +467,6 @@ pub fn parse_opds1_atom(xml: &str, base_url: &Url) -> YomiriResult<OpdsFeed> {
             }
             _ => {}
         }
-        buf.clear();
     }
 
     let mut search_url = None;
@@ -883,7 +882,7 @@ fn extract_opds2_authors(val: Option<&serde_json::Value>) -> Vec<String> {
 }
 
 fn parse_atom_link_attrs(
-    e: &quick_xml::events::BytesStart<'_>,
+    e: &yomiri_xml::events::BytesStart<'_>,
 ) -> Option<(String, String, String, Option<String>)> {
     let href = attr_val(e, "href")?;
     let rel = attr_val(e, "rel").unwrap_or_default();
@@ -892,12 +891,12 @@ fn parse_atom_link_attrs(
     Some((href, rel, mime, title))
 }
 
-fn attr_val(e: &quick_xml::events::BytesStart<'_>, want_local: &str) -> Option<String> {
+fn attr_val(e: &yomiri_xml::events::BytesStart<'_>, want_local: &str) -> Option<String> {
     for attr in e.attributes().flatten() {
         let key = local_name(attr.key.as_ref());
         if key.eq_ignore_ascii_case(want_local) {
             let v = attr
-                .unescape_value()
+                .normalized_value(yomiri_xml::XmlVersion::Implicit1_0)
                 .map(|c| c.into_owned())
                 .unwrap_or_else(|_| String::from_utf8_lossy(&attr.value).into_owned());
             return Some(v);
@@ -999,11 +998,10 @@ fn clean_summary_text(raw: &str) -> Option<String> {
 }
 
 fn extract_opensearch_template(xml: &str) -> Option<String> {
-    let mut reader = Reader::from_str(xml);
-    let mut buf = Vec::new();
+    let mut reader = Reader::new(xml);
     let mut fallback = None;
     loop {
-        match reader.read_event_into(&mut buf) {
+        match reader.read_event() {
             Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => {
                 if local_name(e.name().as_ref()) == "url" {
                     let ty = attr_val(e, "type").unwrap_or_default().to_ascii_lowercase();
@@ -1020,7 +1018,6 @@ fn extract_opensearch_template(xml: &str) -> Option<String> {
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
-        buf.clear();
     }
     fallback
 }

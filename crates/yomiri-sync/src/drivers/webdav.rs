@@ -6,14 +6,14 @@ use std::{collections::HashSet, path::Path, time::Duration};
 use async_trait::async_trait;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
 use futures_util::{StreamExt, stream};
-use yomiri_models::{YomiriError, YomiriResult};
-use quick_xml::{Reader, events::Event};
 use reqwest::{Body, Client, Method, StatusCode, Url};
 use tokio::{
     fs,
     io::{AsyncReadExt, AsyncWriteExt},
 };
 use uuid::Uuid;
+use yomiri_models::{YomiriError, YomiriResult};
+use yomiri_xml::{Reader, events::Event};
 
 use super::{RemoteObjectStore, sanitize_relative_key};
 
@@ -428,8 +428,8 @@ pub(crate) struct PropfindItem {
 }
 
 pub(crate) fn parse_propfind_xml(xml: &str) -> Vec<PropfindItem> {
-    let mut reader = Reader::from_str(xml);
-    reader.config_mut().trim_text(true);
+    let mut reader = Reader::new(xml);
+    reader.trim_text(true);
 
     let mut items = Vec::new();
     let mut in_response = false;
@@ -463,7 +463,7 @@ pub(crate) fn parse_propfind_xml(xml: &str) -> Vec<PropfindItem> {
                 }
             }
             Ok(Event::Text(t)) => {
-                if in_href && let Ok(decoded) = t.unescape() {
+                if in_href && let Ok(decoded) = yomiri_xml::unescape(&t) {
                     cur_href.push_str(&decoded);
                 }
             }

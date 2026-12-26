@@ -11,9 +11,9 @@ use std::{
 };
 
 use yomiri_models::{
-    BookFormat, BookMetadata, YomiriError, YomiriResult, LayoutMode, SectionInfo, TocNode,
+    BookFormat, BookMetadata, LayoutMode, SectionInfo, TocNode, YomiriError, YomiriResult,
 };
-use quick_xml::{Reader, events::Event};
+use yomiri_xml::{Reader, events::Event};
 use zip::ZipArchive;
 
 use crate::{
@@ -134,7 +134,10 @@ impl ComicDocument {
             if let Ok(mut entry) = archive.by_index(i)
                 && !entry.is_dir()
             {
-                let name = entry.name().to_string();
+                let name = entry
+                    .name()
+                    .map_err(|e| YomiriError::ParseError(e.to_string()))?
+                    .into_owned();
                 if is_comic_info_xml(&name) && comic_info_xml.is_none() {
                     let mut buf = Vec::new();
                     let _ = entry.read_to_end(&mut buf);
@@ -278,11 +281,7 @@ impl ComicDocument {
 
     fn open_cb7_raw(path: &Path) -> YomiriResult<Self> {
         let file = File::open(path).map_err(|e| YomiriError::IoError(e.to_string()))?;
-        let len = file
-            .metadata()
-            .map_err(|e| YomiriError::IoError(e.to_string()))?
-            .len();
-        let reader = sevenz_rust::SevenZReader::new(file, len, sevenz_rust::Password::empty())
+        let reader = sevenz_rust2::ArchiveReader::new(file, sevenz_rust2::Password::empty())
             .map_err(|e| {
                 let msg = e.to_string();
                 if msg.to_ascii_lowercase().contains("password")
@@ -395,7 +394,7 @@ impl ComicDocument {
                 let mut entry = guard
                     .by_name(entry_name)
                     .map_err(|e| YomiriError::NotFound(e.to_string()))?;
-                let mut buf = Vec::with_capacity(usize::try_from(entry.size()).unwrap_or(0));
+                let mut buf = Vec::with_capacity(entry.size().min(64 * 1024) as usize);
                 entry
                     .read_to_end(&mut buf)
                     .map_err(|e| YomiriError::IoError(e.to_string()))?;
@@ -453,12 +452,8 @@ impl ComicDocument {
 
                 let file =
                     File::open(&guard.path).map_err(|e| YomiriError::IoError(e.to_string()))?;
-                let len = file
-                    .metadata()
-                    .map_err(|e| YomiriError::IoError(e.to_string()))?
-                    .len();
                 let mut reader =
-                    sevenz_rust::SevenZReader::new(file, len, sevenz_rust::Password::empty())
+                    sevenz_rust2::ArchiveReader::new(file, sevenz_rust2::Password::empty())
                         .map_err(|e| YomiriError::ParseError(e.to_string()))?;
 
                 let mut found: Option<Vec<u8>> = None;
@@ -469,8 +464,7 @@ impl ComicDocument {
                     .for_each_entries(|entry, data_reader| {
                         let name = entry.name().to_string();
                         if name == entry_name {
-                            let mut buf =
-                                Vec::with_capacity(usize::try_from(entry.size()).unwrap_or(0));
+                            let mut buf = Vec::with_capacity(entry.size().min(64 * 1024) as usize);
                             data_reader.read_to_end(&mut buf)?;
                             found = Some(buf);
                             // Keep caching remaining entries in solid block if within budget? Stop early to stay fast!
@@ -482,8 +476,7 @@ impl ComicDocument {
                                 <= MAX_SOLID_CACHE_BYTES
                         {
                             // While scanning forward past earlier entries in a solid 7z stream, capture them for free!
-                            let mut buf =
-                                Vec::with_capacity(usize::try_from(entry.size()).unwrap_or(0));
+                            let mut buf = Vec::with_capacity(entry.size().min(64 * 1024) as usize);
                             if data_reader.read_to_end(&mut buf).is_ok() {
                                 budget_used = budget_used.saturating_add(buf.len());
                                 newly_cached.push((name, buf));
@@ -590,9 +583,8 @@ fn is_comic_info_xml(name: &str) -> bool {
 
 fn apply_comic_info_xml(bytes: &[u8], metadata: &mut BookMetadata) {
     let (xml, _) = decode_text_auto(bytes);
-    let mut reader = Reader::from_str(&xml);
-    reader.config_mut().trim_text(true);
-    let mut buf = Vec::new();
+    let mut reader = Reader::new(&xml);
+    reader.trim_text(true);
     let mut current_tag = String::new();
     let mut year = String::new();
     let mut month = String::new();
@@ -600,14 +592,13 @@ fn apply_comic_info_xml(bytes: &[u8], metadata: &mut BookMetadata) {
     let mut authors = Vec::new();
 
     loop {
-        match reader.read_event_into(&mut buf) {
+        match reader.read_event() {
             Ok(Event::Start(e)) => {
                 current_tag = String::from_utf8_lossy(e.local_name().as_ref()).to_ascii_lowercase();
             }
             Ok(Event::End(_)) => current_tag.clear(),
             Ok(Event::Text(t)) => {
-                let val = t
-                    .unescape()
+                let val = yomiri_xml::unescape(&t)
                     .map(|s| s.trim().to_string())
                     .unwrap_or_default();
                 if val.is_empty() {
@@ -630,7 +621,6 @@ fn apply_comic_info_xml(bytes: &[u8], metadata: &mut BookMetadata) {
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
-        buf.clear();
     }
 
     if !authors.is_empty() {
@@ -672,6 +662,26 @@ mod tests {
     use zip::{ZipWriter, write::SimpleFileOptions};
 
     use super::*;
+
+    #[test]
+    fn reads_cb7_pages_in_natural_order_without_extracting_files() {
+        use sevenz_rust2::{ArchiveEntry, ArchiveWriter};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("book.cb7");
+        let mut writer = ArchiveWriter::create(&path).unwrap();
+        for name in ["10.png", "2.png"] {
+            writer
+                .push_archive_entry(ArchiveEntry::new_file(name), Some(name.as_bytes()))
+                .unwrap();
+        }
+        writer.finish().unwrap();
+        let comic = ComicDocument::open_cb7(&path).unwrap();
+        assert_eq!(comic.page_entries[0].name, "2.png");
+        assert_eq!(comic.read_page_bytes("2.png").unwrap(), b"2.png");
+        assert_eq!(comic.read_page_bytes("10.png").unwrap(), b"10.png");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
 
     #[test]
     fn sorts_cbz_pages_naturally_parses_comic_info_and_filters_macosx() {

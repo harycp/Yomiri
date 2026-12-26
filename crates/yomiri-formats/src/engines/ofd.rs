@@ -15,9 +15,9 @@ use std::{collections::HashMap, fs::File, io::Read, path::Path, sync::Mutex};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use yomiri_models::{
-    BookFormat, BookMetadata, YomiriError, YomiriResult, LayoutMode, SectionInfo, TocNode,
+    BookFormat, BookMetadata, LayoutMode, SectionInfo, TocNode, YomiriError, YomiriResult,
 };
-use quick_xml::{
+use yomiri_xml::{
     Reader,
     events::{BytesStart, Event},
 };
@@ -594,7 +594,7 @@ fn parent_dir(path: &str) -> String {
 fn read_zip_bytes_ci(archive: &mut ZipArchive<File>, target: &str) -> YomiriResult<Vec<u8>> {
     let want = target.trim_start_matches('/').replace('\\', "/");
     if let Ok(mut e) = archive.by_name(&want) {
-        let mut buf = Vec::with_capacity(usize::try_from(e.size()).unwrap_or(0));
+        let mut buf = Vec::with_capacity(e.size().min(64 * 1024) as usize);
         e.read_to_end(&mut buf)?;
         return Ok(buf);
     }
@@ -602,13 +602,14 @@ fn read_zip_bytes_ci(archive: &mut ZipArchive<File>, target: &str) -> YomiriResu
     let mut matched_name = None;
     for i in 0..archive.len() {
         if let Ok(e) = archive.by_index(i)
-            && e.name()
+            && let Ok(name) = e.name()
+            && name
                 .trim_start_matches('/')
                 .replace('\\', "/")
                 .to_ascii_lowercase()
                 == want_low
         {
-            matched_name = Some(e.name().to_string());
+            matched_name = Some(name.into_owned());
             break;
         }
     }
@@ -620,7 +621,7 @@ fn read_zip_bytes_ci(archive: &mut ZipArchive<File>, target: &str) -> YomiriResu
     let mut e = archive
         .by_name(&real_name)
         .map_err(|err| YomiriError::NotFound(err.to_string()))?;
-    let mut buf = Vec::with_capacity(usize::try_from(e.size()).unwrap_or(0));
+    let mut buf = Vec::with_capacity(e.size().min(64 * 1024) as usize);
     e.read_to_end(&mut buf)?;
     Ok(buf)
 }
@@ -636,7 +637,7 @@ fn attr_local(e: &BytesStart<'_>, name: &str) -> Option<String> {
             .local_name()
             .as_ref()
             .eq_ignore_ascii_case(name.as_bytes())
-            && let Ok(v) = a.unescape_value()
+            && let Ok(v) = a.normalized_value(yomiri_xml::XmlVersion::Implicit1_0)
         {
             return Some(v.into_owned());
         }
@@ -648,9 +649,8 @@ fn parse_ofd_root(
     xml: &str,
     fallback_title: String,
 ) -> (BookMetadata, Vec<String>, Option<String>) {
-    let mut reader = Reader::from_str(xml);
-    reader.config_mut().trim_text(true);
-    let mut buf = Vec::new();
+    let mut reader = Reader::new(xml);
+    reader.trim_text(true);
     let mut tag = String::new();
     let mut meta = BookMetadata {
         title: fallback_title,
@@ -661,14 +661,13 @@ fn parse_ofd_root(
     let mut cover = None;
 
     loop {
-        match reader.read_event_into(&mut buf) {
+        match reader.read_event() {
             Ok(Event::Start(e)) => {
                 tag = String::from_utf8_lossy(e.local_name().as_ref()).to_ascii_lowercase();
             }
             Ok(Event::End(_)) => tag.clear(),
             Ok(Event::Text(t)) => {
-                let v = t
-                    .unescape()
+                let v = yomiri_xml::unescape(&t)
                     .map(|s| s.trim().to_string())
                     .unwrap_or_default();
                 if v.is_empty() {
@@ -691,7 +690,6 @@ fn parse_ofd_root(
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
-        buf.clear();
     }
     (meta, roots, cover)
 }
@@ -714,9 +712,8 @@ struct ParsedOfdDoc {
 }
 
 fn parse_ofd_document_xml(xml: &str, doc_dir: &str) -> ParsedOfdDoc {
-    let mut reader = Reader::from_str(xml);
-    reader.config_mut().trim_text(true);
-    let mut buf = Vec::new();
+    let mut reader = Reader::new(xml);
+    reader.trim_text(true);
     let mut res = ParsedOfdDoc {
         default_w_mm: 210.0,
         default_h_mm: 297.0,
@@ -730,7 +727,7 @@ fn parse_ofd_document_xml(xml: &str, doc_dir: &str) -> ParsedOfdDoc {
     let mut outline_stack: Vec<RawOfdOutline> = Vec::new();
 
     loop {
-        match reader.read_event_into(&mut buf) {
+        match reader.read_event() {
             Ok(Event::Start(e)) => {
                 let local = String::from_utf8_lossy(e.local_name().as_ref()).to_string();
                 match local.as_str() {
@@ -805,8 +802,7 @@ fn parse_ofd_document_xml(xml: &str, doc_dir: &str) -> ParsedOfdDoc {
                 _ => {}
             },
             Ok(Event::Text(t)) => {
-                let v = t
-                    .unescape()
+                let v = yomiri_xml::unescape(&t)
                     .map(|s| s.trim().to_string())
                     .unwrap_or_default();
                 if v.is_empty() {
@@ -839,7 +835,6 @@ fn parse_ofd_document_xml(xml: &str, doc_dir: &str) -> ParsedOfdDoc {
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
-        buf.clear();
     }
     res
 }
@@ -850,16 +845,15 @@ fn parse_ofd_res(
     fonts: &mut HashMap<String, OfdFont>,
     medias: &mut HashMap<String, String>,
 ) {
-    let mut reader = Reader::from_str(xml);
-    reader.config_mut().trim_text(true);
-    let mut buf = Vec::new();
+    let mut reader = Reader::new(xml);
+    reader.trim_text(true);
     let mut base_loc = String::new();
     let mut cur_font_id: Option<String> = None;
     let mut cur_media_id: Option<String> = None;
     let mut tag = String::new();
 
     loop {
-        match reader.read_event_into(&mut buf) {
+        match reader.read_event() {
             Ok(Event::Start(e)) => {
                 let local = String::from_utf8_lossy(e.local_name().as_ref()).to_string();
                 match local.as_str() {
@@ -915,8 +909,7 @@ fn parse_ofd_res(
                 }
             }
             Ok(Event::Text(t)) => {
-                let v = t
-                    .unescape()
+                let v = yomiri_xml::unescape(&t)
                     .map(|s| s.trim().to_string())
                     .unwrap_or_default();
                 if v.is_empty() {
@@ -949,20 +942,18 @@ fn parse_ofd_res(
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
-        buf.clear();
     }
 }
 
 fn sniff_ofd_page_box(xml: &str) -> Option<(f32, f32)> {
-    let mut reader = Reader::from_str(xml);
-    reader.config_mut().trim_text(true);
-    let mut buf = Vec::new();
+    let mut reader = Reader::new(xml);
+    reader.trim_text(true);
     let mut in_pbox = false;
     loop {
-        match reader.read_event_into(&mut buf) {
+        match reader.read_event() {
             Ok(Event::Start(e)) if e.local_name().as_ref() == b"PhysicalBox" => in_pbox = true,
             Ok(Event::Text(t)) if in_pbox => {
-                if let Ok(v) = t.unescape()
+                if let Ok(v) = yomiri_xml::unescape(&t)
                     && let Some((_, _, w, h)) = parse_box4(&v)
                 {
                     return Some((w, h));
@@ -973,7 +964,6 @@ fn sniff_ofd_page_box(xml: &str) -> Option<(f32, f32)> {
             Ok(Event::Eof) | Err(_) => return None,
             _ => {}
         }
-        buf.clear();
     }
 }
 
@@ -1036,9 +1026,8 @@ struct ParsedOfdPage {
 }
 
 fn parse_ofd_page_content(xml: &str) -> ParsedOfdPage {
-    let mut reader = Reader::from_str(xml);
+    let mut reader = Reader::new(xml);
     // IMPORTANT: Do NOT trim text inside `<ofd:TextCode>`!
-    let mut buf = Vec::new();
     let mut template_refs = Vec::new();
     let mut layers: Vec<OfdLayer> = Vec::new();
     let mut cur_layer: Option<OfdLayer> = None;
@@ -1048,7 +1037,7 @@ fn parse_ofd_page_content(xml: &str) -> ParsedOfdPage {
     let mut in_abbrev = false;
 
     loop {
-        match reader.read_event_into(&mut buf) {
+        match reader.read_event() {
             Ok(Event::Start(e)) => match e.local_name().as_ref() {
                 b"Template" => {
                     if let Some(tid) = attr_local(&e, "TemplateID") {
@@ -1181,7 +1170,7 @@ fn parse_ofd_page_content(xml: &str) -> ParsedOfdPage {
                 _ => {}
             },
             Ok(Event::Text(t)) => {
-                if let Ok(s) = t.unescape() {
+                if let Ok(s) = yomiri_xml::unescape(&t) {
                     if let Some(tc) = cur_tc.as_mut() {
                         tc.text.push_str(&s);
                     } else if in_abbrev && let Some(po) = cur_path.as_mut() {
@@ -1216,7 +1205,6 @@ fn parse_ofd_page_content(xml: &str) -> ParsedOfdPage {
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
-        buf.clear();
     }
 
     ParsedOfdPage {

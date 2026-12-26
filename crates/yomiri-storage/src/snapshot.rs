@@ -9,8 +9,8 @@ use std::{
 };
 
 use chrono::Utc;
-use yomiri_models::{YomiriError, YomiriResult, SnapshotInfo};
 use rusqlite::{Connection, backup::Backup};
+use yomiri_models::{SnapshotInfo, YomiriError, YomiriResult};
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 use crate::{StorageEngine, vault::validate_safe_filename};
@@ -100,32 +100,12 @@ impl StorageEngine {
         let zip_path = self.vault().snapshots_dir().join(file_name);
         let safe_zip = self.vault().validate_child_path(&zip_path)?;
 
-        let _ = self.create_snapshot(30);
-
-        let f = File::open(&safe_zip)?;
-        let mut archive = ZipArchive::new(f)
+        let mut archive = ZipArchive::new(File::open(&safe_zip)?)
             .map_err(|e| YomiriError::ParseError(format!("Snapshot ZIP korup: {e}")))?;
-        let mut db_entry = archive.by_name("yomiri.db").map_err(|e| {
-            YomiriError::ParseError(format!("yomiri.db tidak ada di snapshot: {e}"))
-        })?;
-        let mut db_bytes = Vec::new();
-        db_entry.read_to_end(&mut db_bytes)?;
-
-        if !db_bytes.starts_with(b"SQLite format 3\0") {
-            return Err(YomiriError::ParseError(
-                "Berkas snapshot bukan database SQLite yang valid".to_string(),
-            ));
-        }
-
-        let temp_restore = self
-            .vault()
-            .cache_dir()
-            .join(format!("restore_{}.db", Utc::now().timestamp_millis()));
-        fs::write(&temp_restore, &db_bytes)?;
-
-        let result = self.replace_live_db_from_file(&temp_restore);
-        let _ = fs::remove_file(&temp_restore);
-        result
+        let (_temp, source) = self.prepare_restore(&mut archive)?;
+        drop(archive);
+        self.create_snapshot(30)?;
+        self.replace_live_db(&source)
     }
 
     pub fn delete_snapshot(&self, file_name: &str) -> YomiriResult<()> {
@@ -180,42 +160,19 @@ impl StorageEngine {
         let mut archive = ZipArchive::new(f)
             .map_err(|e| YomiriError::ParseError(format!("Backup ZIP tidak valid: {e}")))?;
 
-        let mut has_db = false;
-        for i in 0..archive.len() {
-            let entry = archive
-                .by_index(i)
-                .map_err(|e| YomiriError::ParseError(e.to_string()))?;
-            let name = entry.name();
-            if name.contains("..") || name.starts_with('/') || name.starts_with('\\') {
-                return Err(YomiriError::Unauthorized(format!(
-                    "Entri backup tidak aman: {name}"
-                )));
-            }
-            if name == "yomiri.db" {
-                has_db = true;
-            }
-        }
-        if !has_db {
-            return Err(YomiriError::ParseError(
-                "Arsip backup tidak mengandung yomiri.db".to_string(),
-            ));
-        }
-
-        let _ = self.create_snapshot(30);
-
-        let mut db_bytes = Vec::new();
+        let (_temp, source) = self.prepare_restore(&mut archive)?;
+        self.create_snapshot(30)?;
         for i in 0..archive.len() {
             let mut entry = archive
                 .by_index(i)
                 .map_err(|e| YomiriError::ParseError(e.to_string()))?;
-            let name = entry.name().to_string();
             if entry.is_dir() {
                 continue;
             }
-            if name == "yomiri.db" {
-                entry.read_to_end(&mut db_bytes)?;
-                continue;
-            }
+            let name = entry
+                .name()
+                .map_err(|e| YomiriError::ParseError(e.to_string()))?
+                .into_owned();
             let Some((dir_name, rel_path)) = name.split_once('/') else {
                 continue;
             };
@@ -230,38 +187,53 @@ impl StorageEngine {
             {
                 continue;
             }
-            let mut target = self.vault().root().join(dir_name);
-            for seg in &segments {
-                target = target.join(seg);
+            let mut parent = self
+                .vault()
+                .validate_child_path(&self.vault().root().join(dir_name))?;
+            let Some((filename, directories)) = segments.split_last() else {
+                continue;
+            };
+            for directory in directories {
+                let path = parent.join(directory);
+                if !path.try_exists()? {
+                    fs::create_dir(&path)?;
+                }
+                parent = self.vault().validate_child_path(&path)?;
             }
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            let mut buf = Vec::new();
-            entry.read_to_end(&mut buf)?;
-            fs::write(&target, &buf)?;
+            // Replace only after decompression and CRC verification, without following a destination link.
+            let mut staged = tempfile::NamedTempFile::new_in(&parent)?;
+            std::io::copy(&mut entry, &mut staged)?;
+            staged.persist(parent.join(filename)).map_err(|e| e.error)?;
         }
-
-        if !db_bytes.starts_with(b"SQLite format 3\0") {
-            return Err(YomiriError::ParseError(
-                "yomiri.db di dalam backup korup".to_string(),
-            ));
-        }
-
-        let temp_restore = self
-            .vault()
-            .cache_dir()
-            .join(format!("full_restore_{}.db", Utc::now().timestamp_millis()));
-        fs::write(&temp_restore, &db_bytes)?;
-        let res = self.replace_live_db_from_file(&temp_restore);
-        let _ = fs::remove_file(&temp_restore);
-        res
+        self.replace_live_db(&source)
     }
 
-    fn replace_live_db_from_file(&self, source_db: &Path) -> YomiriResult<()> {
-        let src_conn = Connection::open(source_db)
-            .map_err(|e| YomiriError::StorageError(format!("Gagal membuka snapshot DB: {e}")))?;
-
+    fn prepare_restore(
+        &self,
+        archive: &mut ZipArchive<File>,
+    ) -> YomiriResult<(tempfile::NamedTempFile, Connection)> {
+        crate::vault::validate_archive_entries(archive)?;
+        let mut entry = archive.by_name("yomiri.db").map_err(|e| {
+            YomiriError::ParseError(format!("Database cadangan tidak ditemukan: {e}"))
+        })?;
+        let mut magic = [0u8; 16];
+        entry.read_exact(&mut magic)?;
+        if &magic != b"SQLite format 3\0" {
+            return Err(YomiriError::ParseError(
+                "Database cadangan bukan berkas SQLite".to_owned(),
+            ));
+        }
+        let cache = self
+            .vault()
+            .validate_child_path(&self.vault().cache_dir())?;
+        let mut temp = tempfile::NamedTempFile::new_in(cache)?;
+        temp.write_all(&magic)?;
+        std::io::copy(&mut entry, &mut temp)?;
+        let src_conn =
+            Connection::open_with_flags(temp.path(), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .map_err(|e| {
+                    YomiriError::StorageError(format!("Gagal membuka snapshot DB: {e}"))
+                })?;
         let integrity: String = src_conn
             .query_row("PRAGMA integrity_check;", [], |r| r.get(0))
             .map_err(|e| {
@@ -273,9 +245,18 @@ impl StorageEngine {
             )));
         }
 
+        src_conn
+            .prepare("SELECT id, title FROM books LIMIT 0")
+            .map_err(|_| {
+                YomiriError::ParseError("Skema database cadangan tidak dikenali".to_owned())
+            })?;
+        Ok((temp, src_conn))
+    }
+
+    fn replace_live_db(&self, src_conn: &Connection) -> YomiriResult<()> {
         let mut dst_conn = self.lock_conn()?;
         {
-            let backup = Backup::new(&src_conn, &mut dst_conn).map_err(|e| {
+            let backup = Backup::new(src_conn, &mut dst_conn).map_err(|e| {
                 YomiriError::StorageError(format!("Gagal inisialisasi restore DB: {e}"))
             })?;
             backup
@@ -325,10 +306,50 @@ fn write_dir_recursive_to_zip(
 
 #[cfg(test)]
 mod tests {
-    use yomiri_models::{Book, BookFormat};
     use tempfile::tempdir;
+    use yomiri_models::{Book, BookFormat};
 
     use super::*;
+
+    #[test]
+    fn rejects_inconsistent_zip_headers_before_import() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("inconsistent.zip");
+        let mut zip = ZipWriter::new(File::create(&path).unwrap());
+        zip.start_file("books/first.epub", SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(b"contents").unwrap();
+        zip.finish().unwrap();
+        let mut bytes = fs::read(&path).unwrap();
+        let name = b"books/first.epub";
+        let pos = bytes.windows(name.len()).position(|s| s == name).unwrap();
+        bytes[pos..pos + name.len()].copy_from_slice(b"books/other.epub");
+        fs::write(&path, bytes).unwrap();
+        let mut archive = ZipArchive::new(File::open(path).unwrap()).unwrap();
+        assert!(crate::vault::validate_archive_entries(&mut archive).is_err());
+    }
+
+    #[test]
+    fn invalid_backup_never_overwrites_existing_books() {
+        let dir = tempdir().unwrap();
+        let storage = StorageEngine::open_in_vault(dir.path()).unwrap();
+        let book = storage.vault().books_dir().join("keep.epub");
+        fs::write(&book, b"original").unwrap();
+        let path = dir.path().join("invalid.zip");
+        for database in [b"not a database".as_slice(), b"SQLite format 3\0broken"] {
+            let mut zip = ZipWriter::new(File::create(&path).unwrap());
+            zip.start_file("books/keep.epub", SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(b"replacement").unwrap();
+            zip.start_file("yomiri.db", SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(database).unwrap();
+            zip.finish().unwrap();
+            assert!(storage.restore_full_vault_backup(&path).is_err());
+            assert_eq!(fs::read(&book).unwrap(), b"original");
+            assert!(storage.list_snapshots().unwrap().is_empty());
+        }
+    }
 
     #[test]
     fn creates_rotates_and_restores_wal_safe_snapshots_and_full_backup_with_fonts() {

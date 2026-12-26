@@ -27,9 +27,7 @@ impl PgDatabase {
             .max_connections(8)
             .acquire_timeout(Duration::from_secs(5))
             .connect_lazy(trimmed)
-            .map_err(|err| {
-                AppError::internal(format!("Konfigurasi URL PostgreSQL tidak valid: {err}"))
-            })?;
+            .map_err(|_| AppError::internal("Konfigurasi URL PostgreSQL tidak valid"))?;
 
         Ok(Self { pool: Some(pool) })
     }

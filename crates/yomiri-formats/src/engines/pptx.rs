@@ -12,9 +12,9 @@
 use std::{collections::HashMap, fs::File, io::Read, path::Path, sync::Mutex};
 
 use yomiri_models::{
-    BookFormat, BookMetadata, YomiriError, YomiriResult, LayoutMode, SectionInfo, TocNode,
+    BookFormat, BookMetadata, LayoutMode, SectionInfo, TocNode, YomiriError, YomiriResult,
 };
-use quick_xml::{
+use yomiri_xml::{
     Reader,
     events::{BytesStart, Event},
 };
@@ -363,9 +363,10 @@ fn find_entry_ci(archive: &mut ZipArchive<File>, target: &str) -> Option<String>
     let want = target.trim_start_matches('/').to_ascii_lowercase();
     for i in 0..archive.len() {
         if let Ok(e) = archive.by_index(i)
-            && e.name().trim_start_matches('/').to_ascii_lowercase() == want
+            && let Ok(name) = e.name()
+            && name.trim_start_matches('/').to_ascii_lowercase() == want
         {
-            return Some(e.name().to_string());
+            return Some(name.into_owned());
         }
     }
     None
@@ -374,7 +375,7 @@ fn find_entry_ci(archive: &mut ZipArchive<File>, target: &str) -> Option<String>
 fn read_zip_bytes_ci(archive: &mut ZipArchive<File>, path: &str) -> YomiriResult<Vec<u8>> {
     let clean = path.trim_start_matches('/');
     if let Ok(mut e) = archive.by_name(clean) {
-        let mut buf = Vec::with_capacity(usize::try_from(e.size()).unwrap_or(0));
+        let mut buf = Vec::with_capacity(e.size().min(64 * 1024) as usize);
         e.read_to_end(&mut buf)?;
         return Ok(buf);
     }
@@ -386,7 +387,7 @@ fn read_zip_bytes_ci(archive: &mut ZipArchive<File>, path: &str) -> YomiriResult
     let mut e = archive
         .by_name(&real)
         .map_err(|err| YomiriError::NotFound(err.to_string()))?;
-    let mut buf = Vec::with_capacity(usize::try_from(e.size()).unwrap_or(0));
+    let mut buf = Vec::with_capacity(e.size().min(64 * 1024) as usize);
     e.read_to_end(&mut buf)?;
     Ok(buf)
 }
@@ -402,7 +403,7 @@ fn attr_local(e: &BytesStart<'_>, name: &str) -> Option<String> {
             .local_name()
             .as_ref()
             .eq_ignore_ascii_case(name.as_bytes())
-            && let Ok(v) = a.unescape_value()
+            && let Ok(v) = a.normalized_value(yomiri_xml::XmlVersion::Implicit1_0)
         {
             return Some(v.into_owned());
         }
@@ -411,11 +412,10 @@ fn attr_local(e: &BytesStart<'_>, name: &str) -> Option<String> {
 }
 
 fn parse_rels(xml: &str, base_dir: &str) -> Vec<(String, String, String)> {
-    let mut reader = Reader::from_str(xml);
-    let mut buf = Vec::new();
+    let mut reader = Reader::new(xml);
     let mut out = Vec::new();
     loop {
-        match reader.read_event_into(&mut buf) {
+        match reader.read_event() {
             Ok(Event::Start(e) | Event::Empty(e)) if e.local_name().as_ref() == b"Relationship" => {
                 let id = attr_local(&e, "Id").unwrap_or_default();
                 let ty = attr_local(&e, "Type").unwrap_or_default();
@@ -432,25 +432,22 @@ fn parse_rels(xml: &str, base_dir: &str) -> Vec<(String, String, String)> {
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
-        buf.clear();
     }
     out
 }
 
 fn parse_pptx_core_props(xml: &str, meta: &mut BookMetadata) {
-    let mut reader = Reader::from_str(xml);
-    reader.config_mut().trim_text(true);
-    let mut buf = Vec::new();
+    let mut reader = Reader::new(xml);
+    reader.trim_text(true);
     let mut tag = String::new();
     loop {
-        match reader.read_event_into(&mut buf) {
+        match reader.read_event() {
             Ok(Event::Start(e)) => {
                 tag = String::from_utf8_lossy(e.local_name().as_ref()).to_ascii_lowercase();
             }
             Ok(Event::End(_)) => tag.clear(),
             Ok(Event::Text(t)) => {
-                let v = t
-                    .unescape()
+                let v = yomiri_xml::unescape(&t)
                     .map(|s| s.trim().to_string())
                     .unwrap_or_default();
                 if v.is_empty() {
@@ -467,19 +464,17 @@ fn parse_pptx_core_props(xml: &str, meta: &mut BookMetadata) {
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
-        buf.clear();
     }
 }
 
 fn parse_presentation_xml(xml: &str) -> (f32, f32, Vec<String>) {
-    let mut reader = Reader::from_str(xml);
-    let mut buf = Vec::new();
+    let mut reader = Reader::new(xml);
     let mut w_px = 960.0f32;
     let mut h_px = 540.0f32;
     let mut rids = Vec::new();
 
     loop {
-        match reader.read_event_into(&mut buf) {
+        match reader.read_event() {
             Ok(Event::Start(e) | Event::Empty(e)) => match e.local_name().as_ref() {
                 b"sldSz" => {
                     if let (Some(cx), Some(cy)) = (
@@ -500,7 +495,8 @@ fn parse_presentation_xml(xml: &str) -> (f32, f32, Vec<String>) {
                     } else {
                         for a in e.attributes().flatten() {
                             if a.key.as_ref().ends_with(b":id")
-                                && let Ok(v) = a.unescape_value()
+                                && let Ok(v) =
+                                    a.normalized_value(yomiri_xml::XmlVersion::Implicit1_0)
                             {
                                 rids.push(v.into_owned());
                                 break;
@@ -513,20 +509,18 @@ fn parse_presentation_xml(xml: &str) -> (f32, f32, Vec<String>) {
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
-        buf.clear();
     }
     (w_px, h_px, rids)
 }
 
 fn parse_theme_colors(xml: &str) -> HashMap<String, String> {
-    let mut reader = Reader::from_str(xml);
-    let mut buf = Vec::new();
+    let mut reader = Reader::new(xml);
     let mut colors = HashMap::new();
     let mut in_scheme = false;
     let mut slot = String::new();
 
     loop {
-        match reader.read_event_into(&mut buf) {
+        match reader.read_event() {
             Ok(Event::Start(e)) => {
                 let local = String::from_utf8_lossy(e.local_name().as_ref()).to_string();
                 if local == "clrScheme" {
@@ -554,7 +548,6 @@ fn parse_theme_colors(xml: &str) -> HashMap<String, String> {
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
-        buf.clear();
     }
     // Common alias mappings
     if let Some(c) = colors.get("lt1").cloned() {
@@ -573,15 +566,14 @@ fn parse_theme_colors(xml: &str) -> HashMap<String, String> {
 }
 
 fn sniff_slide_title(xml: &str) -> Option<String> {
-    let mut reader = Reader::from_str(xml);
-    let mut buf = Vec::new();
+    let mut reader = Reader::new(xml);
     let mut in_sp = false;
     let mut is_title_ph = false;
     let mut in_t = false;
     let mut title = String::new();
 
     loop {
-        match reader.read_event_into(&mut buf) {
+        match reader.read_event() {
             Ok(Event::Start(e)) => match e.local_name().as_ref() {
                 b"sp" => {
                     in_sp = true;
@@ -598,7 +590,7 @@ fn sniff_slide_title(xml: &str) -> Option<String> {
                 }
             }
             Ok(Event::Text(t)) if in_t => {
-                if let Ok(s) = t.unescape() {
+                if let Ok(s) = yomiri_xml::unescape(&t) {
                     title.push_str(&s);
                 }
             }
@@ -615,14 +607,12 @@ fn sniff_slide_title(xml: &str) -> Option<String> {
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
-        buf.clear();
     }
     None
 }
 
 fn parse_layout_placeholders(xml: &str) -> HashMap<String, (f32, f32, f32, f32)> {
-    let mut reader = Reader::from_str(xml);
-    let mut buf = Vec::new();
+    let mut reader = Reader::new(xml);
     let mut map = HashMap::new();
     let mut in_sp = false;
     let mut ph_key: Option<String> = None;
@@ -630,7 +620,7 @@ fn parse_layout_placeholders(xml: &str) -> HashMap<String, (f32, f32, f32, f32)>
     let mut ext = (0.0f32, 0.0f32);
 
     loop {
-        match reader.read_event_into(&mut buf) {
+        match reader.read_event() {
             Ok(Event::Start(e)) if e.local_name().as_ref() == b"sp" => {
                 in_sp = true;
                 ph_key = None;
@@ -681,14 +671,12 @@ fn parse_layout_placeholders(xml: &str) -> HashMap<String, (f32, f32, f32, f32)>
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
-        buf.clear();
     }
     map
 }
 
 fn extract_notes_slide_text(xml: &str) -> Option<String> {
-    let mut reader = Reader::from_str(xml);
-    let mut buf = Vec::new();
+    let mut reader = Reader::new(xml);
     let mut in_sp = false;
     let mut is_body_ph = false;
     let mut in_t = false;
@@ -696,7 +684,7 @@ fn extract_notes_slide_text(xml: &str) -> Option<String> {
     let mut cur_line = String::new();
 
     loop {
-        match reader.read_event_into(&mut buf) {
+        match reader.read_event() {
             Ok(Event::Start(e)) => match e.local_name().as_ref() {
                 b"sp" => {
                     in_sp = true;
@@ -712,7 +700,7 @@ fn extract_notes_slide_text(xml: &str) -> Option<String> {
                 }
             }
             Ok(Event::Text(t)) if in_t => {
-                if let Ok(s) = t.unescape() {
+                if let Ok(s) = yomiri_xml::unescape(&t) {
                     cur_line.push_str(&s);
                 }
             }
@@ -734,7 +722,6 @@ fn extract_notes_slide_text(xml: &str) -> Option<String> {
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
-        buf.clear();
     }
 
     if lines.is_empty() {
@@ -784,8 +771,7 @@ fn parse_slide_xml(
     slide_h: f32,
     archive: &mut ZipArchive<File>,
 ) -> SlideData {
-    let mut reader = Reader::from_str(xml);
-    let mut buf = Vec::new();
+    let mut reader = Reader::new(xml);
     let mut slide = SlideData::default();
     if let Some(bg) = theme.get("bg1") {
         slide.background_color = bg.clone();
@@ -818,11 +804,10 @@ fn parse_slide_xml(
     let mut cur_tc: Option<SlideTableCell> = None;
 
     loop {
-        match reader.read_event_into(&mut buf) {
+        match reader.read_event() {
             Ok(Event::Start(e)) => {
                 if skip_depth > 0 {
                     skip_depth += 1;
-                    buf.clear();
                     continue;
                 }
                 let local = e.local_name();
@@ -946,7 +931,6 @@ fn parse_slide_xml(
             }
             Ok(Event::Empty(e)) => {
                 if skip_depth > 0 {
-                    buf.clear();
                     continue;
                 }
                 let local = e.local_name();
@@ -1075,7 +1059,7 @@ fn parse_slide_xml(
                 }
             }
             Ok(Event::Text(t)) if skip_depth == 0 && in_t => {
-                if let Ok(s) = t.unescape() {
+                if let Ok(s) = yomiri_xml::unescape(&t) {
                     if let Some(r) = cur_run.as_mut() {
                         r.text.push_str(&s);
                     } else if let Some(tc) = cur_tc.as_mut() {
@@ -1086,7 +1070,6 @@ fn parse_slide_xml(
             Ok(Event::End(e)) => {
                 if skip_depth > 0 {
                     skip_depth -= 1;
-                    buf.clear();
                     continue;
                 }
                 match e.local_name().as_ref() {
@@ -1219,7 +1202,6 @@ fn parse_slide_xml(
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
-        buf.clear();
     }
     slide
 }
