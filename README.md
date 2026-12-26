@@ -19,7 +19,7 @@
 
 # Yomiri
 
-Yomiri is a local-first e-book reader for **Windows and Android**. Open a book,
+Yomiri is a local e-book reader for **Windows and Android**. Open a book,
 mark a passage, and pick up where you left off. Your library, reading history,
 and notes stay on your device unless you choose to sync or export them.
 You can read offline without an account.
