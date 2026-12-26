@@ -211,10 +211,10 @@ Konsistensi bentuk di **Quiet Ivory** mengikuti tingkat kedekatan dan ukuran ele
 
 ### 6.1 Identitas Logo & Pustaka Utama (`BrandMark.tsx` + `App.tsx` + `BookCard.tsx` + `EmptyCover.tsx`)
 
-- **Identitas Logo Resmi (Wavy Cord)**:
-  - Sumber aset resmi tersimpan di `apps/ui/src/assets/brand/` (`yomiri-mark-light.svg`, `yomiri-mark-dark.svg`). Favicon dan README memakai kedua SVG ini sesuai tema sistem.
-  - Komponen **`<BrandMark />`** (`apps/ui/src/components/brand/BrandMark.tsx`) otomatis memilih varian **Light** (`#141212` + `#FAE7C9`) pada *Paper Light* & *Warm Sepia*, dan varian **Dark** (dengan kontur luar `#FAE7C9`) pada *Obsidian Dark*.
-  - **Ikon Aplikasi OS (Desktop, macOS, iOS, Android)**: Squircle gading hangat (`#F6F1E6`) dengan garis tepi lembut `#D9D0BE` dan emblem terpusat agar tampil tenang dan kontras di taskbar maupun launcher terang maupun gelap.
+- **Identitas Logo Resmi (Yomiri Stamp)**
+  - Gunakan SVG asli berukuran 280 × 280 di `apps/ui/src/assets/brand/`. Pertahankan kemiringan, tepi bergerigi dan bidang merah jingga pada prangko. Warna ini khusus untuk logo.
+  - Komponen **`<BrandMark />`** dan kartu kutipan memakai `yomiri-mark-light.svg` untuk latar terang atau sepia dan `yomiri-mark-dark.svg` untuk latar gelap. Favicon mengikuti tema sistem.
+  - Ikon sistem menggunakan stamp terang. Foreground adaptif Android memiliki ruang untuk masker peluncur. Logo email memakai latar gading yang menyatu dengan PNG agar warnanya terjaga pada mode gelap otomatis.
   - Jalankan `node apps/ui/scripts/generate-icons.mjs` dari akar proyek setelah mengganti SVG Light atau membuat ulang proyek Android. Skrip memakai CLI Tauri dari dependensi UI dan memperbarui `apps/desktop/icons/` serta ikon peluncur di `apps/desktop/gen/android/` jika tersedia.
   - **Titik Tampil**: Layar Intro Pembuka (`SplashIntro.tsx`, `<BrandMark />` polos berukuran besar `136px` langsung di atas kanvas tanpa kotak/latar + wordmark `Yomiri` `34px` + tagline *"Your books. Your quiet place."* + bar progres tipis `2px`, tampil `~1.15s` sambil memuat pustaka lalu memudar halus), Header Desktop (`28px` + wordmark `Yomiri` serif italic), Header & Drawer Mobile (`26px` + wordmark), Layar Kunci Aplikasi (`56px` polos), serta tanda tangan Kartu Kutipan.
 - **Header**: Toggle sidebar (`38px`), `<BrandMark />` + wordmark `Yomiri` serif italic (`25px`), pil tab buku terbuka (`Pustaka` + judul buku ringkas), search pill di tengah (`max-w-[420px]`), tombol status & pemicu **Sinkronisasi** (`RefreshCw`/`Cloud` dengan titik status semantik `--hr-green` / `--hr-amber` bila perlu masuk ulang), tombol cepat **Kunci Aplikasi** (saat kunci aktif), dan ikon `Urutkan`, `Palet Perintah`, `Tema` + tombol split-pill `Impor` di kanan.

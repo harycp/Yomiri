@@ -1,0 +1,42 @@
+name: Feature request
+description: Suggest an improvement to reading, study, sync, or self-hosting.
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the [roadmap](https://github.com/harycp/Yomiri/blob/master/ROADMAP.md)
+        and existing issues for similar ideas.
+  - type: textarea
+    id: need
+    attributes:
+      label: What are you trying to do?
+      description: Describe a specific moment where the current workflow gets in your way.
+      placeholder: I switch between my phone and laptop while studying a scanned textbook…
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Where would you use this?
+      multiple: true
+      options:
+        - Windows
+        - Android
+        - Self-hosted Gateway
+        - Other desktop build
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would a good result look like?
+      description: Mention relevant book formats, offline requirements, or accessibility needs.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: How do you handle this today?
+      description: Include workarounds or other ideas you have considered.
