@@ -1,5 +1,5 @@
 name: Bug report
-description: Report a reproducible issue with reading, sync, or the Gateway.
+description: Report a reproducible issue with reading, personal sync, updates, or backup recovery.
 title: "[Bug] "
 labels: ["bug"]
 body:
@@ -25,7 +25,7 @@ body:
       options:
         - Windows
         - Android
-        - Self-hosted Gateway
+        - Local backups and optional integrations
         - Other desktop build
     validations:
       required: true

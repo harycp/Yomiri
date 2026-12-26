@@ -5,11 +5,11 @@
 use std::{fs, path::PathBuf};
 
 use chrono::Utc;
-use yomiri_models::{
-    AppLockConfig, YomiriError, YomiriResult, IntegrationsConfig, KoreaderConfig, LocalDictionary,
-    OpdsCatalog,
-};
 use rusqlite::{OptionalExtension, params};
+use yomiri_models::{
+    AppLockConfig, IntegrationsConfig, KoreaderConfig, LocalDictionary, OpdsCatalog, YomiriError,
+    YomiriResult,
+};
 
 use crate::{StorageEngine, parse_dt, vault::validate_safe_filename};
 
@@ -176,6 +176,46 @@ impl StorageEngine {
         self.set_kv_json(KEY_APP_LOCK_CONFIG, config)
     }
 
+    pub fn record_download(&self, book_id: &str, source: &str) -> YomiriResult<()> {
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction().map_err(history_error)?;
+        tx.execute(
+            "INSERT OR REPLACE INTO kv_settings(key,value_json,updated_at) VALUES (?1,?2,?3)",
+            params![
+                format!("download:{book_id}"),
+                serde_json::to_string(source)?,
+                Utc::now().to_rfc3339()
+            ],
+        )
+        .map_err(history_error)?;
+        tx.execute("DELETE FROM kv_settings WHERE key IN (SELECT key FROM kv_settings WHERE key GLOB 'download:*' ORDER BY updated_at DESC LIMIT -1 OFFSET 50)",[]).map_err(history_error)?;
+        tx.commit().map_err(history_error)?;
+        Ok(())
+    }
+
+    pub fn download_history(&self) -> YomiriResult<Vec<yomiri_models::CatalogDownload>> {
+        let conn = self.lock_conn()?;
+        let mut statement=conn.prepare("SELECT b.id,b.title,k.value_json,k.updated_at FROM kv_settings k JOIN books b ON b.id=substr(k.key,10) WHERE k.key GLOB 'download:*' AND b.deleted_at IS NULL ORDER BY k.updated_at DESC LIMIT 50").map_err(history_error)?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok(yomiri_models::CatalogDownload {
+                    book_id: row.get(0)?,
+                    title: row.get(1)?,
+                    source: serde_json::from_str(&row.get::<_, String>(2)?).unwrap_or_default(),
+                    downloaded_at: row.get(3)?,
+                })
+            })
+            .map_err(history_error)?;
+        rows.collect::<Result<_, _>>().map_err(history_error)
+    }
+
+    pub fn clear_download_history(&self) -> YomiriResult<()> {
+        self.lock_conn()?
+            .execute("DELETE FROM kv_settings WHERE key GLOB 'download:*'", [])
+            .map_err(history_error)?;
+        Ok(())
+    }
+
     fn get_kv_json<T: serde::de::DeserializeOwned>(&self, key: &str) -> YomiriResult<Option<T>> {
         let conn = self.lock_conn()?;
         let raw: Option<String> = conn
@@ -211,6 +251,10 @@ impl StorageEngine {
     }
 }
 
+fn history_error(e: rusqlite::Error) -> YomiriError {
+    YomiriError::StorageError(e.to_string())
+}
+
 fn map_dict_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<LocalDictionary> {
     let companions_json: String = row.get(5)?;
     let companion_files: Vec<String> = serde_json::from_str(&companions_json).unwrap_or_default();
@@ -227,4 +271,30 @@ fn map_dict_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<LocalDictionary> {
         created_at: parse_dt(row.get::<_, String>(9)?),
         updated_at: parse_dt(row.get::<_, String>(10)?),
     })
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+    #[test]
+    fn catalog_history_deduplicates_and_clears_without_removing_books() {
+        let root = tempfile::tempdir().unwrap();
+        let storage = StorageEngine::open_in_vault(root.path()).unwrap();
+        let book = yomiri_models::Book::new(
+            "Cerita",
+            "Penulis",
+            "example",
+            yomiri_models::BookFormat::Epub,
+        );
+        storage.upsert_book(&book).unwrap();
+        for source in ["A", "B"] {
+            storage.record_download(&book.id, source).unwrap();
+        }
+        let recent = storage.download_history().unwrap();
+        assert_eq!(recent.len(), 1);
+        assert_eq!(recent[0].source, "B");
+        storage.clear_download_history().unwrap();
+        assert!(storage.download_history().unwrap().is_empty());
+        assert!(storage.get_book(&book.id).unwrap().is_some());
+    }
 }

@@ -34,6 +34,10 @@ impl DictSessionPool {
         }
     }
 
+    pub fn clear(&self) {
+        if let Ok(mut cache) = self.cache.lock() { cache.clear(); }
+    }
+
     pub fn get_or_open(
         &self,
         storage: &StorageEngine,

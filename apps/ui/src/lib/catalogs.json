@@ -1,0 +1,68 @@
+[
+  {
+    "name": "Wikisumber Indonesia",
+    "url": "https://id.wikisource.org/w/api.php",
+    "category": "Bahasa Indonesia",
+    "desc": "Telusuri hikayat, cerita rakyat, dan naskah berbahasa Indonesia. Unduh halaman sebagai EPUB."
+  },
+  {
+    "name": "Project Gutenberg",
+    "url": "https://www.gutenberg.org/ebooks.opds/",
+    "category": "Klasik dunia",
+    "desc": "Novel, puisi, dan karya rujukan dari koleksi domain publik AS."
+  },
+  {
+    "name": "Wikisource",
+    "url": "https://ws-export.wmcloud.org/opds/en/Ready_for_export.xml",
+    "category": "Bahasa Inggris",
+    "desc": "Teks hasil transkripsi komunitas yang siap diekspor."
+  },
+  {
+    "name": "Unglue.it",
+    "url": "https://unglue.it/api/opds/",
+    "category": "Lintas disiplin",
+    "desc": "Buku berlisensi terbuka, dari fiksi hingga sains dan teknologi."
+  },
+  {
+    "name": "ManyBooks",
+    "url": "https://manybooks.net/opds",
+    "category": "Fiksi",
+    "desc": "Temukan bacaan menurut genre dan penulis. Sebagian judul memerlukan akun."
+  },
+  {
+    "name": "Wolne Lektury",
+    "url": "https://wolnelektury.pl/opds/",
+    "category": "Bahasa Polandia",
+    "desc": "Karya sastra, puisi, dan bacaan pendidikan."
+  },
+  {
+    "name": "Bibliothèque numérique romande",
+    "url": "https://ebooks-bnr.com/opds/",
+    "category": "Bahasa Prancis",
+    "desc": "Sastra Swiss dan karya berbahasa Prancis."
+  },
+  {
+    "name": "The Anarchist Library",
+    "url": "https://theanarchistlibrary.org/opds",
+    "category": "Esai & sejarah",
+    "desc": "Arsip pemikiran politik dan sejarah sosial."
+  },
+  {
+    "name": "Wikisource Bengali",
+    "url": "https://ws-export.wmcloud.org/opds/bn/%e0%a6%aa%e0%a6%be%e0%a6%a0%e0%a6%95%e0%a7%87%e0%a6%b0_%e0%a6%9c%e0%a6%a8%e0%a7%8d%e0%a6%af_%e0%a6%aa%e0%a7%8d%e0%a6%b0%e0%a6%b8%e0%a7%8d%e0%a6%a4%e0%a7%81%e0%a6%a4.xml",
+    "category": "Bahasa Bengali",
+    "desc": "Koleksi sastra dan naskah Bengali yang siap dibaca."
+  },
+  {
+    "name": "Wikisource Telugu",
+    "url": "https://ws-export.wmcloud.org/opds/te/%e0%b0%a6%e0%b0%bf%e0%b0%82%e0%b0%aa%e0%b1%81%e0%b0%95%e0%b1%8a%e0%b0%a8%e0%b0%a6%e0%b0%97%e0%b0%bf%e0%b0%a8_%e0%b0%aa%e0%b1%81%e0%b0%b8%e0%b1%8d%e0%b0%a4%e0%b0%95%e0%b0%be%e0%b0%b2%e0%b1%81.xml",
+    "category": "Bahasa Telugu",
+    "desc": "Buku dan naskah Telugu yang tersedia dalam beberapa format."
+  },
+  {
+    "name": "Wikisource Punjabi",
+    "url": "https://ws-export.wmcloud.org/opds/pa/%e0%a8%b8%e0%a9%b0%e0%a8%aa%e0%a9%82%e0%a8%b0%e0%a8%a8_%e0%a8%95%e0%a8%bf%e0%a8%a4%e0%a8%be%e0%a8%ac%e0%a8%be%e0%a8%82.xml",
+    "category": "Bahasa Punjabi",
+    "desc": "Pilihan buku lengkap dalam aksara Gurmukhi."
+  }
+]

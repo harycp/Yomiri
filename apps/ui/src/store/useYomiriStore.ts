@@ -1,9 +1,7 @@
 import { create } from "zustand";
 import {
-  type AiProviderPreset,
   type AppInfo,
   type AppTheme,
-  type AuthSessionStatus,
   type Book,
   type CustomFont,
   DEFAULT_USER_SETTINGS,
@@ -22,7 +20,6 @@ import {
   deleteShelf,
   exportBookHdz,
   getAppInfo,
-  getAuthStatus,
   getSettings,
   getSyncConfig,
   importBookPaths,
@@ -30,7 +27,6 @@ import {
   listBooks,
   listCustomFonts,
   listDeletedBooks,
-  listFreeAiPresets,
   listShelfBooks,
   listShelves,
   markBookStatus,
@@ -119,15 +115,13 @@ interface YomiriState {
   shelfBooks: Book[];
   shelves: Shelf[];
   progressByBookId: Record<string, ReadingProgress>;
-  aiPresets: AiProviderPreset[];
   openTabs: OpenBookTab[];
   activeTabId: string; // "library" or bookId
   loading: boolean;
   importing: boolean;
   statusMessage: string | null;
 
-  // Phase 3 Cloud, Sync & Modal state
-  authStatus: AuthSessionStatus | null;
+  // Personal sync & Modal state
   syncConfigView: SyncConfigView | null;
   syncing: boolean;
   lastSyncReport: SyncReport | null;
@@ -152,9 +146,8 @@ interface YomiriState {
   setActiveTab: (tabId: string) => void;
   setStatusMessage: (msg: string | null) => void;
 
-  setAuthStatus: (status: AuthSessionStatus | null) => void;
   setSyncConfigView: (view: SyncConfigView | null) => void;
-  refreshCloudState: () => Promise<void>;
+  refreshStorageState: () => Promise<void>;
   runSyncNow: () => Promise<SyncReport | null>;
   handleSyncEvent: (payload: SyncEventPayload) => Promise<void>;
   setMetadataModalBook: (book: Book | null) => void;
@@ -233,14 +226,12 @@ export const useYomiriStore = create<YomiriState>((set, get) => ({
   shelfBooks: [],
   shelves: [],
   progressByBookId: {},
-  aiPresets: [],
   openTabs: [],
   activeTabId: "library",
   loading: false,
   importing: false,
   statusMessage: null,
 
-  authStatus: null,
   syncConfigView: null,
   syncing: false,
   lastSyncReport: null,
@@ -248,18 +239,13 @@ export const useYomiriStore = create<YomiriState>((set, get) => ({
   kindleModalBook: null,
 
   setStatusMessage: (statusMessage) => set({ statusMessage }),
-  setAuthStatus: (authStatus) => set({ authStatus }),
   setSyncConfigView: (syncConfigView) => set({ syncConfigView }),
   setMetadataModalBook: (metadataModalBook) => set({ metadataModalBook }),
   setKindleModalBook: (kindleModalBook) => set({ kindleModalBook }),
 
-  refreshCloudState: async () => {
+  refreshStorageState: async () => {
     try {
-      const [authStatus, syncConfigView] = await Promise.all([
-        getAuthStatus(),
-        getSyncConfig(),
-      ]);
-      set({ authStatus, syncConfigView });
+      set({ syncConfigView: await getSyncConfig() });
     } catch {
       /* offline or unavailable */
     }
@@ -271,11 +257,11 @@ export const useYomiriStore = create<YomiriState>((set, get) => ({
     try {
       const report = await syncNow();
       set({ lastSyncReport: report, statusMessage: report.status_message });
-      await Promise.all([get().refreshCloudState(), get().refreshLibrary()]);
+      await Promise.all([get().refreshStorageState(), get().refreshLibrary()]);
       return report;
     } catch (err) {
       set({ statusMessage: `Sinkronisasi gagal: ${String(err)}` });
-      await get().refreshCloudState();
+      await get().refreshStorageState();
       return null;
     } finally {
       set({ syncing: false });
@@ -286,7 +272,7 @@ export const useYomiriStore = create<YomiriState>((set, get) => ({
     if (payload.report) {
       set({ lastSyncReport: payload.report });
     }
-    await get().refreshCloudState();
+    await get().refreshStorageState();
     if (
       payload.report &&
       (payload.report.pulled_records > 0 || payload.report.downloaded_files > 0)
@@ -440,9 +426,7 @@ export const useYomiriStore = create<YomiriState>((set, get) => ({
         shelves,
         progressList,
         loadedSettings,
-        aiPresets,
         customFonts,
-        authStatus,
         syncConfigView,
       ] = await Promise.all([
         getAppInfo(),
@@ -451,9 +435,7 @@ export const useYomiriStore = create<YomiriState>((set, get) => ({
         listShelves(),
         listAllProgress(),
         getSettings(),
-        listFreeAiPresets(),
         listCustomFonts(),
-        getAuthStatus().catch(() => null),
         getSyncConfig().catch(() => null),
       ]);
       const theme = normalizeTheme(loadedSettings.theme);
@@ -466,9 +448,7 @@ export const useYomiriStore = create<YomiriState>((set, get) => ({
         progressByBookId: indexProgress(progressList),
         settings: { ...loadedSettings, theme },
         theme,
-        aiPresets,
         customFonts,
-        authStatus,
         syncConfigView,
         loading: false,
       });

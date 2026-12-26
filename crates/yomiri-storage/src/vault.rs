@@ -85,6 +85,45 @@ impl LocalVault {
         Ok(canonical_candidate)
     }
 
+    /// Resolve a sync destination before writing any bytes from a personal store.
+    pub fn sync_target(
+        &self,
+        book_id: &str,
+        extension: &str,
+        cover: bool,
+    ) -> YomiriResult<PathBuf> {
+        validate_safe_id(book_id)?;
+        if extension.is_empty()
+            || extension.len() > 16
+            || !extension.bytes().all(|c| c.is_ascii_alphanumeric())
+        {
+            return Err(YomiriError::ValidationError(
+                "Ekstensi berkas tidak valid".into(),
+            ));
+        }
+        let dir = if cover {
+            self.covers_dir()
+        } else {
+            self.books_dir()
+        };
+        let safe_dir = self.validate_child_path(&dir)?;
+        let path = safe_dir.join(format!("{book_id}.{extension}"));
+        match path.symlink_metadata() {
+            Ok(metadata) if metadata.is_file() && !metadata.is_symlink() => {
+                let safe = self.validate_child_path(&path)?;
+                if safe.parent() == Some(safe_dir.as_path()) {
+                    return Ok(safe);
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(path),
+            Err(err) => return Err(err.into()),
+            _ => {}
+        }
+        Err(YomiriError::Unauthorized(
+            "Lokasi sinkronisasi tidak aman".into(),
+        ))
+    }
+
     /// Copies a source book file into `vault/books/<book_id>.<ext>` and validates containment.
     pub fn import_book_file(
         &self,

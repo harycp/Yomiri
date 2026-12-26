@@ -3,7 +3,9 @@
 mod dict_session;
 mod ecosystem;
 mod keyring_vault;
+mod permissions;
 mod protocol;
+use permissions::{Feature, Permissions};
 mod session;
 mod sync_manager;
 
@@ -16,30 +18,25 @@ use std::{
 use base64::Engine as _;
 use chrono::Utc;
 use directories::ProjectDirs;
-use yomiri_formats::{BookSearchMatch, SectionPayload, md5_bytes_hex, render_note_content_safe};
-use yomiri_models::{
-    AnkiExportReport, AppLockMode, AppLockStatus, AuthSessionStatus, Book, BookStyleOverride,
-    Bookmark, ConnectionTestResult, CustomFont, DictionaryLookupResult, HdzInspectReport,
-    ImportReport, IntegrationsConfig, IntegrationsConfigView, KoreaderConfig, KoreaderConfigView,
-    KoreaderSyncReport, LocalDictionary, LoginPayload, LogoutPayload, MetadataCandidate,
-    MetadataSearchQuery, Note, NoteContentFormat, NoteFilter, ObsidianExportReport,
-    OcrCapabilities, OcrPageResult, OpdsCatalogView, OpdsFeed, PdfInkPage, ReadingProgress,
-    ReadingStatsSummary, RegisterPayload, ResetPasswordPayload, SendOtpPayload,
-    SendToKindlePayload, SendToKindleResult, Shelf, SnapshotInfo, SyncConfig, SyncConfigView,
-    SyncProviderKind, SyncReport, TextRule, UpdateCheckResult, UserDevice, UserSettings,
-    VerifyOtpPayload, VocabQuery, VocabWord, VocabWordWithBook,
-};
-use yomiri_services::{
-    AiProviderPreset, ApiGatewayConfig, YomiriApiClient, MetadataLookupRequest,
-    default_free_ai_presets, download_verified_cover_bytes, ocr as local_ocr,
-    search_metadata_direct,
-};
-use yomiri_storage::{HdzConflictPolicy, StorageEngine};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 use tauri_plugin_fs::{FsExt, OpenOptions as FsOpenOptions};
 use uuid::Uuid;
+use yomiri_formats::{BookSearchMatch, SectionPayload, md5_bytes_hex, render_note_content_safe};
+use yomiri_models::{
+    AnkiExportReport, AppLockMode, AppLockStatus, Book, BookStyleOverride, Bookmark,
+    ConnectionTestResult, CustomFont, DictionaryLookupResult, HdzInspectReport, ImportReport,
+    IntegrationsConfig, IntegrationsConfigView, KoreaderConfig, KoreaderConfigView,
+    KoreaderSyncReport, LocalDictionary, MetadataCandidate, MetadataSearchQuery, Note,
+    NoteContentFormat, NoteFilter, ObsidianExportReport, OcrCapabilities, OcrPageResult,
+    OpdsCatalogView, OpdsFeed, PdfInkPage, ReadingProgress, ReadingStatsSummary,
+    SendToKindlePayload, SendToKindleResult, Shelf, SnapshotInfo, SyncConfig, SyncConfigView,
+    SyncProviderKind, SyncReport, TextRule, UpdateCheckResult, UserSettings, VocabQuery, VocabWord,
+    VocabWordWithBook,
+};
+use yomiri_services::{download_verified_cover_bytes, ocr as local_ocr, search_metadata_direct};
+use yomiri_storage::{HdzConflictPolicy, StorageEngine};
 
 use crate::{
     dict_session::{DictSessionPool, import_local_dictionary, lookup_across_dictionaries},
@@ -68,6 +65,74 @@ pub struct AppInfo {
     pub vault_path: String,
     pub protocol_origin: String,
     pub engine: String,
+}
+
+#[derive(Serialize)]
+struct StorageReport {
+    sizes: std::collections::BTreeMap<&'static str, u64>,
+    total: usize,
+    missing: Vec<String>,
+}
+
+#[tauri::command]
+async fn storage_report(state: State<'_, AppState>) -> Result<StorageReport, String> {
+    let storage = Arc::clone(&state.storage);
+    tauri::async_runtime::spawn_blocking(move || {
+        let vault = storage.vault();
+        let mut sizes = std::collections::BTreeMap::new();
+        for (name, dir) in [
+            ("Buku", vault.books_dir()),
+            ("Sampul", vault.covers_dir()),
+            ("Kamus", vault.dicts_dir()),
+            ("Font", vault.fonts_dir()),
+            ("Snapshot", vault.snapshots_dir()),
+            ("Cache", vault.cache_dir()),
+            ("Database", vault.database_path()),
+        ] {
+            let mut pending = vec![dir];
+            let mut visited = std::collections::HashSet::new();
+            let mut size = 0u64;
+            while let Some(p) = pending.pop() {
+                let Ok(meta) = fs::symlink_metadata(&p) else {
+                    continue;
+                };
+                let Ok(canonical) = vault.validate_child_path(&p) else {
+                    continue;
+                };
+                if meta.is_symlink() || !visited.insert(canonical) {
+                    continue;
+                }
+                if meta.is_dir() {
+                    if let Ok(entries) = fs::read_dir(p) {
+                        pending.extend(entries.flatten().map(|e| e.path()));
+                    }
+                } else {
+                    size = size.saturating_add(meta.len());
+                }
+            }
+            sizes.insert(name, size);
+        }
+        let books = storage.list_books(false).map_err(|e| e.to_string())?;
+        let total = books.len();
+        let missing = books
+            .into_iter()
+            .filter(|book| {
+                !book.local_path.as_deref().is_some_and(|raw| {
+                    vault
+                        .validate_child_path(std::path::Path::new(raw))
+                        .is_ok_and(|p| p.is_file())
+                })
+            })
+            .map(|b| b.title)
+            .collect();
+        Ok(StorageReport {
+            sizes,
+            total,
+            missing,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -309,10 +374,15 @@ where
         return writer_fn(real_path);
     }
 
-    let tmp_path = storage
+    let cache = storage
         .vault()
-        .cache_dir()
-        .join(format!("export-{}.{temp_ext}", Uuid::now_v7()));
+        .validate_child_path(&storage.vault().cache_dir())
+        .map_err(|e| e.to_string())?;
+    let temp = TempPickedFile {
+        path: cache.join(format!("export-{}.{temp_ext}", Uuid::now_v7())),
+        delete_on_drop: true,
+    };
+    let tmp_path = temp.path.clone();
     let result = writer_fn(&tmp_path)?;
     let write_res = (|| -> Result<(), String> {
         let mut src = fs::File::open(&tmp_path)
@@ -332,7 +402,6 @@ where
             .map_err(|e| format!("Gagal menulis berkas ekspor: {e}"))?;
         Ok(())
     })();
-    let _ = fs::remove_file(&tmp_path);
     write_res?;
     Ok(result)
 }
@@ -381,9 +450,8 @@ fn open_book(state: State<'_, AppState>, book_id: String) -> Result<OpenedBookSe
 }
 
 #[tauri::command]
-fn close_book(app: AppHandle, state: State<'_, AppState>, book_id: String) {
+fn close_book(state: State<'_, AppState>, book_id: String) {
     state.pool.remove(&book_id);
-    Arc::clone(&state.sync_manager).schedule_book_close_sync(app);
 }
 
 #[tauri::command]
@@ -584,11 +652,6 @@ fn save_settings(state: State<'_, AppState>, settings: UserSettings) -> Result<(
         .storage
         .save_settings(&settings)
         .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn list_free_ai_presets() -> Vec<AiProviderPreset> {
-    default_free_ai_presets()
 }
 
 // =============================================================================
@@ -1089,7 +1152,17 @@ fn create_snapshot(state: State<'_, AppState>) -> Result<SnapshotInfo, String> {
 }
 
 #[tauri::command]
-fn restore_snapshot(state: State<'_, AppState>, file_name: String) -> Result<(), String> {
+fn restore_snapshot(
+    policy: State<'_, Permissions>,
+    state: State<'_, AppState>,
+    file_name: String,
+) -> Result<(), String> {
+    let _guard = state.sync_manager.pause_for_restore()?;
+    if !state.pool.is_empty() {
+        return Err("Tutup semua tab buku sebelum memulihkan pustaka.".into());
+    }
+    state.dict_pool.clear();
+    policy.clear();
     state
         .storage
         .restore_snapshot(&file_name)
@@ -1134,6 +1207,7 @@ async fn export_full_backup(
 
 #[tauri::command]
 async fn pick_and_restore_full_backup(
+    policy: State<'_, Permissions>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<bool, String> {
@@ -1150,6 +1224,12 @@ async fn pick_and_restore_full_backup(
     };
     let temp = materialize_picked_file(&app, &state.storage, fp, Some("zip"))?;
 
+    let _guard = state.sync_manager.pause_for_restore()?;
+    if !state.pool.is_empty() {
+        return Err("Tutup semua tab buku sebelum memulihkan pustaka.".into());
+    }
+    state.dict_pool.clear();
+    policy.clear();
     state
         .storage
         .restore_full_vault_backup(&temp.path)
@@ -1158,26 +1238,7 @@ async fn pick_and_restore_full_backup(
 }
 
 // =============================================================================
-// Phase 3 IPC Commands: Gateway Auth/OTP, Devices, Keyring Vault, Delta Sync,
-// BYO Cloud (WebDAV/S3/B2/LocalFolder), Metadata Enrichment & Send-to-Kindle
-// =============================================================================
-
-fn current_device_name() -> String {
-    #[cfg(target_os = "android")]
-    {
-        "Yomiri Android".to_string()
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        std::env::var("COMPUTERNAME")
-            .or_else(|_| std::env::var("HOSTNAME"))
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| format!("Yomiri Desktop ({})", std::env::consts::OS))
-    }
-}
-
+// Personal storage and mail
 fn build_sync_config_view(storage: &StorageEngine) -> Result<SyncConfigView, String> {
     let config = storage.get_sync_config().map_err(|e| e.to_string())?;
     let device_id = storage
@@ -1190,219 +1251,6 @@ fn build_sync_config_view(storage: &StorageEngine) -> Result<SyncConfigView, Str
         has_s3_secret_key: keyring_vault::has_s3_secret_key(),
         has_smtp_password: keyring_vault::has_smtp_app_password(),
     })
-}
-
-fn build_gateway_client(storage: &StorageEngine) -> YomiriApiClient {
-    let cfg = storage.get_sync_config().unwrap_or_default();
-    YomiriApiClient::new(ApiGatewayConfig {
-        api_base_url: cfg.gateway_url,
-    })
-}
-
-fn clear_reauth_flag_on_login(storage: &StorageEngine) {
-    if let Ok(mut cfg) = storage.get_sync_config()
-        && cfg.needs_reauth
-    {
-        cfg.needs_reauth = false;
-        cfg.last_error = None;
-        let _ = storage.save_sync_config(&cfg);
-    }
-}
-
-#[tauri::command]
-fn get_auth_status(state: State<'_, AppState>) -> Result<AuthSessionStatus, String> {
-    state.sync_manager.current_auth_status()
-}
-
-#[tauri::command]
-async fn auth_register(
-    state: State<'_, AppState>,
-    email: String,
-    password: String,
-    display_name: Option<String>,
-) -> Result<AuthSessionStatus, String> {
-    let device_id = state
-        .storage
-        .get_or_create_device_id()
-        .map_err(|e| e.to_string())?;
-    let api = build_gateway_client(&state.storage);
-    let tokens = api
-        .register(&RegisterPayload {
-            email,
-            password,
-            display_name,
-            device_id,
-            device_name: current_device_name(),
-            platform: "desktop".to_string(),
-        })
-        .await
-        .map_err(|e| e.to_string())?;
-    keyring_vault::save_auth_tokens(&tokens).map_err(|e| e.to_string())?;
-    clear_reauth_flag_on_login(&state.storage);
-    state.sync_manager.current_auth_status()
-}
-
-#[tauri::command]
-async fn auth_login(
-    state: State<'_, AppState>,
-    email: String,
-    password: String,
-) -> Result<AuthSessionStatus, String> {
-    let device_id = state
-        .storage
-        .get_or_create_device_id()
-        .map_err(|e| e.to_string())?;
-    let api = build_gateway_client(&state.storage);
-    let tokens = api
-        .login(&LoginPayload {
-            email,
-            password,
-            device_id,
-            device_name: current_device_name(),
-            platform: "desktop".to_string(),
-        })
-        .await
-        .map_err(|e| e.to_string())?;
-    keyring_vault::save_auth_tokens(&tokens).map_err(|e| e.to_string())?;
-    clear_reauth_flag_on_login(&state.storage);
-    state.sync_manager.current_auth_status()
-}
-
-#[tauri::command]
-async fn auth_send_otp(
-    state: State<'_, AppState>,
-    email: String,
-    purpose: String,
-) -> Result<(), String> {
-    let api = build_gateway_client(&state.storage);
-    api.send_otp(&SendOtpPayload { email, purpose })
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(())
-}
-
-#[tauri::command]
-async fn auth_verify_otp(
-    state: State<'_, AppState>,
-    email: String,
-    purpose: String,
-    code: String,
-) -> Result<AuthSessionStatus, String> {
-    let device_id = state
-        .storage
-        .get_or_create_device_id()
-        .map_err(|e| e.to_string())?;
-    let api = build_gateway_client(&state.storage);
-    let resp = api
-        .verify_otp(&VerifyOtpPayload {
-            email,
-            purpose,
-            code,
-            device_id: Some(device_id),
-            device_name: Some(current_device_name()),
-            platform: Some("desktop".to_string()),
-        })
-        .await
-        .map_err(|e| e.to_string())?;
-    if let Some(tokens) = resp.tokens {
-        keyring_vault::save_auth_tokens(&tokens).map_err(|e| e.to_string())?;
-        clear_reauth_flag_on_login(&state.storage);
-    } else if let Some(mut sess) = keyring_vault::load_auth_session() {
-        sess.user.email_verified_at = Some(Utc::now());
-        let _ = keyring_vault::update_cached_user(&sess.user);
-    }
-    state.sync_manager.current_auth_status()
-}
-
-#[tauri::command]
-async fn auth_reset_password(
-    state: State<'_, AppState>,
-    email: String,
-    code: String,
-    new_password: String,
-) -> Result<(), String> {
-    let api = build_gateway_client(&state.storage);
-    api.reset_password(&ResetPasswordPayload {
-        email,
-        code,
-        new_password,
-    })
-    .await
-    .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-async fn auth_logout(state: State<'_, AppState>) -> Result<AuthSessionStatus, String> {
-    let device_id = state.storage.get_or_create_device_id().ok();
-    let session = keyring_vault::load_auth_session();
-    if let Some(sess) = session {
-        let api = build_gateway_client(&state.storage);
-        let _ = api
-            .logout(
-                Some(&sess.access_token),
-                &LogoutPayload {
-                    refresh_token: Some(sess.refresh_token),
-                    device_id,
-                },
-            )
-            .await;
-    }
-    keyring_vault::clear_auth_tokens();
-    state.sync_manager.current_auth_status()
-}
-
-#[tauri::command]
-async fn handle_auth_callback(
-    state: State<'_, AppState>,
-    raw_url: String,
-) -> Result<AuthSessionStatus, String> {
-    state.sync_manager.handle_auth_callback_url(&raw_url).await
-}
-
-#[tauri::command]
-async fn list_devices(state: State<'_, AppState>) -> Result<Vec<UserDevice>, String> {
-    let cfg = state.storage.get_sync_config().unwrap_or_default();
-    let device_id = state
-        .storage
-        .get_or_create_device_id()
-        .map_err(|e| e.to_string())?;
-    let token = state
-        .sync_manager
-        .ensure_valid_gateway_token(&cfg.gateway_url)
-        .await
-        .map_err(|e| e.to_string())?;
-    let api = YomiriApiClient::new(ApiGatewayConfig {
-        api_base_url: cfg.gateway_url,
-    });
-    api.list_devices(&token, &device_id)
-        .await
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-async fn revoke_device(
-    state: State<'_, AppState>,
-    target_device_id: String,
-) -> Result<Vec<UserDevice>, String> {
-    let cfg = state.storage.get_sync_config().unwrap_or_default();
-    let device_id = state
-        .storage
-        .get_or_create_device_id()
-        .map_err(|e| e.to_string())?;
-    let token = state
-        .sync_manager
-        .ensure_valid_gateway_token(&cfg.gateway_url)
-        .await
-        .map_err(|e| e.to_string())?;
-    let api = YomiriApiClient::new(ApiGatewayConfig {
-        api_base_url: cfg.gateway_url,
-    });
-    api.revoke_device(&token, &target_device_id)
-        .await
-        .map_err(|e| e.to_string())?;
-    api.list_devices(&token, &device_id)
-        .await
-        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1418,6 +1266,35 @@ fn save_sync_config(
     s3_secret_key: Option<String>,
     smtp_app_password: Option<String>,
 ) -> Result<SyncConfigView, String> {
+    let existing = state.storage.get_sync_config().map_err(|e| e.to_string())?;
+    // Never reuse a stored password with a different destination or identity.
+    if (existing.webdav_url != config.webdav_url
+        || existing.webdav_username != config.webdav_username)
+        && webdav_password.is_none()
+        && keyring_vault::has_webdav_password()
+    {
+        return Err(
+            "Alamat atau akun WebDAV berubah. Masukkan ulang sandi atau hapus sandi tersimpan."
+                .into(),
+        );
+    }
+    if (existing.s3_endpoint != config.s3_endpoint
+        || existing.s3_access_key_id != config.s3_access_key_id)
+        && s3_secret_key.is_none()
+        && keyring_vault::has_s3_secret_key()
+    {
+        return Err(
+            "Tujuan atau akun S3 berubah. Masukkan ulang kunci atau hapus kunci tersimpan.".into(),
+        );
+    }
+    if existing.smtp_email != config.smtp_email
+        && smtp_app_password.is_none()
+        && keyring_vault::has_smtp_app_password()
+    {
+        return Err(
+            "Pengirim berubah. Masukkan ulang sandi aplikasi atau hapus sandi tersimpan.".into(),
+        );
+    }
     if let Some(pwd) = webdav_password {
         keyring_vault::save_webdav_password(Some(&pwd)).map_err(|e| e.to_string())?;
     }
@@ -1428,8 +1305,10 @@ fn save_sync_config(
         keyring_vault::save_smtp_app_password(Some(&smtp)).map_err(|e| e.to_string())?;
     }
 
-    let existing = state.storage.get_sync_config().unwrap_or_default();
     let mut to_save = config;
+    to_save.auto_sync_on_startup = false;
+    to_save.auto_sync_on_book_close = false;
+    to_save.auto_sync_interval_minutes = 0;
     // Preserve operational runtime status unless provider explicitly changed
     if existing.provider == to_save.provider {
         if to_save.last_sync_at.is_none() {
@@ -1455,7 +1334,7 @@ async fn pick_sync_folder(app: AppHandle) -> Result<Option<String>, String> {
     #[cfg(target_os = "android")]
     {
         let _ = app;
-        Err("Sinkronisasi folder lokal hanya tersedia di komputer. Gunakan Yomiri Cloud, WebDAV, atau S3 di ponsel.".to_string())
+        Err("Sinkronisasi folder lokal hanya tersedia di komputer. Gunakan berkas HDZ, WebDAV, atau S3 di ponsel.".to_string())
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -1469,31 +1348,34 @@ async fn pick_sync_folder(app: AppHandle) -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
-async fn test_sync_connection(state: State<'_, AppState>) -> Result<ConnectionTestResult, String> {
-    let mut cfg = state.storage.get_sync_config().map_err(|e| e.to_string())?;
-    let device_id = state
-        .storage
-        .get_or_create_device_id()
-        .map_err(|e| e.to_string())?;
-    let mut secrets = keyring_vault::load_sync_secrets();
-    if cfg.provider == SyncProviderKind::YomiriCloud {
-        let token = state
-            .sync_manager
-            .ensure_valid_gateway_token(&cfg.gateway_url)
+async fn test_sync_connection(
+    policy: State<'_, Permissions>,
+    state: State<'_, AppState>,
+) -> Result<ConnectionTestResult, String> {
+    let cfg = state.storage.get_sync_config().map_err(|e| e.to_string())?;
+    let secrets = keyring_vault::load_sync_secrets();
+    let test = async {
+        yomiri_sync::test_sync_connection(&cfg, &secrets)
             .await
-            .map_err(|e| e.to_string())?;
-        secrets.access_token = Some(token);
-        cfg.needs_reauth = false;
-        let _ = state.storage.save_sync_config(&cfg);
+            .map_err(|e| e.to_string())
+    };
+    if matches!(
+        cfg.provider,
+        SyncProviderKind::S3Compatible | SyncProviderKind::WebDav
+    ) {
+        policy.run(Feature::Sync, test).await
+    } else {
+        test.await
     }
-    yomiri_sync::test_sync_connection(&cfg, &secrets, &device_id)
-        .await
-        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-async fn sync_now(app: AppHandle, state: State<'_, AppState>) -> Result<SyncReport, String> {
-    state.sync_manager.trigger_sync(Some(&app)).await
+async fn sync_now(
+    policy: State<'_, Permissions>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<SyncReport, String> {
+    state.sync_manager.trigger_sync(Some(&app), &policy).await
 }
 
 #[tauri::command]
@@ -1579,89 +1461,93 @@ fn update_book_details(
 
 #[tauri::command]
 async fn lookup_book_metadata(
-    state: State<'_, AppState>,
+    policy: State<'_, Permissions>,
     query: MetadataSearchQuery,
 ) -> Result<Vec<MetadataCandidate>, String> {
-    let limit = usize::from(query.limit.unwrap_or(6)).clamp(1, 15);
-    let cfg = state.storage.get_sync_config().unwrap_or_default();
-
-    // Prefer Gateway cached lookup if user has a valid yomiri Cloud session; fall back cleanly to
-    // direct Rust OpenLibrary + Google Books lookup for offline/BYO accounts.
-    if keyring_vault::load_auth_session().is_some()
-        && let Ok(token) = state
-            .sync_manager
-            .ensure_valid_gateway_token(&cfg.gateway_url)
-            .await
-    {
-        let api = YomiriApiClient::new(ApiGatewayConfig {
-            api_base_url: cfg.gateway_url,
-        });
-        if let Ok(resp) = api
-            .lookup_book_metadata(
-                &token,
-                &MetadataLookupRequest {
-                    isbn: query.isbn.clone(),
-                    title: query.title.clone(),
-                    author: query.author.clone(),
-                    limit: Some(limit as u8),
-                },
+    policy
+        .run(Feature::Metadata, async {
+            let limit = usize::from(query.limit.unwrap_or(6)).clamp(1, 15);
+            search_metadata_direct(
+                query.isbn.as_deref(),
+                query.title.as_deref(),
+                query.author.as_deref(),
+                limit,
             )
             .await
-            && !resp.candidates.is_empty()
-        {
-            return Ok(resp.candidates.into_iter().map(Into::into).collect());
-        }
-    }
+            .map_err(|e| e.to_string())
+        })
+        .await
+}
 
-    search_metadata_direct(
-        query.isbn.as_deref(),
-        query.title.as_deref(),
-        query.author.as_deref(),
-        limit,
-    )
-    .await
-    .map_err(|e| e.to_string())
+#[tauri::command]
+async fn preview_cover(policy: State<'_, Permissions>, url: String) -> Result<String, String> {
+    policy
+        .run(Feature::Cover, async {
+            let (ext, bytes) = download_verified_cover_bytes(&url)
+                .await
+                .map_err(|_| "Sampul tidak dapat dimuat.".to_string())?;
+            let mime = if ext == "jpg" { "jpeg" } else { &ext };
+            Ok(format!(
+                "data:image/{mime};base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(bytes)
+            ))
+        })
+        .await
 }
 
 #[tauri::command]
 async fn apply_book_metadata(
+    policy: State<'_, Permissions>,
     state: State<'_, AppState>,
     patch: BookDetailsPatch,
 ) -> Result<Book, String> {
-    let cover_url = clean_opt(patch.cover_url.clone());
-    let mut book = update_book_details(state.clone(), patch)?;
+    policy
+        .run(Feature::Cover, async {
+            let cover_url = clean_opt(patch.cover_url.clone());
+            let image = match &cover_url {
+                Some(url) => Some(
+                    download_verified_cover_bytes(url)
+                        .await
+                        .map_err(|e| e.to_string())?,
+                ),
+                None => None,
+            };
+            let mut book = update_book_details(state.clone(), patch)?;
+            if let (Some(url), Some((ext, bytes))) = (cover_url, image) {
+                state
+                    .storage
+                    .vault()
+                    .save_cover_bytes(&book.id, &ext, &bytes)
+                    .map_err(|e| e.to_string())?;
+                let hash = md5_bytes_hex(&bytes);
+                book.cover_hash = Some(hash);
+                book.cover_url = Some(url.clone());
+                book.updated_at = Utc::now();
+                state
+                    .storage
+                    .upsert_book(&book)
+                    .map_err(|e| e.to_string())?;
+            }
 
-    if let Some(ref url) = cover_url {
-        let (ext, bytes) = download_verified_cover_bytes(url)
-            .await
-            .map_err(|e| e.to_string())?;
-        state
-            .storage
-            .vault()
-            .save_cover_bytes(&book.id, &ext, &bytes)
-            .map_err(|e| e.to_string())?;
-        let hash = md5_bytes_hex(&bytes);
-        book.cover_hash = Some(hash);
-        book.cover_url = Some(url.clone());
-        book.updated_at = Utc::now();
-        state
-            .storage
-            .upsert_book(&book)
-            .map_err(|e| e.to_string())?;
-    }
-
-    Ok(book)
+            Ok(book)
+        })
+        .await
 }
 
 #[tauri::command]
 async fn send_to_kindle(
+    policy: State<'_, Permissions>,
     state: State<'_, AppState>,
     payload: SendToKindlePayload,
     save_default_email: Option<bool>,
 ) -> Result<SendToKindleResult, String> {
-    state
-        .sync_manager
-        .send_to_kindle(payload, save_default_email.unwrap_or(true))
+    policy
+        .run(Feature::Mail, async {
+            state
+                .sync_manager
+                .send_to_kindle(payload, save_default_email.unwrap_or(true))
+                .await
+        })
         .await
 }
 
@@ -1953,44 +1839,78 @@ fn delete_opds_catalog(state: State<'_, AppState>, catalog_id: String) -> Result
 
 #[tauri::command]
 async fn browse_opds_feed(
+    policy: State<'_, Permissions>,
     state: State<'_, AppState>,
     catalog_id: String,
     feed_url: Option<String>,
 ) -> Result<OpdsFeed, String> {
-    ecosystem::browse_opds_catalog_feed(&state.storage, &catalog_id, feed_url)
+    policy
+        .run(Feature::Catalog, async {
+            ecosystem::browse_opds_catalog_feed(&state.storage, &catalog_id, feed_url)
+                .await
+                .map_err(|e| e.to_string())
+        })
         .await
-        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 async fn search_opds_catalog(
+    policy: State<'_, Permissions>,
     state: State<'_, AppState>,
     catalog_id: String,
     search_url: String,
     query: String,
 ) -> Result<OpdsFeed, String> {
-    ecosystem::search_opds_catalog_feed(&state.storage, &catalog_id, &search_url, &query)
+    policy
+        .run(Feature::Catalog, async {
+            ecosystem::search_opds_catalog_feed(&state.storage, &catalog_id, &search_url, &query)
+                .await
+                .map_err(|e| e.to_string())
+        })
         .await
+}
+
+#[tauri::command]
+fn catalog_download_history(
+    state: State<'_, AppState>,
+) -> Result<Vec<yomiri_models::CatalogDownload>, String> {
+    state.storage.download_history().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn clear_catalog_download_history(state: State<'_, AppState>) -> Result<(), String> {
+    state
+        .storage
+        .clear_download_history()
         .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 async fn download_opds_book(
+    policy: State<'_, Permissions>,
     state: State<'_, AppState>,
     catalog_id: String,
     acquisition_url: String,
     title_hint: String,
     format_ext: Option<String>,
-) -> Result<Book, String> {
-    ecosystem::download_and_import_opds_book(
-        &state.storage,
-        &catalog_id,
-        &acquisition_url,
-        &title_hint,
-        format_ext.as_deref(),
-    )
-    .await
-    .map_err(|e| e.to_string())
+    progress: tauri::ipc::Channel<(u64, Option<u64>)>,
+) -> Result<(Book, bool), String> {
+    policy
+        .run(Feature::Catalog, async {
+            ecosystem::download_and_import_opds_book(
+                &state.storage,
+                &catalog_id,
+                &acquisition_url,
+                &title_hint,
+                format_ext.as_deref(),
+                |bytes, total| {
+                    let _ = progress.send((bytes, total));
+                },
+            )
+            .await
+            .map_err(|e| e.to_string())
+        })
+        .await
 }
 
 #[tauri::command]
@@ -2010,31 +1930,53 @@ fn save_koreader_config(
 
 #[tauri::command]
 async fn register_koreader_account(
+    policy: State<'_, Permissions>,
     state: State<'_, AppState>,
     server_url: String,
     username: String,
     password: String,
 ) -> Result<KoreaderConfigView, String> {
-    ecosystem::register_koreader_account_entry(&state.storage, &server_url, &username, &password)
+    policy
+        .run(Feature::Progress, async {
+            ecosystem::register_koreader_account_entry(
+                &state.storage,
+                &server_url,
+                &username,
+                &password,
+            )
+            .await
+            .map_err(|e| e.to_string())
+        })
         .await
-        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-async fn test_koreader_connection(state: State<'_, AppState>) -> Result<(), String> {
-    ecosystem::test_koreader_connection_entry(&state.storage)
+async fn test_koreader_connection(
+    policy: State<'_, Permissions>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    policy
+        .run(Feature::Progress, async {
+            ecosystem::test_koreader_connection_entry(&state.storage)
+                .await
+                .map_err(|e| e.to_string())
+        })
         .await
-        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 async fn sync_koreader_progress(
+    policy: State<'_, Permissions>,
     state: State<'_, AppState>,
     book_id: Option<String>,
 ) -> Result<KoreaderSyncReport, String> {
-    ecosystem::sync_koreader_books(&state.storage, &state.pool, book_id.as_deref())
+    policy
+        .run(Feature::Progress, async {
+            ecosystem::sync_koreader_books(&state.storage, &state.pool, book_id.as_deref())
+                .await
+                .map_err(|e| e.to_string())
+        })
         .await
-        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -2091,31 +2033,52 @@ fn sync_obsidian_now(
 }
 
 #[tauri::command]
-async fn test_anki_connection(state: State<'_, AppState>) -> Result<Vec<String>, String> {
-    ecosystem::test_anki_connection_entry(&state.storage)
+async fn test_anki_connection(
+    policy: State<'_, Permissions>,
+    state: State<'_, AppState>,
+) -> Result<Vec<String>, String> {
+    policy
+        .run(Feature::Anki, async {
+            ecosystem::test_anki_connection_entry(&state.storage)
+                .await
+                .map_err(|e| e.to_string())
+        })
         .await
-        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 async fn export_notes_to_anki(
+    policy: State<'_, Permissions>,
     state: State<'_, AppState>,
     book_id: Option<String>,
     note_id: Option<String>,
 ) -> Result<AnkiExportReport, String> {
-    ecosystem::export_notes_to_anki_entry(&state.storage, book_id.as_deref(), note_id.as_deref())
+    policy
+        .run(Feature::Anki, async {
+            ecosystem::export_notes_to_anki_entry(
+                &state.storage,
+                book_id.as_deref(),
+                note_id.as_deref(),
+            )
+            .await
+            .map_err(|e| e.to_string())
+        })
         .await
-        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 async fn export_vocab_to_anki(
+    policy: State<'_, Permissions>,
     state: State<'_, AppState>,
     book_id: Option<String>,
 ) -> Result<AnkiExportReport, String> {
-    ecosystem::export_vocab_to_anki_entry(&state.storage, book_id.as_deref())
+    policy
+        .run(Feature::Anki, async {
+            ecosystem::export_vocab_to_anki_entry(&state.storage, book_id.as_deref())
+                .await
+                .map_err(|e| e.to_string())
+        })
         .await
-        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -2157,13 +2120,111 @@ fn disable_app_lock(
 }
 
 #[tauri::command]
+async fn open_web_search(
+    policy: State<'_, Permissions>,
+    app: AppHandle,
+    url: String,
+) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    policy
+        .run(Feature::Web, async {
+            let parsed = tauri::Url::parse(&url).map_err(|_| "Alamat pencarian tidak valid")?;
+            if parsed.scheme() != "https" || parsed.host().is_none() {
+                return Err("Pencarian memerlukan alamat HTTPS.".into());
+            }
+            app.opener()
+                .open_url(parsed.as_str(), None::<&str>)
+                .map_err(|e| e.to_string())
+        })
+        .await
+}
+
+#[tauri::command]
+async fn download_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    policy: State<'_, Permissions>,
+    version: String,
+    extension: String,
+    include_prerelease: bool,
+) -> Result<Option<String>, String> {
+    use yomiri_services::updater;
+    policy
+        .run(Feature::Updates, async {
+            let name = updater::installer_name(&version, &extension)?;
+            let Some(dest) = save_file_async(
+                &app,
+                "Simpan pembaruan Yomiri",
+                &name,
+                "Installer",
+                &[&extension],
+            )
+            .await
+            else {
+                return Ok(None);
+            };
+            if let Some(path) = dest.as_path()
+                && path.extension().and_then(|s| s.to_str()) != Some(extension.as_str())
+            {
+                return Err("Ekstensi berkas harus sesuai dengan installer.".into());
+            }
+            let folder = if let Some(path) = dest.as_path() {
+                if path.exists() {
+                    return Err("Pilih nama berkas baru.".into());
+                }
+                path.parent().ok_or("Folder tidak ditemukan.")?.to_owned()
+            } else {
+                state
+                    .storage
+                    .vault()
+                    .validate_child_path(&state.storage.vault().cache_dir())
+                    .map_err(|e| e.to_string())?
+            };
+            let mut pending = tempfile::Builder::new()
+                .prefix(".yomiri-")
+                .suffix(".part")
+                .tempfile_in(folder)
+                .map_err(|_| "Pilih folder yang dapat ditulis.")?;
+            updater::download(
+                env!("CARGO_PKG_VERSION"),
+                &version,
+                &extension,
+                include_prerelease,
+                pending.as_file_mut(),
+                |percent| {
+                    let _ = app.emit("yomiri://download-progress", percent);
+                },
+            )
+            .await?;
+            pending
+                .as_file()
+                .sync_all()
+                .map_err(|_| "Gagal menyimpan unduhan. Periksa ruang kosong.")?;
+            export_to_picked_dest(&app, &state.storage, dest, &extension, |path| {
+                pending.persist_noclobber(path).map_err(|_| {
+                    "Pilih nama berkas baru di folder yang dapat ditulis.".to_string()
+                })?;
+                Ok(())
+            })?;
+            let _ = app.emit("yomiri://download-progress", 100u64);
+            Ok(Some(name))
+        })
+        .await
+}
+
+#[tauri::command]
 async fn check_app_updates(
+    policy: State<'_, Permissions>,
     state: State<'_, AppState>,
     include_prerelease: Option<bool>,
 ) -> Result<UpdateCheckResult, String> {
-    ecosystem::check_updates_entry(&state.storage, include_prerelease)
+    policy
+        .run(Feature::Updates, async {
+            ecosystem::check_updates_entry(&state.storage, include_prerelease)
+                .await
+                .map_err(|e| e.to_string())
+        })
         .await
-        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -2193,26 +2254,27 @@ fn open_os_speech_settings() -> Result<(), String> {
     yomiri_services::speech::open_os_speech_settings().map_err(|e| e.to_string())
 }
 
-fn resolve_default_vault_dir(app: &AppHandle) -> (PathBuf, PathBuf) {
+fn resolve_default_vault_dir(
+    app: &AppHandle,
+) -> Result<(PathBuf, PathBuf), Box<dyn std::error::Error>> {
     if let Ok(app_data) = app.path().app_local_data_dir() {
         let _ = fs::create_dir_all(&app_data);
-        return (app_data.join("vault"), app_data);
+        return Ok((app_data.join("vault"), app_data));
     }
     if let Some(proj_dirs) = ProjectDirs::from("app", "yomiri", "yomiri") {
         let base = proj_dirs.data_local_dir().to_path_buf();
-        return (base.join("vault"), base);
+        return Ok((base.join("vault"), base));
     }
-    let fallback = std::env::temp_dir().join("yomiri");
-    (fallback.join("vault"), fallback)
+    Err("Folder penyimpanan permanen tidak tersedia.".into())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let protocol_state: Arc<OnceLock<AppState>> = Arc::new(OnceLock::new());
     let protocol_state_ref = Arc::clone(&protocol_state);
-    let cli_callback_url = std::env::args().find(|arg| arg.starts_with("yomiri://auth/callback"));
 
     tauri::Builder::default()
+        .manage(Permissions::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
@@ -2232,7 +2294,7 @@ pub fn run() {
         })
         .setup(move |app| {
             let handle = app.handle().clone();
-            let (vault_dir, app_data_dir) = resolve_default_vault_dir(&handle);
+            let (vault_dir, app_data_dir) = resolve_default_vault_dir(&handle)?;
             keyring_vault::init_mobile_secrets_dir(&app_data_dir);
 
             let storage = Arc::new(
@@ -2274,22 +2336,14 @@ pub fn run() {
             });
             app.manage(managed_state);
 
-            if let Some(cb_url) = cli_callback_url.clone() {
-                let cb_mgr = Arc::clone(&sync_manager);
-                let cb_app = handle.clone();
-                tauri::async_runtime::spawn(async move {
-                    if let Ok(status) = cb_mgr.handle_auth_callback_url(&cb_url).await {
-                        let _ = cb_app.emit("yomiri://auth-updated", status);
-                    }
-                });
-            }
-
-            Arc::clone(&sync_manager).schedule_startup_sync(handle.clone());
-            sync_manager.spawn_periodic_loop(handle);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            permissions::network_permissions,
+            permissions::set_network_permission,
+            open_web_search,
             get_app_info,
+            storage_report,
             list_books,
             list_deleted_books,
             search_books,
@@ -2316,7 +2370,6 @@ pub fn run() {
             save_reading_progress,
             get_settings,
             save_settings,
-            list_free_ai_presets,
             // Phase 2 IPC Commands
             list_notes,
             upsert_note,
@@ -2356,16 +2409,6 @@ pub fn run() {
             export_full_backup,
             pick_and_restore_full_backup,
             // Phase 3 IPC Commands
-            get_auth_status,
-            auth_register,
-            auth_login,
-            auth_send_otp,
-            auth_verify_otp,
-            auth_reset_password,
-            auth_logout,
-            handle_auth_callback,
-            list_devices,
-            revoke_device,
             get_sync_config,
             save_sync_config,
             pick_sync_folder,
@@ -2375,6 +2418,7 @@ pub fn run() {
             update_book_details,
             lookup_book_metadata,
             apply_book_metadata,
+            preview_cover,
             send_to_kindle,
             // Phase 4 IPC Commands
             get_fixed_page_meta,
@@ -2399,6 +2443,8 @@ pub fn run() {
             browse_opds_feed,
             search_opds_catalog,
             download_opds_book,
+            catalog_download_history,
+            clear_catalog_download_history,
             get_koreader_config,
             save_koreader_config,
             register_koreader_account,
@@ -2416,6 +2462,7 @@ pub fn run() {
             verify_app_lock_secret,
             disable_app_lock,
             check_app_updates,
+            download_update,
             list_system_speech_voices,
             synthesize_system_speech,
             open_os_speech_settings,

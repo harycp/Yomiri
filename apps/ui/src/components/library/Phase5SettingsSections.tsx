@@ -1,10 +1,10 @@
+import { useYomiriStore } from "../../store/useYomiriStore";
 import { useCallback, useEffect, useState } from "react";
 import {
   ArrowDownCircle,
   BookMarked,
   Check,
   ChevronRight,
-  ExternalLink,
   FolderOpen,
   Keyboard,
   Layers,
@@ -41,7 +41,11 @@ import {
   getIntegrationsConfig,
   getKoreaderConfig,
   listLocalDictionaries,
-  openExternalUrl,
+  downloadUpdate,
+  networkLabels,
+  networkPermissions,
+  setNetworkPermission,
+  type NetworkFeature,
   pickAndImportDictionary,
   pickObsidianFolder,
   registerKoreaderAccount,
@@ -165,7 +169,10 @@ export function AppLockSettingsCard({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="flex items-center gap-2 text-sm font-semibold">
-            <Lock className="h-4 w-4" style={{ color: "var(--hr-text-muted)" }} />
+            <Lock
+              className="h-4 w-4"
+              style={{ color: "var(--hr-text-muted)" }}
+            />
             <span>Kunci Aplikasi</span>
             {lockStatus.enabled && (
               <span
@@ -352,8 +359,48 @@ export function UpdatesSettingsCard({
     null,
   );
 
+  const [percent, setPercent] = useState<number | null>(null);
+  const [notice, setNotice] = useState("");
+  const handleDownload = async (version: string, ext: string) => {
+    setPercent(0);
+    setNotice("");
+    try {
+      const saved = await downloadUpdate(
+        version,
+        ext,
+        settings.update_channel === "prerelease",
+        setPercent,
+      );
+      setNotice(
+        saved
+          ? "SHA-256 cocok. Buka installer yang Anda simpan untuk melanjutkan."
+          : "Unduhan dibatalkan.",
+      );
+    } catch (error) {
+      setNotice(String(error));
+    } finally {
+      setPercent(null);
+    }
+  };
+  const platform = useYomiriStore((s) => s.appInfo?.platform);
+  const available = (
+    platform === "windows"
+      ? ["exe", "msi"]
+      : platform === "android"
+        ? ["apk"]
+        : []
+  ).filter((ext) => {
+    const v = updateResult?.latest_version;
+    return updateResult?.downloads.includes(
+      "Yomiri_" +
+        v +
+        { exe: "_x64-setup.exe", msi: "_x64.msi", apk: "_arm64.apk" }[ext],
+    );
+  });
   const handleCheckUpdates = async () => {
     setCheckingUpdate(true);
+    setUpdateResult(null);
+    setNotice("");
     try {
       const res = await checkAppUpdates(
         settings.update_channel === "prerelease",
@@ -386,12 +433,12 @@ export function UpdatesSettingsCard({
             className="mt-0.5 text-xs"
             style={{ color: "var(--hr-text-muted)" }}
           >
-            Periksa rilis terbaru secara otomatis dan unduh dari halaman resmi.
+            Periksa GitHub saat diperlukan. Instalasi tetap Anda kendalikan.
           </p>
         </div>
         <button
           type="button"
-          disabled={checkingUpdate}
+          disabled={checkingUpdate || percent !== null}
           onClick={() => void handleCheckUpdates()}
           className="hr-pill-btn disabled:opacity-50"
         >
@@ -403,19 +450,14 @@ export function UpdatesSettingsCard({
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
-        <div className="flex items-center gap-2.5">
-          <QuietSwitch
-            checked={settings.auto_check_updates ?? true}
-            onChange={(next) => onUpdateSettings({ auto_check_updates: next })}
-            label="Periksa pembaruan otomatis"
-          />
-          <span>Periksa otomatis saat aplikasi dibuka</span>
-        </div>
-
         <div className="hr-segment">
           <button
             type="button"
-            onClick={() => onUpdateSettings({ update_channel: "stable" })}
+            disabled={checkingUpdate || percent !== null}
+            onClick={() => {
+              setUpdateResult(null);
+              onUpdateSettings({ update_channel: "stable" });
+            }}
             className="hr-segment-btn"
             data-active={(settings.update_channel ?? "stable") === "stable"}
           >
@@ -423,7 +465,11 @@ export function UpdatesSettingsCard({
           </button>
           <button
             type="button"
-            onClick={() => onUpdateSettings({ update_channel: "prerelease" })}
+            disabled={checkingUpdate || percent !== null}
+            onClick={() => {
+              setUpdateResult(null);
+              onUpdateSettings({ update_channel: "prerelease" });
+            }}
             className="hr-segment-btn"
             data-active={settings.update_channel === "prerelease"}
           >
@@ -455,31 +501,51 @@ export function UpdatesSettingsCard({
             </div>
 
             {updateResult.has_update && (
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onUpdateSettings({
-                      skipped_update_version: updateResult.latest_version,
-                    });
-                    onStatus(`Versi ${updateResult.latest_version} dilewati.`);
-                  }}
-                  className="hr-btn-ghost"
-                >
-                  Lewati
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void openExternalUrl(updateResult.release_url)}
-                  className="hr-btn-primary-sm"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" />
-                  <span>Unduh Rilis</span>
-                </button>
+              <div className="flex flex-wrap gap-2">
+                {available.length === 0 && (
+                  <span className="text-xs">
+                    Belum ada paket untuk perangkat ini.
+                  </span>
+                )}
+                {available.map((ext) => (
+                  <button
+                    key={ext}
+                    type="button"
+                    className="hr-btn-primary-sm"
+                    disabled={checkingUpdate || percent !== null}
+                    onClick={() =>
+                      void handleDownload(updateResult.latest_version, ext)
+                    }
+                  >
+                    <ArrowDownCircle className="h-4 w-4" />
+                    Unduh {ext.toUpperCase()}
+                  </button>
+                ))}
               </div>
             )}
           </div>
 
+          {updateResult.has_update && available.length > 0 && (
+            <p className="text-xs text-[var(--hr-text-muted)]">
+              Unduhan diperiksa dengan SHA-256. Installer Windows belum
+              ditandatangani.
+            </p>
+          )}
+          {percent !== null && (
+            <div role="status">
+              <progress
+                className="w-full accent-[var(--hr-accent)]"
+                value={percent}
+                max={100}
+              />
+              {percent === 0 ? "Menunggu unduhan…" : percent + "%"}
+            </div>
+          )}
+          {notice && (
+            <p role="status" className="text-sm">
+              {notice}
+            </p>
+          )}
           {updateResult.release_notes && (
             <p
               className="line-clamp-4 whitespace-pre-wrap text-[12px] leading-relaxed"
@@ -668,7 +734,10 @@ export function ShortcutsSettingsCard({
       const prev = getEffectiveBindings(recordingAction, settings.shortcuts);
       const nextList = prev.includes(binding) ? prev : [...prev, binding];
       onUpdateSettings({
-        shortcuts: { ...(settings.shortcuts ?? {}), [recordingAction]: nextList },
+        shortcuts: {
+          ...(settings.shortcuts ?? {}),
+          [recordingAction]: nextList,
+        },
       });
       onStatus(`Pintasan ${formatBindingLabel(binding)} ditambahkan.`);
       setRecordingAction(null);
@@ -780,9 +849,7 @@ export function ShortcutsSettingsCard({
                   ))}
                   <button
                     type="button"
-                    onClick={() =>
-                      setRecordingAction(isRec ? null : action.id)
-                    }
+                    onClick={() => setRecordingAction(isRec ? null : action.id)}
                     className="hr-pill-btn h-7 px-2.5 text-[11px]"
                     data-active={isRec}
                   >
@@ -1070,7 +1137,9 @@ export function IntegrationsSettingsTab({
                     style={{ color: "var(--hr-text-muted)" }}
                   >
                     Kunci akses{" "}
-                    {intCfg.has_anki_api_key ? "(tersimpan aman)" : "(opsional)"}
+                    {intCfg.has_anki_api_key
+                      ? "(tersimpan aman)"
+                      : "(opsional)"}
                   </span>
                   <input
                     type="password"
@@ -1238,9 +1307,7 @@ export function IntegrationsSettingsTab({
                     value={koPassDraft}
                     onChange={(e) => setKoPassDraft(e.target.value)}
                     placeholder={
-                      koCfg.has_password
-                        ? "Kosongkan bila tetap"
-                        : "Kata sandi"
+                      koCfg.has_password ? "Kosongkan bila tetap" : "Kata sandi"
                     }
                     className="hr-input h-9 w-full px-3 text-xs"
                     style={{ backgroundColor: "var(--hr-surface)" }}
@@ -1327,5 +1394,60 @@ export function IntegrationsSettingsTab({
         </section>
       )}
     </div>
+  );
+}
+
+export function NetworkSettingsCard() {
+  const [grants, setGrants] = useState<NetworkFeature[]>([]);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const refresh = () =>
+      void networkPermissions()
+        .then(setGrants)
+        .catch((e) => setError(String(e)));
+    refresh();
+    window.addEventListener("yomiri-network", refresh);
+    return () => window.removeEventListener("yomiri-network", refresh);
+  }, []);
+  const change = (f: NetworkFeature | null, enabled: boolean) =>
+    void setNetworkPermission(f, enabled)
+      .then(setGrants)
+      .catch((e) => setError(String(e)));
+  return (
+    <section className="hr-card rounded-2xl p-5">
+      <div className="flex flex-wrap justify-between gap-3">
+        <h2 className="text-sm font-semibold">Akses jaringan</h2>
+        <button
+          className="hr-pill-btn"
+          disabled={!grants.length}
+          onClick={() => change(null, false)}
+        >
+          Matikan semua
+        </button>
+      </div>
+      <p className="mt-1 text-xs text-[var(--hr-text-muted)]">
+        Izin hanya berlaku sampai aplikasi ditutup. Setiap layanan berjalan saat
+        Anda memintanya.
+      </p>
+      {error && <p role="alert">{error}</p>}
+      {(Object.keys(networkLabels) as NetworkFeature[]).map((f) => (
+        <div
+          key={f}
+          className="mt-3 flex items-center justify-between gap-4 border-t border-[var(--hr-border-subtle)] pt-3"
+        >
+          <div>
+            <h3 className="text-[13px] font-medium">{networkLabels[f][0]}</h3>
+            <p className="text-xs text-[var(--hr-text-muted)]">
+              {networkLabels[f][1]}
+            </p>
+          </div>
+          <QuietSwitch
+            label={networkLabels[f][0]}
+            checked={grants.includes(f)}
+            onChange={(v) => change(f, v)}
+          />
+        </div>
+      ))}
+    </section>
   );
 }

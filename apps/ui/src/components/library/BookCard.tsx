@@ -88,7 +88,7 @@ export function BookCard({
 
   const coverUrl = book.cover_hash
     ? buildYomiriUrl(protocolOrigin, `cover/${book.id}?v=${book.cover_hash}`)
-    : (book.cover_url ?? null);
+    : null;
 
   useEffect(() => {
     setCoverFailed(false);

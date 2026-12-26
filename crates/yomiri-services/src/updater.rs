@@ -1,175 +1,241 @@
-//! Read-only GitHub Releases update checker with strict semver comparison.
-//! Never downloads or executes unsigned binaries — returns release metadata and the
-//! official release page URL to open safely in the user's browser.
-
-use std::time::Duration;
-
-use yomiri_models::{YomiriError, YomiriResult, UpdateCheckResult};
-use reqwest::Client;
+//! Download only published assets of the official repository. Never execute an installer.
+use reqwest::{Client, Response};
+use semver::Version;
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::time::Duration;
+use yomiri_models::UpdateCheckResult;
 
-#[derive(Debug, Deserialize)]
-struct GithubRelease {
+const REPO: &str = "harycp/Yomiri";
+const MAX_BYTES: u64 = 96 * 1024 * 1024;
+
+#[derive(Deserialize)]
+struct Release {
     tag_name: String,
     name: Option<String>,
     body: Option<String>,
-    html_url: String,
     published_at: Option<String>,
     prerelease: bool,
     draft: bool,
+    assets: Vec<Asset>,
+}
+#[derive(Deserialize)]
+struct Asset {
+    name: String,
+    size: u64,
+    digest: Option<String>,
+    state: String,
 }
 
-/// Checks GitHub Releases for `<owner>/<repo>` and compares against `current_version`.
-pub async fn check_github_updates(
-    repo: &str,
-    current_version: &str,
-    include_prerelease: bool,
-) -> YomiriResult<UpdateCheckResult> {
-    let slug = repo.trim().trim_matches('/');
-    let valid_slug = slug
-        .split_once('/')
-        .is_some_and(|(o, r)| !o.is_empty() && !r.is_empty() && !r.contains('/'));
-    if !valid_slug {
-        return Err(YomiriError::ValidationError(
-            "Nama repositori pembaruan tidak valid.".to_string(),
-        ));
-    }
-
-    let endpoint = if include_prerelease {
-        format!("https://api.github.com/repos/{slug}/releases?per_page=10")
-    } else {
-        format!("https://api.github.com/repos/{slug}/releases/latest")
-    };
-
-    let client = Client::builder()
-        .connect_timeout(Duration::from_secs(6))
-        .timeout(Duration::from_secs(12))
-        .user_agent(format!("yomiri/{current_version}"))
+fn client() -> Result<Client, String> {
+    Client::builder()
+        .https_only(true)
+        .user_agent(concat!("Yomiri/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(180))
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            let host = attempt.url().host_str().unwrap_or_default();
+            if attempt.previous().len() < 5
+                && attempt.url().scheme() == "https"
+                && (host == "github.com" || host.ends_with(".githubusercontent.com"))
+            {
+                attempt.follow()
+            } else {
+                attempt.stop()
+            }
+        }))
         .build()
-        .map_err(|e| YomiriError::ServiceError(e.to_string()))?;
-
-    let resp = client
-        .get(&endpoint)
-        .header("Accept", "application/vnd.github+json")
+        .map_err(|_| "Tidak dapat memulai pembaruan.".into())
+}
+async fn request(client: &Client, url: String, timeout: u64) -> Result<Response, String> {
+    let response = client
+        .get(url)
+        .timeout(Duration::from_secs(timeout))
         .send()
         .await
-        .map_err(|_| {
-            YomiriError::ServiceError(
-                "Tidak dapat memeriksa pembaruan. Periksa koneksi internet Anda.".to_string(),
-            )
-        })?;
-
-    if resp.status().as_u16() == 404 {
-        return Ok(UpdateCheckResult {
-            current_version: normalize_semver_str(current_version),
-            latest_version: normalize_semver_str(current_version),
-            has_update: false,
-            release_name: format!("v{}", normalize_semver_str(current_version)),
-            release_notes: String::new(),
-            release_url: format!("https://github.com/{slug}/releases"),
-            published_at: None,
-            is_prerelease: false,
-        });
+        .map_err(|_| "GitHub tidak dapat dijangkau. Periksa koneksi Anda.")?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "GitHub mengembalikan status {}.",
+            response.status()
+        ));
     }
+    Ok(response)
+}
 
-    if !resp.status().is_success() {
-        return Err(YomiriError::ServiceError(format!(
-            "Gagal memeriksa pembaruan (kode {}).",
-            resp.status().as_u16()
-        )));
-    }
-
-    let release = if include_prerelease {
-        let list: Vec<GithubRelease> = resp
-            .json()
-            .await
-            .map_err(|e| YomiriError::ParseError(e.to_string()))?;
-        list.into_iter().find(|r| !r.draft)
-    } else {
-        let one: GithubRelease = resp
-            .json()
-            .await
-            .map_err(|e| YomiriError::ParseError(e.to_string()))?;
-        if one.draft { None } else { Some(one) }
-    };
-
-    let Some(rel) = release else {
-        return Ok(UpdateCheckResult {
-            current_version: normalize_semver_str(current_version),
-            latest_version: normalize_semver_str(current_version),
-            has_update: false,
-            release_name: format!("v{}", normalize_semver_str(current_version)),
-            release_notes: String::new(),
-            release_url: format!("https://github.com/{slug}/releases"),
-            published_at: None,
-            is_prerelease: false,
-        });
-    };
-
-    let cur_norm = normalize_semver_str(current_version);
-    let latest_norm = normalize_semver_str(&rel.tag_name);
-    let has_update = is_version_newer(&latest_norm, &cur_norm);
-
+async fn release(include_pre: bool) -> Result<(Release, Version), String> {
+    let client = client()?;
+    let response = request(
+        &client,
+        format!("https://api.github.com/repos/{REPO}/releases?per_page=20"),
+        20,
+    )
+    .await?;
+    let releases: Vec<Release> = response
+        .json()
+        .await
+        .map_err(|_| "Daftar rilis tidak valid.")?;
+    select(releases, include_pre).ok_or_else(|| "Belum ada rilis untuk kanal ini.".into())
+}
+fn select(list: Vec<Release>, pre: bool) -> Option<(Release, Version)> {
+    list.into_iter()
+        .filter_map(|r| {
+            let v = Version::parse(r.tag_name.strip_prefix('v')?).ok()?;
+            (!r.draft && (pre || (!r.prerelease && v.pre.is_empty()))).then_some((r, v))
+        })
+        .max_by(|a, b| a.1.cmp_precedence(&b.1))
+}
+fn newer(v: &Version, current: &str) -> bool {
+    Version::parse(current).is_ok_and(|old| v.cmp_precedence(&old).is_gt())
+}
+pub async fn check_github_updates(current: &str, pre: bool) -> Result<UpdateCheckResult, String> {
+    let (r, v) = release(pre).await?;
     Ok(UpdateCheckResult {
-        current_version: cur_norm,
-        latest_version: latest_norm.clone(),
-        has_update,
-        release_name: rel
-            .name
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| format!("v{latest_norm}")),
-        release_notes: rel.body.unwrap_or_default(),
-        release_url: rel.html_url,
-        published_at: rel.published_at,
-        is_prerelease: rel.prerelease,
+        current_version: current.into(),
+        latest_version: v.to_string(),
+        has_update: newer(&v, current),
+        release_name: r.name.unwrap_or_else(|| r.tag_name.clone()),
+        release_notes: r.body.unwrap_or_default(),
+        release_url: format!("https://github.com/{REPO}/releases/tag/{}", r.tag_name),
+        published_at: r.published_at,
+        is_prerelease: r.prerelease,
+        downloads: r
+            .assets
+            .iter()
+            .filter(|a| a.expected_digest().is_ok())
+            .map(|a| a.name.clone())
+            .collect(),
     })
 }
-
-#[must_use]
-pub fn normalize_semver_str(raw: &str) -> String {
-    raw.trim().trim_start_matches(['v', 'V']).to_string()
+impl Asset {
+    fn expected_digest(&self) -> Result<&str, String> {
+        self.digest
+            .as_deref()
+            .and_then(|s| s.strip_prefix("sha256:"))
+            .filter(|s| {
+                self.state == "uploaded"
+                    && (1..=MAX_BYTES).contains(&self.size)
+                    && s.len() == 64
+                    && s.bytes().all(|b| b.is_ascii_hexdigit())
+            })
+            .ok_or_else(|| "Ukuran atau SHA-256 unduhan tidak valid.".into())
+    }
+    fn verify(&self, size: u64, hash: Sha256) -> Result<(), String> {
+        if self.size != size
+            || !hex::encode(hash.finalize()).eq_ignore_ascii_case(self.expected_digest()?)
+        {
+            return Err("Verifikasi SHA-256 gagal. Berkas tidak disimpan.".into());
+        }
+        Ok(())
+    }
 }
-
-/// Returns `true` when `candidate` is strictly newer than `current` (semver major.minor.patch + prerelease).
-#[must_use]
-pub fn is_version_newer(candidate: &str, current: &str) -> bool {
-    let (c_core, c_pre) = split_semver(candidate);
-    let (cur_core, cur_pre) = split_semver(current);
-    match c_core.cmp(&cur_core) {
-        std::cmp::Ordering::Greater => true,
-        std::cmp::Ordering::Less => false,
-        std::cmp::Ordering::Equal => match (c_pre.is_empty(), cur_pre.is_empty()) {
-            (true, false) => true,  // stable > prerelease
-            (false, true) => false, // prerelease < stable
-            _ => c_pre > cur_pre,
-        },
+pub fn installer_name(version: &str, ext: &str) -> Result<String, String> {
+    let v = Version::parse(version).map_err(|_| "Versi tidak valid.")?;
+    match ext {
+        "exe" if cfg!(all(target_os = "windows", target_arch = "x86_64")) => {
+            Ok(format!("Yomiri_{v}_x64-setup.exe"))
+        }
+        "msi" if cfg!(all(target_os = "windows", target_arch = "x86_64")) => {
+            Ok(format!("Yomiri_{v}_x64.msi"))
+        }
+        "apk" if cfg!(all(target_os = "android", target_arch = "aarch64")) => {
+            Ok(format!("Yomiri_{v}_arm64.apk"))
+        }
+        _ => Err("Paket tidak tersedia untuk perangkat ini.".into()),
     }
 }
 
-fn split_semver(raw: &str) -> ([u64; 3], String) {
-    let norm = normalize_semver_str(raw);
-    let (core_part, pre) = norm
-        .split_once('-')
-        .map(|(a, b)| (a, b.to_string()))
-        .unwrap_or((&norm, String::new()));
-    let mut nums = [0u64; 3];
-    for (i, part) in core_part.split('.').take(3).enumerate() {
-        nums[i] = part.parse::<u64>().unwrap_or(0);
+pub async fn download(
+    current: &str,
+    version: &str,
+    ext: &str,
+    pre: bool,
+    sink: &mut impl std::io::Write,
+    progress: impl Fn(u64),
+) -> Result<u64, String> {
+    let name = installer_name(version, ext)?;
+    let (r, v) = release(pre).await?;
+    if !newer(&v, current) || v.to_string() != version {
+        return Err("Daftar rilis berubah. Periksa kembali.".into());
     }
-    (nums, pre)
+    let asset = r
+        .assets
+        .iter()
+        .find(|a| a.name == name)
+        .ok_or("Installer tidak tersedia.")?;
+    asset.expected_digest()?;
+    let mut res = request(
+        &client()?,
+        format!("https://github.com/{REPO}/releases/download/v{v}/{name}"),
+        180,
+    )
+    .await?;
+    if res.content_length().is_some_and(|n| n != asset.size) {
+        return Err("Ukuran installer tidak sesuai rilis.".into());
+    }
+    let mut received = 0u64;
+    let mut hash = Sha256::new();
+    let mut last = 0;
+    while let Some(chunk) = res.chunk().await.map_err(|_| "Unduhan terputus.")? {
+        received += chunk.len() as u64;
+        if received > asset.size {
+            return Err("Unduhan melebihi ukuran rilis.".into());
+        }
+        sink.write_all(&chunk)
+            .map_err(|_| "Tidak dapat menyimpan unduhan. Periksa ruang kosong.")?;
+        hash.update(&chunk);
+        let percent = (received * 100 / asset.size).min(99);
+        if percent != last {
+            progress(percent);
+            last = percent;
+        }
+    }
+    asset.verify(received, hash)?;
+    sink.flush().map_err(|_| "Gagal menyimpan installer.")?;
+    Ok(received)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
-    fn compares_semver_versions_accurately() {
-        assert!(is_version_newer("0.2.0", "0.1.0"));
-        assert!(is_version_newer("v1.0.0", "0.9.9"));
-        assert!(is_version_newer("0.2.0", "0.2.0-beta.1"));
-        assert!(!is_version_newer("0.2.0-beta.1", "0.2.0"));
-        assert!(!is_version_newer("0.1.0", "0.1.0"));
-        assert!(!is_version_newer("0.0.9", "0.1.0"));
+    fn rejects_corruption_and_missing_digests() {
+        let mut a = Asset {
+            name: String::new(),
+            size: 3,
+            digest: Some(format!("sha256:{}", hex::encode(Sha256::digest(b"abc")))),
+            state: "uploaded".into(),
+        };
+        assert!(a.verify(3, Sha256::new().chain_update(b"abc")).is_ok());
+        assert!(a.verify(3, Sha256::new().chain_update(b"abd")).is_err());
+        assert!(a.verify(2, Sha256::new().chain_update(b"ab")).is_err());
+        a.digest = None;
+        assert!(a.verify(3, Sha256::new().chain_update(b"abc")).is_err());
+        assert!(installer_name("../attack", "exe").is_err());
+        assert!(installer_name("1.0.0", "zip").is_err());
+    }
+    #[test]
+    fn filters_drafts_and_prereleases_and_compares_numbers() {
+        let make = |tag: &str, draft: bool| Release {
+            tag_name: tag.into(),
+            name: None,
+            body: None,
+            published_at: None,
+            prerelease: false,
+            draft,
+            assets: vec![],
+        };
+        let list = || {
+            vec![
+                make("v1.0.0-beta.2", false),
+                make("v1.0.0-beta.10", false),
+                make("v0.9.0", false),
+                make("v2.0.0", true),
+            ]
+        };
+        assert_eq!(select(list(), false).unwrap().1.to_string(), "0.9.0");
+        let v = select(list(), true).unwrap().1;
+        assert!(newer(&v, "1.0.0-beta.2"));
+        assert!(!newer(&v, "1.0.0"));
     }
 }

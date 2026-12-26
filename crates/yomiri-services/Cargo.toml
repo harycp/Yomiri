@@ -14,9 +14,11 @@ hex = "0.4"
 md-5 = "0.10"
 yomiri-xml.workspace = true
 reqwest.workspace = true
+semver = "1"
+sha2 = "0.10"
 serde.workspace = true
 serde_json.workspace = true
-tokio = { version = "1", features = ["macros", "rt", "sync"] }
+tokio = { version = "1", features = ["macros", "rt", "sync", "net"] }
 url = "2"
 
 [target.'cfg(windows)'.dependencies]

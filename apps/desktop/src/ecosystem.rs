@@ -1,15 +1,16 @@
 //! Phase 5 desktop orchestration helpers: KOReader Sync, OPDS catalog management & downloads,
 //! Obsidian/Anki note & vocab exports, App Lock secret lifecycle, and GitHub Releases updates.
 
-use std::{fs, path::PathBuf};
+use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
+use uuid::Uuid;
 use yomiri_formats::compute_partial_md5;
 use yomiri_models::{
-    AnkiExportReport, AppLockConfig, AppLockMode, AppLockStatus, Book, YomiriError, YomiriResult,
-    IntegrationsConfig, IntegrationsConfigView, KoreaderConfig, KoreaderConfigView,
-    KoreaderSyncReport, NoteFilter, ObsidianExportReport, OpdsCatalog, OpdsCatalogView, OpdsFeed,
-    ReadingProgress, UpdateCheckResult, VocabQuery,
+    AnkiExportReport, AppLockConfig, AppLockMode, AppLockStatus, Book, IntegrationsConfig,
+    IntegrationsConfigView, KoreaderConfig, KoreaderConfigView, KoreaderSyncReport, NoteFilter,
+    ObsidianExportReport, OpdsCatalog, OpdsCatalogView, OpdsFeed, ReadingProgress,
+    UpdateCheckResult, VocabQuery, YomiriError, YomiriResult,
 };
 use yomiri_services::{
     anki, app_lock, koreader,
@@ -17,11 +18,10 @@ use yomiri_services::{
     updater,
 };
 use yomiri_storage::StorageEngine;
-use uuid::Uuid;
 
 use crate::{
     keyring_vault,
-    session::{BookSessionPool, import_book_into_vault, resolve_book_vault_path},
+    session::{BookSessionPool, import_with_status, resolve_book_vault_path},
 };
 
 /// Returns all configured OPDS catalogs with Keyring `has_password` status (never exposing passwords).
@@ -56,7 +56,7 @@ pub fn save_opds_catalog_entry(
             "Nama dan alamat katalog wajib diisi.".to_string(),
         ));
     }
-    let effective_local = allow_local_network || opds::is_local_catalog_url(&clean_url);
+    let effective_local = allow_local_network;
     opds::validate_opds_url(&clean_url, effective_local)?;
 
     let mut list = storage.list_opds_catalogs()?;
@@ -69,6 +69,14 @@ pub fn save_opds_catalog_entry(
         .unwrap_or_else(|| Uuid::new_v4().to_string());
 
     let updated = if let Some(existing) = list.iter_mut().find(|c| c.id == cat_id) {
+        if (existing.url != clean_url || existing.username != username.trim())
+            && password.is_none()
+            && keyring_vault::has_opds_password(&cat_id)
+        {
+            return Err(YomiriError::ValidationError(
+                "Alamat atau akun berubah. Masukkan ulang sandi katalog.".into(),
+            ));
+        }
         existing.name = clean_name;
         existing.url = clean_url;
         existing.username = username.trim().to_string();
@@ -165,7 +173,8 @@ pub async fn download_and_import_opds_book(
     acquisition_url: &str,
     title_hint: &str,
     format_ext: Option<&str>,
-) -> YomiriResult<Book> {
+    progress: impl Fn(u64, Option<u64>),
+) -> YomiriResult<(Book, bool)> {
     let cat = find_catalog(storage, catalog_id)?;
     let pw = keyring_vault::load_opds_password(&cat.id);
     let auth = OpdsAuth {
@@ -180,18 +189,25 @@ pub async fn download_and_import_opds_book(
         .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric()))
         .unwrap_or("epub");
     let tmp_name = format!("opds-{}.{safe_ext}", Uuid::new_v4());
-    let tmp_path = storage.vault().cache_dir().join(tmp_name);
-
-    opds::download_opds_book_to_path(acquisition_url, &auth, &tmp_path).await?;
-    let imported = import_book_into_vault(storage, &tmp_path);
-    let _ = fs::remove_file(&tmp_path);
-    let mut book = imported?;
-    if book.title.starts_with("opds-") && !title_hint.trim().is_empty() {
+    let cache = storage
+        .vault()
+        .validate_child_path(&storage.vault().cache_dir())?;
+    // Also clean partial downloads when the session grant is revoked mid-stream.
+    let temp = crate::TempPickedFile {
+        path: cache.join(tmp_name),
+        delete_on_drop: true,
+    };
+    opds::download_opds_book_to_path(acquisition_url, &auth, &temp.path, progress).await?;
+    let (mut book, duplicate) = import_with_status(storage, &temp.path)?;
+    if !duplicate && book.title.starts_with("opds-") && !title_hint.trim().is_empty() {
         book.title = title_hint.trim().to_string();
         book.updated_at = Utc::now();
         storage.upsert_book(&book)?;
     }
-    Ok(book)
+    if !duplicate {
+        let _ = storage.record_download(&book.id, &cat.name);
+    }
+    Ok((book, duplicate))
 }
 
 // ============================================================================
@@ -679,10 +695,7 @@ pub async fn check_updates_entry(
     let settings = storage.get_settings()?;
     let include_pre = include_prerelease_override
         .unwrap_or_else(|| settings.update_channel.eq_ignore_ascii_case("prerelease"));
-    updater::check_github_updates(
-        &settings.update_repo,
-        env!("CARGO_PKG_VERSION"),
-        include_pre,
-    )
-    .await
+    updater::check_github_updates(env!("CARGO_PKG_VERSION"), include_pre)
+        .await
+        .map_err(YomiriError::ServiceError)
 }

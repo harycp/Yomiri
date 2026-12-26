@@ -11,10 +11,7 @@
  *    and stall watchdog.
  */
 
-import {
-  listSystemSpeechVoices,
-  synthesizeSystemSpeech,
-} from "./tauri";
+import { listSystemSpeechVoices, synthesizeSystemSpeech } from "./tauri";
 
 export interface FriendlyVoiceOption {
   uri: string;
@@ -75,23 +72,25 @@ async function discoverBrowserVoices(): Promise<FriendlyVoiceOption[]> {
   const synth = window.speechSynthesis;
 
   const mapVoices = (list: SpeechSynthesisVoice[]): FriendlyVoiceOption[] =>
-    list.map((v) => {
-      const cleanName = v.name
-        .replace(/^Microsoft\s+/i, "")
-        .replace(/\s+Desktop$/i, "")
-        .replace(/\s+Mobile$/i, "")
-        .replace(/\s+\(Natural\)/i, "")
-        .trim();
-      const lang = v.lang || "id-ID";
-      return {
-        uri: v.voiceURI,
-        name: cleanName || v.name,
-        lang,
-        langLabel: formatFriendlyLang(lang),
-        localService: v.localService,
-        source: "browser",
-      };
-    });
+    list
+      .filter((v) => v.localService)
+      .map((v) => {
+        const cleanName = v.name
+          .replace(/^Microsoft\s+/i, "")
+          .replace(/\s+Desktop$/i, "")
+          .replace(/\s+Mobile$/i, "")
+          .replace(/\s+\(Natural\)/i, "")
+          .trim();
+        const lang = v.lang || "id-ID";
+        return {
+          uri: v.voiceURI,
+          name: cleanName || v.name,
+          lang,
+          langLabel: formatFriendlyLang(lang),
+          localService: v.localService,
+          source: "browser",
+        };
+      });
 
   const immediate = synth.getVoices();
   if (immediate.length > 0) {
@@ -133,7 +132,8 @@ export async function discoverLocalVoices(): Promise<FriendlyVoiceOption[]> {
   // Deduplicate browser voices already represented by native Windows OneCore voices
   const seenKey = new Set(
     nativeVoices.map(
-      (v) => `${v.name.toLowerCase().split(" - ")[0].trim()}|${v.lang.slice(0, 2).toLowerCase()}`,
+      (v) =>
+        `${v.name.toLowerCase().split(" - ")[0].trim()}|${v.lang.slice(0, 2).toLowerCase()}`,
     ),
   );
   const extraBrowser = browserVoices.filter((v) => {
@@ -307,10 +307,10 @@ export class OfflineSpeechController {
       utt.rate = Math.max(0.5, Math.min(2.5, params.rate));
       utt.lang = params.langHint || "id-ID";
 
-      const voices = synth.getVoices();
+      const voices = synth.getVoices().filter((v) => v.localService);
       const matched = params.voiceUri
         ? voices.find((v) => v.voiceURI === params.voiceUri)
-        : voices.find(
+        : (voices.find(
             (v) =>
               v.localService &&
               v.lang
@@ -318,7 +318,11 @@ export class OfflineSpeechController {
                 .startsWith(utt.lang.slice(0, 2).toLowerCase()),
           ) ??
           voices.find((v) => v.localService) ??
-          voices[0];
+          voices[0]);
+      if (!matched) {
+        params.onError("Suara lokal tidak tersedia di perangkat ini.");
+        return;
+      }
       if (matched) {
         utt.voice = matched;
         utt.lang = matched.lang;

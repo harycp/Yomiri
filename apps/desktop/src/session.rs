@@ -71,6 +71,10 @@ impl BookSessionPool {
         }
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.open_docs.lock().is_ok_and(|books| books.is_empty())
+    }
+
     pub fn remove(&self, book_id: &str) {
         if let Ok(mut map) = self.open_docs.lock() {
             map.remove(book_id);
@@ -103,6 +107,13 @@ impl BookSessionPool {
 /// Imports a book file into `LocalVault`, computes MD5/partial-MD5 deduplication hashes,
 /// parses metadata + cover via `yomiri-formats`, and persists it to SQLite FTS5.
 pub fn import_book_into_vault(storage: &StorageEngine, source_path: &Path) -> YomiriResult<Book> {
+    import_with_status(storage, source_path).map(|(book, _)| book)
+}
+
+pub fn import_with_status(
+    storage: &StorageEngine,
+    source_path: &Path,
+) -> YomiriResult<(Book, bool)> {
     if !source_path.is_file() {
         return Err(YomiriError::NotFound(format!(
             "Berkas tidak ditemukan: {}",
@@ -113,8 +124,23 @@ pub fn import_book_into_vault(storage: &StorageEngine, source_path: &Path) -> Yo
     let fingerprint = compute_file_fingerprint(source_path)?;
 
     // Deduplicate by MD5 if already present in library
-    if let Some(existing) = storage.find_book_by_md5(&fingerprint.md5)? {
-        return Ok(existing);
+    if let Some(mut existing) = storage.find_book_by_md5(&fingerprint.md5)? {
+        if existing
+            .local_path
+            .as_deref()
+            .and_then(|p| storage.vault().validate_child_path(Path::new(p)).ok())
+            .is_some_and(|p| p.is_file())
+        {
+            return Ok((existing, true));
+        }
+        let restored = storage.vault().import_book_file(
+            &existing.id,
+            existing.format.as_str(),
+            source_path,
+        )?;
+        storage.attach_downloaded_book_path(&existing.id, &restored.to_string_lossy())?;
+        existing.local_path = Some(restored.to_string_lossy().into_owned());
+        return Ok((existing, false));
     }
 
     let doc = open_book(source_path, None)?;
@@ -174,8 +200,13 @@ pub fn import_book_into_vault(storage: &StorageEngine, source_path: &Path) -> Yo
         deleted_at: None,
     };
 
-    storage.upsert_book(&book)?;
-    Ok(book)
+    if let Err(e) = storage.upsert_book(&book) {
+        let _ = storage
+            .vault()
+            .remove_book_files(&book.id, book.local_path.as_deref());
+        return Err(e);
+    }
+    Ok((book, false))
 }
 
 /// Opens a book in the pool, updates `last_opened_at`, and returns full reader session state
@@ -470,4 +501,59 @@ pub fn resolve_book_vault_path(storage: &StorageEngine, book_id: &str) -> Yomiri
         YomiriError::NotFound("Berkas lokal buku tidak ditemukan di vault".to_string())
     })?;
     storage.vault().validate_child_path(Path::new(raw))
+}
+
+#[cfg(test)]
+mod import_tests {
+    use super::*;
+    #[test]
+    fn reimport_keeps_id_and_repairs_missing_binary() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let storage = StorageEngine::open_in_vault(root).unwrap();
+        let source = root.join("sample.txt");
+        std::fs::write(&source, b"Test document with some words.").unwrap();
+        let (first, duplicate) = import_with_status(&storage, &source).unwrap();
+        assert!(!duplicate);
+        assert!(import_with_status(&storage, &source).unwrap().1);
+        std::fs::remove_file(first.local_path.unwrap()).unwrap();
+        let (second, duplicate) = import_with_status(&storage, &source).unwrap();
+        assert!(!duplicate);
+        assert_eq!(first.id, second.id);
+        assert!(Path::new(&second.local_path.unwrap()).is_file());
+        assert_eq!(storage.list_books(false).unwrap().len(), 1);
+    }
+    #[tokio::test]
+    #[ignore = "queries Wikisumber and imports one EPUB into an isolated temporary library"]
+    async fn live_indonesian_book() {
+        use yomiri_services::opds::{OpdsAuth, download_opds_book_to_path, fetch_opds_feed};
+        let url = "https://id.wikisource.org/w/api.php";
+        let auth = OpdsAuth {
+            catalog_root_url: url,
+            username: "",
+            password: None,
+            allow_local_network: false,
+        };
+        let feed = fetch_opds_feed(url, &auth).await.unwrap();
+        let link = &feed.entries[0].acquisitions[0].href;
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("sample.epub");
+        let last = std::sync::atomic::AtomicU64::new(0);
+        let bytes = download_opds_book_to_path(link, &auth, &file, |n, _| {
+            assert!(n >= last.swap(n, std::sync::atomic::Ordering::Relaxed));
+        })
+        .await
+        .unwrap();
+        assert_eq!(bytes, last.into_inner());
+        let storage = StorageEngine::open_in_vault(temp.path().join("vault")).unwrap();
+        let (book, duplicate) = import_with_status(&storage, &file).unwrap();
+        assert!(!duplicate);
+        assert_eq!(book.format.as_str(), "epub");
+        let (same, duplicate) = import_with_status(&storage, &file).unwrap();
+        assert!(duplicate);
+        assert_eq!(same.id, book.id);
+        let local = resolve_book_vault_path(&storage, &book.id).unwrap();
+        assert!(open_book(&local, Some(book.format)).is_ok());
+        println!("EPUB verified, {} bytes", bytes);
+    }
 }

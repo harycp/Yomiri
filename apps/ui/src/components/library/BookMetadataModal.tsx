@@ -1,3 +1,5 @@
+import { CoverPreview } from "./CoverPreview";
+import { useYomiriStore } from "../../store/useYomiriStore";
 import { useState } from "react";
 import { BookOpenCheck, Check, Globe, Search, Sparkles, X } from "lucide-react";
 import {
@@ -40,9 +42,7 @@ export function BookMetadataModal({
   const [queryIsbn, setQueryIsbn] = useState(book.isbn ?? "");
   const [queryTitle, setQueryTitle] = useState(book.title);
   const [queryAuthor, setQueryAuthor] = useState(
-    book.author && book.author !== "Penulis Tidak Diketahui"
-      ? book.author
-      : "",
+    book.author && book.author !== "Penulis Tidak Diketahui" ? book.author : "",
   );
   const [searching, setSearching] = useState(false);
   const [candidates, setCandidates] = useState<MetadataCandidate[]>([]);
@@ -366,10 +366,13 @@ export function BookMetadataModal({
                   >
                     <div className="hr-cover aspect-[2/3.05] w-14 shrink-0">
                       {cand.cover_url ? (
-                        <img
-                          src={cand.cover_url}
-                          alt={cand.title}
-                          className="h-full w-full object-cover"
+                        <CoverPreview
+                          key={cand.cover_url}
+                          url={cand.cover_url}
+                          title={cand.title}
+                          onError={(message) =>
+                            useYomiriStore.getState().setStatusMessage(message)
+                          }
                         />
                       ) : (
                         <EmptyCover

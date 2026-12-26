@@ -303,7 +303,7 @@ pub struct UserSettings {
     #[serde(default)]
     pub shortcuts: HashMap<String, Vec<String>>,
     /// Automatically check GitHub Releases for newer app versions on startup.
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub auto_check_updates: bool,
     /// `"stable"` | `"prerelease"`.
     #[serde(default = "default_update_channel")]
@@ -323,7 +323,7 @@ impl Default for UserSettings {
             theme: AppTheme::ObsidianDark,
             locale: "id".to_string(),
             typography: ReaderTypography::default(),
-            auto_sync_enabled: true,
+            auto_sync_enabled: false,
             auto_snapshot_limit: 30,
             sidebar_collapsed: false,
             daily_goal_minutes: 30,
@@ -338,7 +338,7 @@ impl Default for UserSettings {
             web_search_url: default_web_search_url(),
             kindle_email: String::new(),
             shortcuts: HashMap::new(),
-            auto_check_updates: true,
+            auto_check_updates: false,
             update_channel: default_update_channel(),
             skipped_update_version: String::new(),
             update_repo: default_update_repo(),

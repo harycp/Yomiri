@@ -3,7 +3,7 @@
 pub mod drivers;
 pub mod engine;
 
-pub use drivers::{LocalFolderStore, RemoteObjectStore, S3Store, WebDavStore, gateway_b2};
+pub use drivers::{LocalFolderStore, RemoteObjectStore, S3Store, WebDavStore};
 pub use engine::{
     ConflictWinner, build_byo_store, resolve_timestamp_conflict, run_byo_store_sync,
     run_sync_cycle, test_sync_connection,
@@ -18,15 +18,15 @@ mod tests {
 
     use async_trait::async_trait;
     use chrono::{Duration, Utc};
-    use yomiri_models::{
-        Book, BookFormat, ConflictStrategy, YomiriError, YomiriResult, SyncConfig, SyncProviderKind,
-    };
-    use yomiri_storage::StorageEngine;
     use tempfile::tempdir;
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
     };
+    use yomiri_models::{
+        Book, BookFormat, ConflictStrategy, SyncConfig, SyncProviderKind, YomiriError, YomiriResult,
+    };
+    use yomiri_storage::StorageEngine;
 
     use super::*;
 
@@ -47,6 +47,44 @@ mod tests {
             resolve_timestamp_conflict(t1, t2, ConflictStrategy::PreferLocal),
             ConflictWinner::Local
         );
+    }
+
+    #[tokio::test]
+    async fn sync_rejects_books_outside_the_books_directory() {
+        let temp = tempdir().unwrap();
+        let store = LocalFolderStore::new(temp.path().join("remote")).unwrap();
+        let storage = StorageEngine::open_in_vault(temp.path().join("local")).unwrap();
+        let mut book = Book::new("Test", "Author", "test", BookFormat::Epub);
+        assert!(
+            storage
+                .vault()
+                .sync_target("../other", "epub", false)
+                .is_err()
+        );
+        assert!(
+            storage
+                .vault()
+                .sync_target(&book.id, "../other", true)
+                .is_err()
+        );
+        book.local_path = Some(
+            storage
+                .vault()
+                .database_path()
+                .to_string_lossy()
+                .into_owned(),
+        );
+        storage.upsert_book(&book).unwrap();
+        let cfg = SyncConfig {
+            provider: SyncProviderKind::LocalFolder,
+            auto_upload_books: true,
+            ..Default::default()
+        };
+        assert!(matches!(
+            run_byo_store_sync(&storage, &store, &cfg).await,
+            Err(YomiriError::Unauthorized(_))
+        ));
+        assert!(store.list_prefix("books").await.unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -75,7 +113,11 @@ mod tests {
             "md5-lp",
             BookFormat::Epub,
         );
-        book.local_path = Some(book_file.to_string_lossy().to_string());
+        let imported = storage_a
+            .vault()
+            .import_book_file(&book.id, "epub", &book_file)
+            .unwrap();
+        book.local_path = Some(imported.to_string_lossy().to_string());
         storage_a.upsert_book(&book).unwrap();
         storage_a
             .vault()

@@ -1,4 +1,4 @@
-//! Credential vault (`yomiri.vault`) isolating JWT tokens, WebDAV passwords,
+//! Credential vault (`yomiri.vault`) isolating WebDAV passwords,
 //! S3/B2 secret keys, SMTP app passwords, App Lock hashes, KOReader keys, and OPDS passwords
 //! strictly outside SQLite.
 //!
@@ -6,10 +6,9 @@
 //! - Android: app-private sandboxed file (`<app_local_data_dir>/.private_secrets.json`, `0o600`,
 //!   stored outside `vault/` so it is never synced, snapshotted, or backed up).
 
-use chrono::Utc;
 #[cfg(not(target_os = "android"))]
 use yomiri_models::YomiriError;
-use yomiri_models::{AuthTokens, AuthUser, YomiriResult, SyncSecrets};
+use yomiri_models::{SyncSecrets, YomiriResult};
 
 #[cfg(not(target_os = "android"))]
 use keyring::Entry;
@@ -17,24 +16,12 @@ use keyring::Entry;
 #[cfg(not(target_os = "android"))]
 const KEYRING_SERVICE: &str = "yomiri.vault";
 
-const KEY_ACCESS_TOKEN: &str = "auth_access_token";
-const KEY_REFRESH_TOKEN: &str = "auth_refresh_token";
-const KEY_EXPIRES_AT: &str = "auth_expires_at";
-const KEY_AUTH_USER: &str = "auth_user_json";
 const KEY_WEBDAV_PASSWORD: &str = "webdav_password";
 const KEY_S3_SECRET_KEY: &str = "s3_secret_key";
 const KEY_SMTP_APP_PASSWORD: &str = "smtp_app_password";
 const KEY_APP_LOCK_HASH: &str = "app_lock_secret_hash";
 const KEY_KOSYNC_AUTH_KEY: &str = "kosync_auth_key";
 const KEY_ANKI_API_KEY: &str = "anki_connect_api_key";
-
-#[derive(Debug, Clone)]
-pub struct StoredAuthSession {
-    pub access_token: String,
-    pub refresh_token: String,
-    pub expires_at_unix: i64,
-    pub user: AuthUser,
-}
 
 #[cfg(target_os = "android")]
 mod mobile_store {
@@ -64,17 +51,22 @@ mod mobile_store {
         SECRETS_FILE.get()
     }
 
-    fn read_map(p: &Path) -> BTreeMap<String, String> {
-        fs::read_to_string(p)
-            .ok()
-            .and_then(|raw| serde_json::from_str::<BTreeMap<String, String>>(&raw).ok())
-            .unwrap_or_default()
+    fn read_map(p: &Path) -> YomiriResult<BTreeMap<String, String>> {
+        match fs::read(p) {
+            Ok(data) => serde_json::from_slice(&data).map_err(|_| {
+                YomiriError::StorageError(
+                    "Penyimpanan kredensial tidak terbaca. Data lama dipertahankan.".into(),
+                )
+            }),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+            Err(e) => Err(e.into()),
+        }
     }
 
     pub fn get(account: &str) -> Option<String> {
         let _guard = lock().lock().ok()?;
         let p = path()?;
-        read_map(p).remove(account).filter(|s| !s.is_empty())
+        read_map(p).ok()?.remove(account).filter(|s| !s.is_empty())
     }
 
     pub fn set(account: &str, value: Option<&str>) -> YomiriResult<()> {
@@ -84,7 +76,7 @@ mod mobile_store {
         let p = path().ok_or_else(|| {
             YomiriError::Unauthorized("Penyimpanan kredensial belum siap".to_string())
         })?;
-        let mut map = read_map(p);
+        let mut map = read_map(p)?;
         match value.map(str::trim).filter(|s| !s.is_empty()) {
             Some(secret) => {
                 map.insert(account.to_string(), secret.to_string());
@@ -94,14 +86,16 @@ mod mobile_store {
             }
         }
         let json = serde_json::to_vec(&map)?;
-        let tmp = p.with_extension("json.tmp");
-        fs::write(&tmp, json)
-            .map_err(|e| YomiriError::IoError(format!("Gagal menyimpan kredensial lokal: {e}")))?;
-        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
-        fs::rename(&tmp, p).map_err(|e| {
-            YomiriError::IoError(format!("Gagal memperbarui kredensial lokal: {e}"))
-        })?;
-        let _ = fs::set_permissions(p, fs::Permissions::from_mode(0o600));
+        use std::io::Write;
+        let folder = p
+            .parent()
+            .ok_or_else(|| YomiriError::StorageError("Folder kredensial tidak tersedia.".into()))?;
+        let mut tmp = tempfile::NamedTempFile::new_in(folder)?;
+        tmp.as_file()
+            .set_permissions(fs::Permissions::from_mode(0o600))?;
+        tmp.write_all(&json)?;
+        tmp.as_file().sync_all()?;
+        tmp.persist(p).map_err(|e| e.error)?;
         Ok(())
     }
 }
@@ -157,50 +151,9 @@ fn set_optional(account: &str, value: Option<&str>) -> YomiriResult<()> {
     }
 }
 
-pub fn save_auth_tokens(tokens: &AuthTokens) -> YomiriResult<()> {
-    let expires_at = Utc::now().timestamp() + tokens.expires_in_seconds;
-    let user_json = serde_json::to_string(&tokens.user)?;
-    set_optional(KEY_ACCESS_TOKEN, Some(&tokens.access_token))?;
-    set_optional(KEY_REFRESH_TOKEN, Some(&tokens.refresh_token))?;
-    set_optional(KEY_EXPIRES_AT, Some(&expires_at.to_string()))?;
-    set_optional(KEY_AUTH_USER, Some(&user_json))?;
-    Ok(())
-}
-
-pub fn update_cached_user(user: &AuthUser) -> YomiriResult<()> {
-    let user_json = serde_json::to_string(user)?;
-    set_optional(KEY_AUTH_USER, Some(&user_json))
-}
-
-#[must_use]
-pub fn load_auth_session() -> Option<StoredAuthSession> {
-    let access_token = get_optional(KEY_ACCESS_TOKEN)?;
-    let refresh_token = get_optional(KEY_REFRESH_TOKEN)?;
-    let expires_at_unix = get_optional(KEY_EXPIRES_AT)
-        .and_then(|s| s.parse::<i64>().ok())
-        .unwrap_or(0);
-    let user_json = get_optional(KEY_AUTH_USER)?;
-    let user: AuthUser = serde_json::from_str(&user_json).ok()?;
-    Some(StoredAuthSession {
-        access_token,
-        refresh_token,
-        expires_at_unix,
-        user,
-    })
-}
-
-pub fn clear_auth_tokens() {
-    let _ = set_optional(KEY_ACCESS_TOKEN, None);
-    let _ = set_optional(KEY_REFRESH_TOKEN, None);
-    let _ = set_optional(KEY_EXPIRES_AT, None);
-    let _ = set_optional(KEY_AUTH_USER, None);
-}
-
 #[must_use]
 pub fn load_sync_secrets() -> SyncSecrets {
     SyncSecrets {
-        access_token: get_optional(KEY_ACCESS_TOKEN),
-        refresh_token: get_optional(KEY_REFRESH_TOKEN),
         webdav_password: get_optional(KEY_WEBDAV_PASSWORD),
         s3_secret_key: get_optional(KEY_S3_SECRET_KEY),
         smtp_app_password: get_optional(KEY_SMTP_APP_PASSWORD),

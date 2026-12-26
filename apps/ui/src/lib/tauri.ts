@@ -1,12 +1,15 @@
 import { version as appVersion } from "../../package.json";
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 export type AppTheme = "obsidian_dark" | "paper_light" | "warm_sepia";
 export type ReaderViewMode = "single" | "double" | "scroll";
 export type WritingDirection = "ltr" | "rtl" | "verticalrl";
 export type HighlightStyle =
-  "background" | "underline" | "strikethrough" | "wavy";
+  | "background"
+  | "underline"
+  | "strikethrough"
+  | "wavy";
 export type NoteContentFormat = "text" | "markdown" | "html" | "ink_svg";
 
 export interface AppInfo {
@@ -571,6 +574,7 @@ export interface AppLockStatus extends AppLockConfig {
 }
 
 export interface UpdateCheckResult {
+  downloads: string[];
   current_version: string;
   latest_version: string;
   has_update: boolean;
@@ -652,42 +656,12 @@ export interface SnapshotInfo {
   size_bytes: number;
 }
 
-export interface AiProviderPreset {
-  id: string;
-  display_name: string;
-  base_url: string;
-  default_model: string;
-  free_tier_note: string;
-}
-
-// =============================================================================
-// Phase 3 Types: Gateway Auth, Multi-Cloud Sync, Metadata & Send-to-Kindle
-// =============================================================================
-
-export interface AuthUser {
-  id: string;
-  email: string;
-  displayName: string;
-  avatarUrl?: string | null;
-  emailVerifiedAt?: string | null;
-  createdAt: string;
-}
-
-export interface AuthSessionStatus {
-  authenticated: boolean;
-  needsReauth: boolean;
-  user?: AuthUser | null;
-  deviceId: string;
-  gatewayUrl: string;
-}
-
+// Personal storage and optional integrations
 export type ConflictStrategy = "lastwritewins" | "preferlocal" | "prefercloud";
-export type SyncProviderKind =
-  "none" | "yomiri_cloud" | "web_dav" | "s3_r2" | "local_folder";
+export type SyncProviderKind = "none" | "web_dav" | "s3_r2" | "local_folder";
 
 export interface SyncConfig {
   provider: SyncProviderKind;
-  gateway_url: string;
   conflict_strategy: ConflictStrategy;
   auto_sync_on_startup: boolean;
   auto_sync_on_book_close: boolean;
@@ -737,16 +711,6 @@ export interface ConnectionTestResult {
   message: string;
 }
 
-export interface UserDevice {
-  id: string;
-  user_id: string;
-  device_name: string;
-  platform: string;
-  app_version: string;
-  last_seen_at: string;
-  is_current: boolean;
-}
-
 export interface MetadataSearchQuery {
   isbn?: string | null;
   title?: string | null;
@@ -780,7 +744,7 @@ export interface BookDetailsPatch {
   cover_url?: string | null;
 }
 
-export type SendToKindleMode = "gateway" | "personal_smtp";
+export type SendToKindleMode = "personal_smtp";
 
 export interface SendToKindlePayload {
   book_id: string;
@@ -805,10 +769,9 @@ export interface SyncEventPayload {
 
 export const DEFAULT_SYNC_CONFIG: SyncConfig = {
   provider: "none",
-  gateway_url: "http://127.0.0.1:8787",
   conflict_strategy: "lastwritewins",
-  auto_sync_on_startup: true,
-  auto_sync_on_book_close: true,
+  auto_sync_on_startup: false,
+  auto_sync_on_book_close: false,
   auto_sync_interval_minutes: 0,
   auto_upload_books: true,
   auto_download_books: false,
@@ -882,7 +845,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   theme: "obsidian_dark",
   locale: "id",
   typography: DEFAULT_TYPOGRAPHY,
-  auto_sync_enabled: true,
+  auto_sync_enabled: false,
   auto_snapshot_limit: 30,
   sidebar_collapsed: false,
   daily_goal_minutes: 30,
@@ -892,7 +855,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   web_search_url: "https://www.google.com/search?q={query}",
   kindle_email: "",
   shortcuts: {},
-  auto_check_updates: true,
+  auto_check_updates: false,
   update_channel: "stable",
   skipped_update_version: "",
   update_repo: "harycp/yomiri",
@@ -1079,35 +1042,6 @@ export async function getSettings(): Promise<UserSettings> {
 export async function saveSettings(settings: UserSettings): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke<void>("save_settings", { settings });
-}
-
-export async function listFreeAiPresets(): Promise<AiProviderPreset[]> {
-  if (!isTauriRuntime()) {
-    return [
-      {
-        id: "gemini",
-        display_name: "Google Gemini (OpenAI Compat)",
-        base_url: "https://generativelanguage.googleapis.com/v1beta/openai",
-        default_model: "gemini-2.5-flash",
-        free_tier_note: "Free tier via Google AI Studio",
-      },
-      {
-        id: "groq",
-        display_name: "Groq Cloud",
-        base_url: "https://api.groq.com/openai/v1",
-        default_model: "llama-3.3-70b-versatile",
-        free_tier_note: "Free tier ultra-cepat",
-      },
-      {
-        id: "ollama",
-        display_name: "Ollama (Local Offline)",
-        base_url: "http://127.0.0.1:11434/v1",
-        default_model: "qwen2.5:7b",
-        free_tier_note: "100% lokal & privat",
-      },
-    ];
-  }
-  return invoke<AiProviderPreset[]>("list_free_ai_presets");
 }
 
 // =============================================================================
@@ -1409,101 +1343,6 @@ export async function readBookRawBytes(bookId: string): Promise<Uint8Array> {
 }
 
 // =============================================================================
-// Phase 3 IPC Wrappers: Auth/OTP, Devices, Multi-Cloud Sync, Metadata & Kindle
-// =============================================================================
-
-export async function getAuthStatus(): Promise<AuthSessionStatus> {
-  if (!isTauriRuntime()) {
-    return {
-      authenticated: false,
-      needsReauth: false,
-      user: null,
-      deviceId: "browser-preview",
-      gatewayUrl: DEFAULT_SYNC_CONFIG.gateway_url,
-    };
-  }
-  return invoke<AuthSessionStatus>("get_auth_status");
-}
-
-export async function authRegister(
-  email: string,
-  password: string,
-  displayName?: string | null,
-): Promise<AuthSessionStatus> {
-  return invoke<AuthSessionStatus>("auth_register", {
-    email,
-    password,
-    displayName: displayName?.trim() || null,
-  });
-}
-
-export async function authLogin(
-  email: string,
-  password: string,
-): Promise<AuthSessionStatus> {
-  return invoke<AuthSessionStatus>("auth_login", { email, password });
-}
-
-export async function authSendOtp(
-  email: string,
-  purpose: "verify_email" | "login_otp" | "reset_password",
-): Promise<void> {
-  if (!isTauriRuntime()) return;
-  await invoke<void>("auth_send_otp", { email, purpose });
-}
-
-export async function authVerifyOtp(
-  email: string,
-  purpose: "verify_email" | "login_otp" | "reset_password",
-  code: string,
-): Promise<AuthSessionStatus> {
-  return invoke<AuthSessionStatus>("auth_verify_otp", {
-    email,
-    purpose,
-    code,
-  });
-}
-
-export async function authResetPassword(
-  email: string,
-  code: string,
-  newPassword: string,
-): Promise<void> {
-  if (!isTauriRuntime()) return;
-  await invoke<void>("auth_reset_password", { email, code, newPassword });
-}
-
-export async function authLogout(): Promise<AuthSessionStatus> {
-  if (!isTauriRuntime()) {
-    return {
-      authenticated: false,
-      needsReauth: false,
-      user: null,
-      deviceId: "browser-preview",
-      gatewayUrl: DEFAULT_SYNC_CONFIG.gateway_url,
-    };
-  }
-  return invoke<AuthSessionStatus>("auth_logout");
-}
-
-export async function handleAuthCallback(
-  rawUrl: string,
-): Promise<AuthSessionStatus> {
-  return invoke<AuthSessionStatus>("handle_auth_callback", { rawUrl });
-}
-
-export async function listDevices(): Promise<UserDevice[]> {
-  if (!isTauriRuntime()) return [];
-  return invoke<UserDevice[]>("list_devices");
-}
-
-export async function revokeDevice(
-  targetDeviceId: string,
-): Promise<UserDevice[]> {
-  if (!isTauriRuntime()) return [];
-  return invoke<UserDevice[]>("revoke_device", { targetDeviceId });
-}
-
 export async function getSyncConfig(): Promise<SyncConfigView> {
   if (!isTauriRuntime()) {
     return {
@@ -1556,6 +1395,8 @@ export async function testSyncConnection(): Promise<ConnectionTestResult> {
       message: "Mode pratinjau peramban tidak menjalankan uji koneksi native.",
     };
   }
+  if (["web_dav", "s3_r2"].includes((await getSyncConfig()).config.provider))
+    await requestAccess("sync");
   return invoke<ConnectionTestResult>("test_sync_connection");
 }
 
@@ -1571,6 +1412,8 @@ export async function syncNow(): Promise<SyncReport> {
       status_message: "Sinkronisasi tidak tersedia di pratinjau peramban.",
     };
   }
+  if (["web_dav", "s3_r2"].includes((await getSyncConfig()).config.provider))
+    await requestAccess("sync");
   return invoke<SyncReport>("sync_now");
 }
 
@@ -1588,12 +1431,14 @@ export async function lookupBookMetadata(
   query: MetadataSearchQuery,
 ): Promise<MetadataCandidate[]> {
   if (!isTauriRuntime()) return [];
+  await requestAccess("metadata");
   return invoke<MetadataCandidate[]>("lookup_book_metadata", { query });
 }
 
 export async function applyBookMetadata(
   patch: BookDetailsPatch,
 ): Promise<Book> {
+  await requestAccess("cover");
   return invoke<Book>("apply_book_metadata", { patch });
 }
 
@@ -1601,6 +1446,7 @@ export async function sendToKindle(
   payload: SendToKindlePayload,
   saveDefaultEmail = true,
 ): Promise<SendToKindleResult> {
+  await requestAccess("mail");
   return invoke<SendToKindleResult>("send_to_kindle", {
     payload,
     saveDefaultEmail,
@@ -1616,15 +1462,6 @@ export async function onSyncUpdated(
   });
 }
 
-export async function onAuthUpdated(
-  handler: (payload: AuthSessionStatus) => void,
-): Promise<UnlistenFn> {
-  if (!isTauriRuntime()) return () => {};
-  return listen<AuthSessionStatus>("yomiri://auth-updated", (event) => {
-    handler(event.payload);
-  });
-}
-
 // =============================================================================
 // Phase 4 IPC Wrappers: Fixed-Layout Page Metadata & Native Local Offline OCR
 // =============================================================================
@@ -1634,7 +1471,13 @@ export async function getFixedPageMeta(
   pageIndex: number,
 ): Promise<FixedPageMeta> {
   if (!isTauriRuntime()) {
-    return { pageIndex, width: null, height: null, notes: null, textOverlay: [] };
+    return {
+      pageIndex,
+      width: null,
+      height: null,
+      notes: null,
+      textOverlay: [],
+    };
   }
   return invoke<FixedPageMeta>("get_fixed_page_meta", { bookId, pageIndex });
 }
@@ -1794,7 +1637,9 @@ export async function deleteOpdsCatalog(catalogId: string): Promise<void> {
 export async function browseOpdsFeed(
   catalogId: string,
   feedUrl?: string | null,
+  prompt = true,
 ): Promise<OpdsFeed> {
+  if (prompt) await requestAccess("catalog");
   return invoke<OpdsFeed>("browse_opds_feed", {
     catalogId,
     feedUrl: feedUrl ?? null,
@@ -1805,7 +1650,9 @@ export async function searchOpdsCatalog(
   catalogId: string,
   searchUrl: string,
   query: string,
+  prompt = true,
 ): Promise<OpdsFeed> {
+  if (prompt) await requestAccess("catalog");
   return invoke<OpdsFeed>("search_opds_catalog", {
     catalogId,
     searchUrl,
@@ -1813,18 +1660,40 @@ export async function searchOpdsCatalog(
   });
 }
 
+export interface CatalogDownload {
+  book_id: string;
+  title: string;
+  source: string;
+  downloaded_at: string;
+}
+export async function catalogDownloadHistory(): Promise<CatalogDownload[]> {
+  return isTauriRuntime() ? invoke("catalog_download_history") : [];
+}
+export async function clearCatalogDownloadHistory() {
+  if (isTauriRuntime()) await invoke<void>("clear_catalog_download_history");
+}
+
 export async function downloadOpdsBook(
   catalogId: string,
   acquisitionUrl: string,
   titleHint: string,
-  formatExt?: string | null,
-): Promise<Book> {
-  return invoke<Book>("download_opds_book", {
+  formatExt: string | null,
+  onProgress: (value: [number, number | null]) => void,
+): Promise<[Book, boolean]> {
+  await requestAccess("catalog");
+  const progress = new Channel<[number, number | null]>();
+  progress.onmessage = onProgress;
+  return invoke<[Book, boolean]>("download_opds_book", {
     catalogId,
     acquisitionUrl,
     titleHint,
-    formatExt: formatExt ?? null,
+    formatExt,
+    progress,
   });
+}
+
+export async function allowCatalogSearch() {
+  await requestAccess("catalog");
 }
 
 export async function getKoreaderConfig(): Promise<KoreaderConfigView> {
@@ -1856,6 +1725,7 @@ export async function registerKoreaderAccount(
   username: string,
   password: string,
 ): Promise<KoreaderConfigView> {
+  await requestAccess("progress");
   return invoke<KoreaderConfigView>("register_koreader_account", {
     serverUrl,
     username,
@@ -1864,12 +1734,14 @@ export async function registerKoreaderAccount(
 }
 
 export async function testKoreaderConnection(): Promise<void> {
+  await requestAccess("progress");
   await invoke<void>("test_koreader_connection");
 }
 
 export async function syncKoreaderProgress(
   bookId?: string | null,
 ): Promise<KoreaderSyncReport> {
+  await requestAccess("progress");
   return invoke<KoreaderSyncReport>("sync_koreader_progress", {
     bookId: bookId ?? null,
   });
@@ -1916,6 +1788,7 @@ export async function syncObsidianNow(
 }
 
 export async function testAnkiConnection(): Promise<string[]> {
+  await requestAccess("anki");
   return invoke<string[]>("test_anki_connection");
 }
 
@@ -1923,6 +1796,7 @@ export async function exportNotesToAnki(
   bookId?: string | null,
   noteId?: string | null,
 ): Promise<AnkiExportReport> {
+  await requestAccess("anki");
   return invoke<AnkiExportReport>("export_notes_to_anki", {
     bookId: bookId ?? null,
     noteId: noteId ?? null,
@@ -1932,6 +1806,7 @@ export async function exportNotesToAnki(
 export async function exportVocabToAnki(
   bookId?: string | null,
 ): Promise<AnkiExportReport> {
+  await requestAccess("anki");
   return invoke<AnkiExportReport>("export_vocab_to_anki", {
     bookId: bookId ?? null,
   });
@@ -1980,23 +1855,104 @@ export async function disableAppLock(
 export async function checkAppUpdates(
   includePrerelease?: boolean | null,
 ): Promise<UpdateCheckResult> {
+  await requestAccess("updates");
   return invoke<UpdateCheckResult>("check_app_updates", {
     includePrerelease: includePrerelease ?? null,
   });
 }
 
-export async function openExternalUrl(url: string): Promise<void> {
-  const trimmed = url.trim();
-  if (!trimmed.startsWith("https://") && !trimmed.startsWith("http://")) {
-    throw new Error("Tautan tidak valid.");
+export const networkLabels = {
+  catalog: [
+    "Katalog buku",
+    "Buka katalog, cari judul dan unduh buku dari penyedia pilihan Anda.",
+  ],
+  metadata: [
+    "Metadata",
+    "Kirim judul, penulis atau ISBN ke Open Library dan Google Books.",
+  ],
+  cover: ["Sampul", "Unduh gambar dari penyedia sampul yang dipilih."],
+  sync: [
+    "Sinkronisasi pribadi",
+    "Kirim data pustaka dan berkas pilihan ke WebDAV atau S3 Anda.",
+  ],
+  mail: [
+    "Kirim ke Kindle",
+    "Kirim buku dan alamat tujuan melalui email pribadi.",
+  ],
+  progress: [
+    "Progres membaca",
+    "Hubungkan akun sinkronisasi progres eksternal.",
+  ],
+  anki: [
+    "Anki",
+    "Kirim catatan atau kosakata ke alamat AnkiConnect yang Anda atur.",
+  ],
+  web: [
+    "Pencarian web",
+    "Buka teks terpilih di mesin pencari melalui browser.",
+  ],
+  updates: ["Pembaruan", "Periksa rilis dan unduh installer dari GitHub."],
+} as const;
+export type NetworkFeature = keyof typeof networkLabels;
+
+export async function networkPermissions(): Promise<NetworkFeature[]> {
+  return isTauriRuntime() ? invoke("network_permissions") : [];
+}
+export async function setNetworkPermission(
+  feature: NetworkFeature | null,
+  enabled: boolean,
+) {
+  if (!isTauriRuntime()) return [];
+  const result = await invoke<NetworkFeature[]>("set_network_permission", {
+    feature,
+    enabled,
+  });
+  window.dispatchEvent(new Event("yomiri-network"));
+  return result;
+}
+async function requestAccess(feature: NetworkFeature) {
+  if (!isTauriRuntime())
+    throw new Error("Buka aplikasi Yomiri untuk mengakses layanan ini.");
+  if ((await networkPermissions()).includes(feature)) return;
+  const [title, text] = networkLabels[feature];
+  const answer = await invoke<string>("plugin:dialog|message", {
+    title,
+    message:
+      text +
+      "\n\nIzinkan selama sesi ini? Anda dapat mencabut izin melalui Pengaturan.",
+    buttons: "OkCancel",
+  });
+  if (answer !== "Ok") {
+    throw new Error("Akses dibatalkan.");
   }
-  if (!isTauriRuntime()) {
-    window.open(trimmed, "_blank", "noopener,noreferrer");
-    return;
-  }
-  await invoke<void>("plugin:opener|open_url", { url: trimmed, with: null });
+  await setNetworkPermission(feature, true);
 }
 
+export async function openWebSearch(url: string) {
+  await requestAccess("web");
+  await invoke<void>("open_web_search", { url });
+}
+
+export async function downloadUpdate(
+  version: string,
+  extension: string,
+  includePrerelease: boolean,
+  onProgress: (value: number) => void,
+) {
+  await requestAccess("updates");
+  const stop = await listen<number>("yomiri://download-progress", (e) =>
+    onProgress(e.payload),
+  );
+  try {
+    return await invoke<string | null>("download_update", {
+      version,
+      extension,
+      includePrerelease,
+    });
+  } finally {
+    stop();
+  }
+}
 export interface SystemVoiceInfo {
   id: string;
   name: string;
@@ -2027,4 +1983,19 @@ export async function synthesizeSystemSpeech(
 export async function openOsSpeechSettings(): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke<void>("open_os_speech_settings");
+}
+
+export interface StorageReport {
+  sizes: Record<string, number>;
+  total: number;
+  missing: string[];
+}
+export async function storageReport(): Promise<StorageReport> {
+  if (!isTauriRuntime()) return { sizes: {}, total: 0, missing: [] };
+  return invoke<StorageReport>("storage_report");
+}
+
+export async function previewCover(url: string) {
+  await requestAccess("cover");
+  return invoke<string>("preview_cover", { url });
 }

@@ -39,6 +39,7 @@ import {
   IntegrationsSettingsTab,
   ShortcutsSettingsCard,
   UpdatesSettingsCard,
+  NetworkSettingsCard,
 } from "./Phase5SettingsSections";
 
 interface SettingsPanelProps {
@@ -573,6 +574,7 @@ export function SettingsPanel({
           />
 
           {/* App Updates */}
+          <NetworkSettingsCard />
           <UpdatesSettingsCard
             settings={settings}
             onUpdateSettings={onUpdateSettings}

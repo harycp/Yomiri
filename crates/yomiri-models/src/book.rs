@@ -167,8 +167,8 @@ pub struct SectionInfo {
     pub byte_size: u64,
 }
 
-/// Core Book entity persisted in local SQLite & synced with PostgreSQL.
-/// Covers are stored in Cloudinary; large book binaries stay local or in Backblaze B2.
+/// Core Book entity persisted in SQLite and shared through optional personal sync.
+/// Books and covers are stored locally. Keep historical remote identifiers for old archives.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Book {
     pub id: String,
@@ -187,9 +187,9 @@ pub struct Book {
     /// Remote object key on Backblaze B2 / S3 / WebDAV.
     pub remote_object_key: Option<String>,
     pub cover_hash: Option<String>,
-    /// Cloudinary optimized delivery URL.
+    /// Original cover URL, never fetched on library display.
     pub cover_url: Option<String>,
-    /// Cloudinary public_id for lifecycle deletion/updates.
+    /// Legacy remote cover identifier.
     pub cover_public_id: Option<String>,
     pub charset: Option<String>,
     pub published_at: Option<String>,

@@ -11,13 +11,7 @@
 //!   explicitly local self-hosted Calibre/Komga/Kavita catalogs.
 //! - Hard size caps: 10 MiB for feeds, 500 MiB streaming download directly to disk.
 
-use std::{
-    fs::File,
-    io::Write,
-    net::{IpAddr, ToSocketAddrs},
-    path::Path,
-    time::Duration,
-};
+use std::{fs::File, io::Write, net::IpAddr, path::Path, time::Duration};
 
 use reqwest::{Client, Url, redirect::Policy};
 use yomiri_models::{OpdsEntry, OpdsFeed, OpdsLink, YomiriError, YomiriResult};
@@ -75,8 +69,15 @@ pub fn validate_opds_url(raw: &str, allow_local_network: bool) -> YomiriResult<U
         .host_str()
         .ok_or_else(|| YomiriError::ValidationError("Host katalog tidak ditemukan.".to_string()))?;
 
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(YomiriError::ValidationError(
+            "Gunakan kolom akun untuk kredensial katalog.".into(),
+        ));
+    }
+    let host = host.trim_start_matches('[').trim_end_matches(']');
     // Check literal IP or resolved addresses
     if let Ok(ip) = host.parse::<IpAddr>() {
+        let ip = ip.to_canonical();
         if is_always_blocked_ip(ip) {
             return Err(YomiriError::Unauthorized(
                 "Alamat tujuan diblokir demi keamanan jaringan.".to_string(),
@@ -87,42 +88,18 @@ pub fn validate_opds_url(raw: &str, allow_local_network: bool) -> YomiriResult<U
                 "Katalog publik tidak diizinkan mengakses jaringan lokal.".to_string(),
             ));
         }
-    } else if !allow_local_network {
-        let lower = host.to_ascii_lowercase();
-        if lower == "localhost" || lower.ends_with(".local") || lower.ends_with(".localhost") {
+    } else {
+        let lower = host.trim_end_matches('.').to_ascii_lowercase();
+        if !allow_local_network
+            && (lower == "localhost" || lower.ends_with(".local") || lower.ends_with(".localhost"))
+        {
             return Err(YomiriError::Unauthorized(
                 "Katalog publik tidak diizinkan mengakses jaringan lokal.".to_string(),
             ));
         }
-        let port = url.port_or_known_default().unwrap_or(80);
-        if let Ok(addrs) = (host, port).to_socket_addrs() {
-            for addr in addrs {
-                let ip = addr.ip();
-                if is_always_blocked_ip(ip) || is_private_or_loopback_ip(ip) {
-                    return Err(YomiriError::Unauthorized(
-                        "Alamat tujuan mengarah ke jaringan lokal yang diblokir.".to_string(),
-                    ));
-                }
-            }
-        }
     }
 
     Ok(url)
-}
-
-#[must_use]
-pub fn is_local_catalog_url(raw: &str) -> bool {
-    let Ok(url) = Url::parse(raw.trim()) else {
-        return false;
-    };
-    let Some(host) = url.host_str() else {
-        return false;
-    };
-    let lower = host.to_ascii_lowercase();
-    if lower == "localhost" || lower.ends_with(".local") || lower.ends_with(".localhost") {
-        return true;
-    }
-    host.parse::<IpAddr>().is_ok_and(is_private_or_loopback_ip)
 }
 
 fn should_attach_auth(target: &Url, auth: &OpdsAuth<'_>) -> bool {
@@ -140,35 +117,63 @@ fn should_attach_auth(target: &Url, auth: &OpdsAuth<'_>) -> bool {
     origin_tuple(&root) == origin_tuple(target)
 }
 
-fn build_opds_client() -> YomiriResult<Client> {
+fn opds_builder() -> reqwest::ClientBuilder {
     // Handle redirects manually so we validate every hop for SSRF and strip auth cross-origin
     Client::builder()
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(45))
         .redirect(Policy::none())
-        .user_agent("yomiri/0.1")
-        .build()
-        .map_err(|e| YomiriError::ServiceError(e.to_string()))
+        .user_agent(concat!(
+            "Yomiri/",
+            env!("CARGO_PKG_VERSION"),
+            " (https://github.com/harycp/Yomiri)"
+        ))
 }
 
-async fn send_opds_get(
-    client: &Client,
+pub(crate) async fn send_opds_get(
     initial_url: &str,
     auth: &OpdsAuth<'_>,
     accept: &str,
 ) -> YomiriResult<(reqwest::Response, Url)> {
-    let allow_local = auth.allow_local_network || is_local_catalog_url(auth.catalog_root_url);
+    let allow_local = auth.allow_local_network;
     let mut current = validate_opds_url(initial_url, allow_local)?;
 
     for _hop in 0..6 {
+        let mut builder = opds_builder();
+        if let Some(host) = current.domain() {
+            let port = current.port_or_known_default().unwrap_or(443);
+            let ips = tokio::net::lookup_host((host, port)).await.map_err(|_| {
+                YomiriError::ServiceError("Alamat katalog tidak dapat dijangkau.".into())
+            })?;
+            let ips: Vec<_> = ips.collect();
+            if ips.is_empty() {
+                return Err(YomiriError::ServiceError(
+                    "Alamat katalog tidak ditemukan.".into(),
+                ));
+            }
+            for address in &ips {
+                let ip = address.ip().to_canonical();
+                if is_always_blocked_ip(ip) || (!allow_local && is_private_or_loopback_ip(ip)) {
+                    return Err(YomiriError::Unauthorized(
+                        "Tujuan jaringan tidak diizinkan.".into(),
+                    ));
+                }
+            }
+            builder = builder.resolve_to_addrs(host, &ips);
+        }
+        let client = builder
+            .build()
+            .map_err(|_| YomiriError::ServiceError("Koneksi katalog tidak tersedia.".into()))?;
         let mut req = client.get(current.clone()).header("Accept", accept);
+        if accept == "*/*" {
+            req = req.timeout(Duration::from_secs(600));
+        }
         if should_attach_auth(&current, auth) {
             req = req.basic_auth(auth.username.trim(), auth.password);
         }
-        let resp = req
-            .send()
-            .await
-            .map_err(|e| YomiriError::ServiceError(format!("Gagal memuat katalog: {e}")))?;
+        let resp = req.send().await.map_err(|e| {
+            YomiriError::ServiceError(format!("Gagal memuat katalog: {}", e.without_url()))
+        })?;
 
         if resp.status().is_redirection()
             && let Some(loc) = resp.headers().get("location").and_then(|v| v.to_str().ok())
@@ -176,6 +181,11 @@ async fn send_opds_get(
             let next = current
                 .join(loc.trim())
                 .map_err(|e| YomiriError::ServiceError(e.to_string()))?;
+            if current.scheme() == "https" && next.scheme() == "http" {
+                return Err(YomiriError::Unauthorized(
+                    "Pengalihan ke koneksi tidak aman ditolak.".into(),
+                ));
+            }
             current = validate_opds_url(next.as_str(), allow_local)?;
             continue;
         }
@@ -187,12 +197,110 @@ async fn send_opds_get(
     ))
 }
 
+const WIKISUMBER: &str = "https://id.wikisource.org/w/api.php";
+const GUTENBERG: &str = "https://www.gutenberg.org/ebooks.opds/";
+
+async fn bounded_text(mut response: reqwest::Response, limit: usize) -> YomiriResult<String> {
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| YomiriError::ServiceError("Koneksi katalog terputus.".into()))?
+    {
+        if body.len().saturating_add(chunk.len()) > limit {
+            return Err(YomiriError::ParseError(
+                "Ukuran daftar katalog melebihi batas aman.".into(),
+            ));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(String::from_utf8_lossy(&body).into_owned())
+}
+
+/// Convert Indonesian Wikisource main-namespace search results to the shared reader model.
+fn wikisumber_feed(text: &str, query: &str) -> YomiriResult<OpdsFeed> {
+    #[derive(serde::Deserialize)]
+    struct Response {
+        query: Results,
+    }
+    #[derive(serde::Deserialize)]
+    struct Results {
+        search: Vec<Page>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Page {
+        title: String,
+        pageid: u64,
+    }
+    let data: Response = serde_json::from_str(text)
+        .map_err(|_| YomiriError::ParseError("Hasil Wikisumber tidak tersedia.".into()))?;
+    let mut entries = Vec::new();
+    for page in data.query.search {
+        let mut link = Url::parse("https://ws-export.wmcloud.org/").expect("static URL");
+        link.query_pairs_mut()
+            .append_pair("lang", "id")
+            .append_pair("page", &page.title.replace(' ', "_"))
+            .append_pair("format", "epub");
+        entries.push(OpdsEntry {
+            id: format!("wikisumber-{}", page.pageid),
+            title: page.title,
+            authors: vec![],
+            language: Some("id".into()),
+            publisher: None,
+            published: None,
+            updated: None,
+            summary: None,
+            cover_url: None,
+            thumbnail_url: None,
+            is_navigation: false,
+            navigation_href: None,
+            acquisitions: vec![OpdsLink {
+                href: link.into(),
+                rel: "http://opds-spec.org/acquisition".into(),
+                mime_type: "application/epub+zip".into(),
+                title: None,
+                format_ext: Some("epub".into()),
+            }],
+        });
+    }
+    Ok(OpdsFeed {
+        title: format!("Wikisumber Indonesia · {query}"),
+        url: WIKISUMBER.into(),
+        search_url: Some(WIKISUMBER.into()),
+        next_url: None,
+        prev_url: None,
+        entries,
+    })
+}
+
+async fn wikisumber_search(query: &str, auth: &OpdsAuth<'_>) -> YomiriResult<OpdsFeed> {
+    let mut url = Url::parse(WIKISUMBER).expect("static URL");
+    url.query_pairs_mut().extend_pairs([
+        ("action", "query"),
+        ("list", "search"),
+        ("srsearch", &format!("intitle:{query}")),
+        ("srnamespace", "0"),
+        ("srlimit", "30"),
+        ("srprop", ""),
+        ("format", "json"),
+    ]);
+    let (response, _) = send_opds_get(url.as_str(), auth, "application/json").await?;
+    if !response.status().is_success() {
+        return Err(YomiriError::ServiceError(
+            "Wikisumber tidak tersedia.".into(),
+        ));
+    }
+    wikisumber_feed(&bounded_text(response, MAX_FEED_BYTES).await?, query)
+}
+
 /// Fetches and parses an OPDS 1.2 (Atom XML) or OPDS 2.0 (JSON) feed page.
 pub async fn fetch_opds_feed(feed_url: &str, auth: &OpdsAuth<'_>) -> YomiriResult<OpdsFeed> {
-    let client = build_opds_client()?;
+    if feed_url == WIKISUMBER && auth.catalog_root_url == WIKISUMBER {
+        return wikisumber_search("Hikayat", auth).await;
+    }
     let accept =
         "application/opds+json, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.5";
-    let (mut resp, final_url) = send_opds_get(&client, feed_url, auth, accept).await?;
+    let (resp, final_url) = send_opds_get(feed_url, auth, accept).await?;
 
     if resp.status().as_u16() == 401 {
         return Err(YomiriError::Unauthorized(
@@ -213,21 +321,7 @@ pub async fn fetch_opds_feed(feed_url: &str, auth: &OpdsAuth<'_>) -> YomiriResul
         .unwrap_or("")
         .to_ascii_lowercase();
 
-    let mut body = Vec::new();
-    while let Some(chunk) = resp
-        .chunk()
-        .await
-        .map_err(|e| YomiriError::ServiceError(e.to_string()))?
-    {
-        if body.len().saturating_add(chunk.len()) > MAX_FEED_BYTES {
-            return Err(YomiriError::ParseError(
-                "Ukuran daftar katalog melebihi batas aman.".to_string(),
-            ));
-        }
-        body.extend_from_slice(&chunk);
-    }
-
-    let text = String::from_utf8_lossy(&body).into_owned();
+    let text = bounded_text(resp, MAX_FEED_BYTES).await?;
     let trimmed = text.trim_start();
     if content_type.contains("json") || trimmed.starts_with('{') {
         parse_opds2_json(&text, &final_url)
@@ -248,7 +342,22 @@ pub async fn search_opds_catalog(
             "Masukkan kata kunci pencarian.".to_string(),
         ));
     }
+    if clean_query.chars().count() > 200 {
+        return Err(YomiriError::ValidationError(
+            "Batasi pencarian hingga 200 karakter.".into(),
+        ));
+    }
+    if auth.catalog_root_url == WIKISUMBER && search_link == WIKISUMBER {
+        return wikisumber_search(clean_query, auth).await;
+    }
     let encoded_query = percent_encode_query(clean_query);
+    if auth.catalog_root_url == GUTENBERG {
+        return fetch_opds_feed(
+            &format!("https://www.gutenberg.org/ebooks/search.opds/?query={encoded_query}"),
+            auth,
+        )
+        .await;
+    }
 
     let target_url = if search_link.contains("{searchTerms}")
         || search_link.contains("%7BsearchTerms%7D")
@@ -257,9 +366,7 @@ pub async fn search_opds_catalog(
         substitute_search_template(search_link, &encoded_query)
     } else {
         // Fetch OpenSearch Description Document and resolve <Url template="..."> against search_link
-        let client = build_opds_client()?;
         let (resp, osd_final_url) = send_opds_get(
-            &client,
             search_link,
             auth,
             "application/opensearchdescription+xml, application/xml, text/xml, */*",
@@ -271,10 +378,7 @@ pub async fn search_opds_catalog(
                 resp.status().as_u16()
             )));
         }
-        let xml = resp
-            .text()
-            .await
-            .map_err(|e| YomiriError::ServiceError(e.to_string()))?;
+        let xml = bounded_text(resp, 256 * 1024).await?;
         let template = extract_opensearch_template(&xml).ok_or_else(|| {
             YomiriError::ParseError("Format pencarian katalog tidak dikenali.".to_string())
         })?;
@@ -293,9 +397,9 @@ pub async fn download_opds_book_to_path(
     acquisition_url: &str,
     auth: &OpdsAuth<'_>,
     dest_path: &Path,
+    progress: impl Fn(u64, Option<u64>),
 ) -> YomiriResult<u64> {
-    let client = build_opds_client()?;
-    let (mut resp, _) = send_opds_get(&client, acquisition_url, auth, "*/*").await?;
+    let (mut resp, _) = send_opds_get(acquisition_url, auth, "*/*").await?;
     if resp.status().as_u16() == 401 {
         return Err(YomiriError::Unauthorized(
             "Unduhan memerlukan autentikasi katalog.".to_string(),
@@ -308,7 +412,25 @@ pub async fn download_opds_book_to_path(
         )));
     }
 
-    let mut file = File::create(dest_path)?;
+    let total = resp.content_length();
+    if total.is_some_and(|n| n > MAX_BOOK_DOWNLOAD_BYTES) {
+        return Err(YomiriError::ValidationError(
+            "Ukuran buku melampaui 500 MB.".into(),
+        ));
+    }
+    if resp
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|mime| mime.starts_with("text/html"))
+    {
+        return Err(YomiriError::ServiceError(
+            "Penyedia mengembalikan halaman web. Judul ini mungkin memerlukan akun.".into(),
+        ));
+    }
+    let mut file = File::create_new(dest_path)?;
+    let mut notified = 0u64;
+    progress(0, total);
     let mut written = 0u64;
     while let Some(chunk) = resp
         .chunk()
@@ -324,8 +446,18 @@ pub async fn download_opds_book_to_path(
             ));
         }
         file.write_all(&chunk)?;
+        if written - notified >= total.unwrap_or(25 * 1024 * 1024).div_ceil(100).max(16384) {
+            progress(written, total);
+            notified = written;
+        }
+    }
+    if written == 0 || total.is_some_and(|size| written != size) {
+        return Err(YomiriError::ServiceError(
+            "Unduhan buku tidak lengkap.".into(),
+        ));
     }
     file.flush()?;
+    progress(written, total);
     Ok(written)
 }
 
@@ -575,7 +707,11 @@ fn build_opds_entry(re: RawAtomEntry, base: &Url) -> OpdsEntry {
             continue;
         }
 
-        let is_feed_mime = base_mime == "application/atom+xml"
+        // These detail pages return Atom XML despite the HTML type in the search feed.
+        let detail = base.host_str() == Some("manybooks.net")
+            && resolved.starts_with("https://manybooks.net/opds/title_detail/");
+        let is_feed_mime = detail
+            || base_mime == "application/atom+xml"
             || base_mime == "application/opds+json"
             || mime.to_ascii_lowercase().contains("profile=opds-catalog");
         let is_nav_rel = rel_tokens.iter().any(|r| {
@@ -1158,5 +1294,31 @@ mod tests {
             &Url::parse("https://cdn.other.com/cover.jpg").unwrap(),
             &auth
         ));
+    }
+}
+
+#[cfg(test)]
+mod catalog_regression {
+    use super::*;
+    #[test]
+    fn indonesian_export_encodes_titles() {
+        let feed = wikisumber_feed(
+            r#"{"query":{"search":[{"title":"Hikayat & kisah/Bab 1","pageid":123}]}}"#,
+            "hikayat",
+        )
+        .unwrap();
+        let link = Url::parse(&feed.entries[0].acquisitions[0].href).unwrap();
+        assert_eq!(link.host_str(), Some("ws-export.wmcloud.org"));
+        assert_eq!(
+            link.query_pairs().find(|(k, _)| k == "page").unwrap().1,
+            "Hikayat_&_kisah/Bab_1"
+        );
+    }
+    #[test]
+    fn preset_validation_never_needs_dns() {
+        assert!(validate_opds_url("https://[::1]/", false).is_err());
+        assert!(validate_opds_url("https://[::ffff:127.0.0.1]/", false).is_err());
+        assert!(validate_opds_url("https://user:pwd@example.org/", false).is_err());
+        assert!(validate_opds_url("https://localhost./", false).is_err());
     }
 }
