@@ -3,7 +3,7 @@
 pub mod drivers;
 pub mod engine;
 
-pub use drivers::{LocalFolderStore, RemoteObjectStore, S3R2Store, WebDavStore, gateway_r2};
+pub use drivers::{LocalFolderStore, RemoteObjectStore, S3Store, WebDavStore, gateway_b2};
 pub use engine::{
     ConflictWinner, build_byo_store, resolve_timestamp_conflict, run_byo_store_sync,
     run_sync_cycle, test_sync_connection,
@@ -287,7 +287,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn s3_r2_store_executes_sigv4_put_get_list_and_delete_against_mock_server() {
+    async fn s3_store_executes_sigv4_put_get_list_and_delete_against_mock_server() {
         let state: Arc<Mutex<HashMap<String, Vec<u8>>>> = Arc::new(Mutex::new(HashMap::new()));
         let captured_auth: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -366,7 +366,7 @@ mod tests {
             }
         });
 
-        let s3 = S3R2Store::new(
+        let s3 = S3Store::new(
             &format!("http://{addr}"),
             "auto",
             "my-bucket",

@@ -1,11 +1,12 @@
 //! Framework-agnostic `MailerPort` abstraction with Gmail SMTP and Console dev adapters.
 
 pub mod console;
+mod otp;
 pub mod smtp;
 
 use std::future::Future;
 
-use crate::{config::SmtpConfig, pkg::error::AppResult};
+use crate::{config::SmtpConfig, domain::auth::OtpPurpose, pkg::error::AppResult};
 
 pub use console::ConsoleMailer;
 pub use smtp::SmtpMailer;
@@ -15,7 +16,7 @@ pub trait MailerPort: Send + Sync + Clone + 'static {
         &self,
         to_email: &str,
         otp_code: &str,
-        purpose: &str,
+        purpose: OtpPurpose,
     ) -> impl Future<Output = AppResult<()>> + Send;
 
     fn send_attachment(
@@ -51,10 +52,10 @@ impl AppMailer {
 }
 
 impl MailerPort for AppMailer {
-    async fn send_otp(&self, to_email: &str, otp_code: &str, purpose: &str) -> AppResult<()> {
+    async fn send_otp(&self, to_email: &str, otp_code: &str, purpose: OtpPurpose) -> AppResult<()> {
         match self {
             Self::Smtp(mailer) => mailer.send_otp(to_email, otp_code, purpose).await,
-            Self::Console(mailer) => mailer.send_otp(to_email, otp_code, purpose).await,
+            Self::Console(mailer) => mailer.send_otp(to_email, otp_code, purpose.as_str()).await,
         }
     }
 

@@ -1,16 +1,16 @@
-//! Gateway-presigned Cloudflare R2 & signed Cloudinary cover transfer helpers.
+//! Gateway-presigned Backblaze B2 & signed Cloudinary cover transfer helpers.
 
 use std::{path::Path, time::Duration};
 
 use futures_util::StreamExt;
-use yomiri_models::{YomiriError, YomiriResult};
-use yomiri_services::YomiriApiClient;
 use reqwest::{Body, Client, StatusCode};
 use tokio::{
     fs,
     io::{AsyncReadExt, AsyncWriteExt},
 };
 use uuid::Uuid;
+use yomiri_models::{YomiriError, YomiriResult};
+use yomiri_services::YomiriApiClient;
 
 const STREAM_CHUNK_BYTES: usize = 64 * 1024;
 
@@ -22,7 +22,7 @@ fn build_http_client() -> YomiriResult<Client> {
         .map_err(|e| YomiriError::SyncError(e.to_string()))
 }
 
-/// Requests a presigned PUT URL from `yomiri-server` and streams the local book file straight to R2.
+/// Requests a presigned PUT URL from `yomiri-server` and streams the local book file straight to B2.
 /// Returns the persisted `object_key`.
 pub async fn upload_book_via_gateway(
     api: &YomiriApiClient,
@@ -32,7 +32,7 @@ pub async fn upload_book_via_gateway(
     local_path: &Path,
 ) -> YomiriResult<String> {
     let presign = api
-        .request_r2_presign_upload(access_token, book_id, extension)
+        .request_b2_presign_upload(access_token, book_id, extension)
         .await?;
 
     let file = fs::File::open(local_path).await?;
@@ -56,11 +56,16 @@ pub async fn upload_book_via_gateway(
         .body(Body::wrap_stream(stream))
         .send()
         .await
-        .map_err(|e| YomiriError::SyncError(format!("Unggah buku ke R2 gagal: {e}")))?;
+        .map_err(|e| {
+            YomiriError::SyncError(format!(
+                "Unggah buku ke Backblaze B2 gagal: {}",
+                e.without_url()
+            ))
+        })?;
 
     if !resp.status().is_success() {
         return Err(YomiriError::SyncError(format!(
-            "R2 presigned PUT error ({})",
+            "B2 presigned PUT error ({})",
             resp.status()
         )));
     }
@@ -78,24 +83,25 @@ pub async fn download_book_via_gateway(
     local_path: &Path,
 ) -> YomiriResult<()> {
     let presign = api
-        .request_r2_presign_download(access_token, book_id, remote_object_key, extension)
+        .request_b2_presign_download(access_token, book_id, remote_object_key, extension)
         .await?;
 
     let client = build_http_client()?;
-    let resp = client
-        .get(&presign.url)
-        .send()
-        .await
-        .map_err(|e| YomiriError::SyncError(format!("Unduh buku dari R2 gagal: {e}")))?;
+    let resp = client.get(&presign.url).send().await.map_err(|e| {
+        YomiriError::SyncError(format!(
+            "Unduh buku dari Backblaze B2 gagal: {}",
+            e.without_url()
+        ))
+    })?;
 
     if resp.status() == StatusCode::NOT_FOUND {
         return Err(YomiriError::NotFound(format!(
-            "Berkas buku belum tersedia di R2 cloud: {book_id}"
+            "Berkas buku belum tersedia di Backblaze B2: {book_id}"
         )));
     }
     if !resp.status().is_success() {
         return Err(YomiriError::SyncError(format!(
-            "R2 presigned GET error ({})",
+            "B2 presigned GET error ({})",
             resp.status()
         )));
     }
@@ -146,6 +152,7 @@ pub async fn upload_cover_via_cloudinary(
     let form = reqwest::multipart::Form::new()
         .text("api_key", sig.api_key.clone())
         .text("timestamp", sig.timestamp.to_string())
+        .text("allowed_formats", sig.allowed_formats.clone())
         .text("folder", sig.folder.clone())
         .text("public_id", sig.public_id.clone())
         .text("signature", sig.signature.clone())

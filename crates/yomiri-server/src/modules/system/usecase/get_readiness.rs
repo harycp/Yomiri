@@ -8,7 +8,7 @@ pub struct ReadinessSnapshot {
     pub database_connected: bool,
     pub cache_l2_configured: bool,
     pub cloudinary_configured: bool,
-    pub r2_configured: bool,
+    pub b2_configured: bool,
     pub smtp_configured: bool,
 }
 
@@ -20,7 +20,7 @@ pub fn execute(snapshot: ReadinessSnapshot) -> ReadinessStatus {
         cache_l1_ready: true,
         cache_l2_configured: snapshot.cache_l2_configured,
         cloudinary_configured: snapshot.cloudinary_configured,
-        r2_configured: snapshot.r2_configured,
+        b2_configured: snapshot.b2_configured,
         smtp_configured: snapshot.smtp_configured,
     }
 }

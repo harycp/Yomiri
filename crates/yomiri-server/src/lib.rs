@@ -29,7 +29,7 @@ use crate::{
         error::AppResult,
         mailer::AppMailer,
         middleware::correlation_id::correlation_id_middleware,
-        storage::{CloudinaryClient, R2Presigner},
+        storage::{B2Presigner, CloudinaryClient},
     },
 };
 
@@ -42,7 +42,7 @@ pub struct AppState {
     pub cache: HybridCache,
     pub mailer: AppMailer,
     pub cloudinary: CloudinaryClient,
-    pub r2: R2Presigner,
+    pub b2: B2Presigner,
     pub auth_repo: PostgresAuthRepository,
     pub media_repo: PostgresMediaRepository,
     pub sync_repo: PostgresSyncRepository,
@@ -55,7 +55,7 @@ impl AppState {
         let cache = HybridCache::from_config(&config.redis)?;
         let mailer = AppMailer::from_config(&config.smtp);
         let cloudinary = CloudinaryClient::from_config(&config.cloudinary)?;
-        let r2 = R2Presigner::from_config(&config.r2);
+        let b2 = B2Presigner::from_config(config.b2.clone());
         let auth_repo = PostgresAuthRepository::new(db.clone());
         let media_repo = PostgresMediaRepository::new(db.clone());
         let sync_repo = PostgresSyncRepository::new(db.clone());
@@ -67,7 +67,7 @@ impl AppState {
             cache,
             mailer,
             cloudinary,
-            r2,
+            b2,
             auth_repo,
             media_repo,
             sync_repo,

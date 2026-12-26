@@ -4,8 +4,7 @@ pub const DEFAULT_BIND_ADDR: &str = "127.0.0.1:8787";
 pub const DEFAULT_SMTP_HOST: &str = "smtp.gmail.com";
 pub const DEFAULT_SMTP_PORT: u16 = 465;
 pub const DEFAULT_CLOUDINARY_FOLDER: &str = "yomiri/covers";
-pub const DEFAULT_R2_BUCKET: &str = "yomiri-books";
-pub const DEFAULT_R2_PRESIGN_TTL_SECS: u64 = 900;
+pub const DEFAULT_B2_PRESIGN_TTL_SECS: u64 = 900;
 pub const DEFAULT_JWT_ACCESS_TTL_SECS: i64 = 900;
 pub const DEFAULT_JWT_REFRESH_TTL_SECS: i64 = 2_592_000;
 

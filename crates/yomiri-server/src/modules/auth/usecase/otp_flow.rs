@@ -39,9 +39,7 @@ pub async fn send_otp<C: CachePort, M: MailerPort>(
     let cache_key = format!("otp:{}:{}", input.purpose.as_str(), email);
     cache.set_str(&cache_key, &otp_hash, OTP_TTL_SECS).await?;
 
-    mailer
-        .send_otp(&email, &otp_code, input.purpose.as_str())
-        .await?;
+    mailer.send_otp(&email, &otp_code, input.purpose).await?;
 
     Ok(OtpDispatchedResponse {
         email,
@@ -112,11 +110,16 @@ mod tests {
     }
 
     impl MailerPort for MockMailer {
-        async fn send_otp(&self, to_email: &str, otp_code: &str, purpose: &str) -> AppResult<()> {
+        async fn send_otp(
+            &self,
+            to_email: &str,
+            otp_code: &str,
+            purpose: crate::domain::auth::OtpPurpose,
+        ) -> AppResult<()> {
             self.sent.lock().expect("lock").push((
                 to_email.to_string(),
                 otp_code.to_string(),
-                purpose.to_string(),
+                purpose.as_str().to_string(),
             ));
             Ok(())
         }

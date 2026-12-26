@@ -1,12 +1,12 @@
-//! Pure usecase generating user-isolated pre-signed Cloudflare R2 upload & download URLs.
+//! Pure usecase generating user-isolated pre-signed Backblaze B2 upload & download URLs.
 
 use chrono::Utc;
 use uuid::Uuid;
 
 use crate::{
-    domain::storage::{PresignedUrlOutput, R2PresignDownloadInput, R2PresignUploadInput},
+    domain::storage::{B2PresignDownloadInput, B2PresignUploadInput, PresignedUrlOutput},
     pkg::{
-        constants::DEFAULT_R2_PRESIGN_TTL_SECS,
+        constants::DEFAULT_B2_PRESIGN_TTL_SECS,
         error::{AppError, AppResult, ErrorReason, FieldViolation},
         storage::ObjectStoragePort,
     },
@@ -15,7 +15,7 @@ use crate::{
 pub fn presign_upload<S: ObjectStoragePort>(
     storage: &S,
     user_id: Uuid,
-    input: R2PresignUploadInput,
+    input: B2PresignUploadInput,
 ) -> AppResult<PresignedUrlOutput> {
     let book_id = sanitize_id_segment(&input.book_id, "bookId")?;
     let object_key = match input
@@ -31,13 +31,13 @@ pub fn presign_upload<S: ObjectStoragePort>(
         }
     };
 
-    storage.presign_put(&object_key, DEFAULT_R2_PRESIGN_TTL_SECS, Utc::now())
+    storage.presign_put(&object_key, DEFAULT_B2_PRESIGN_TTL_SECS, Utc::now())
 }
 
 pub fn presign_download<S: ObjectStoragePort>(
     storage: &S,
     user_id: Uuid,
-    input: R2PresignDownloadInput,
+    input: B2PresignDownloadInput,
 ) -> AppResult<PresignedUrlOutput> {
     let book_id = sanitize_id_segment(&input.book_id, "bookId")?;
     let object_key = match input
@@ -53,7 +53,7 @@ pub fn presign_download<S: ObjectStoragePort>(
         }
     };
 
-    storage.presign_get(&object_key, DEFAULT_R2_PRESIGN_TTL_SECS, Utc::now())
+    storage.presign_get(&object_key, DEFAULT_B2_PRESIGN_TTL_SECS, Utc::now())
 }
 
 fn sanitize_id_segment(raw: &str, field: &str) -> AppResult<String> {
@@ -111,9 +111,9 @@ mod tests {
     use super::*;
 
     #[derive(Clone)]
-    struct MockR2;
+    struct MockB2;
 
-    impl ObjectStoragePort for MockR2 {
+    impl ObjectStoragePort for MockB2 {
         fn is_configured(&self) -> bool {
             true
         }
@@ -125,7 +125,7 @@ mod tests {
             _now: DateTime<Utc>,
         ) -> AppResult<PresignedUrlOutput> {
             Ok(PresignedUrlOutput {
-                url: format!("https://r2.mock/{object_key}?put=1"),
+                url: format!("https://b2.mock/{object_key}?put=1"),
                 object_key: object_key.to_string(),
                 method: "PUT".to_string(),
                 expires_in_seconds,
@@ -139,7 +139,7 @@ mod tests {
             _now: DateTime<Utc>,
         ) -> AppResult<PresignedUrlOutput> {
             Ok(PresignedUrlOutput {
-                url: format!("https://r2.mock/{object_key}?get=1"),
+                url: format!("https://b2.mock/{object_key}?get=1"),
                 object_key: object_key.to_string(),
                 method: "GET".to_string(),
                 expires_in_seconds,
@@ -153,9 +153,9 @@ mod tests {
         let other = Uuid::now_v7();
 
         let out = presign_upload(
-            &MockR2,
+            &MockB2,
             uid,
-            R2PresignUploadInput {
+            B2PresignUploadInput {
                 book_id: "book-123".to_string(),
                 extension: Some("epub".to_string()),
                 object_key: None,
@@ -167,9 +167,9 @@ mod tests {
         assert_eq!(out.object_key, format!("users/{uid}/books/book-123.epub"));
 
         let err = presign_download(
-            &MockR2,
+            &MockB2,
             uid,
-            R2PresignDownloadInput {
+            B2PresignDownloadInput {
                 book_id: "book-123".to_string(),
                 object_key: Some(format!("users/{other}/books/book-123.epub")),
                 extension: None,

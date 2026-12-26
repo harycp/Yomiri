@@ -8,8 +8,8 @@ This document defines the authoritative architecture, Clean Architecture boundar
 
 1. **Never Auto-Commit or Push**: Never run `git commit`, `git push`, or destructive git commands unless explicitly instructed by the user. Present changes and verification results so the user controls git history.
 2. **Strict Brand Hygiene**: This repository is exclusively **yomiri**. Do not introduce third-party reader/editor brand names in identifiers, CSS variables, theme enums, comments, filenames, or UI copy. All theme tokens use the `--hr-*` prefix and `.font-mono-hr` utility class.
-3. **Zero Secrets in Client Binaries**: Never embed database credentials (`DATABASE_URL`), JWT signing keys, `GMAIL_SMTP_APP_PASSWORD`, `UPSTASH_REDIS_REST_TOKEN`, `CLOUDINARY_API_SECRET`, or `R2_SECRET_ACCESS_KEY` inside `apps/desktop` or `apps/ui`. All privileged cloud operations execute exclusively in `crates/yomiri-server` (Gateway Mode) and wrap secrets in `secrecy::SecretString`.
-4. **OS Keyring Credential Isolation (`apps/desktop/src/keyring_vault.rs`)**: Client-side user credentials (Gateway `access_token`/`refresh_token`, WebDAV password, BYO S3/R2 `secret_access_key`, Personal SMTP password, `app_lock_secret_hash`, `kosync_auth_key`, `anki_connect_api_key`, `opds_password:<catalog_id>`) **MUST** live solely in the OS Keyring under service `"yomiri.vault"`. Never persist raw secrets to SQLite, `settings` JSON, or `tracing` logs. Passing `None` preserves an existing Keyring entry; passing `Some("")` explicitly deletes it.
+3. **Zero Secrets in Client Binaries**: Never embed database credentials (`DATABASE_URL`), JWT signing keys, `GMAIL_SMTP_APP_PASSWORD`, `UPSTASH_REDIS_REST_TOKEN`, `CLOUDINARY_API_SECRET`, `CLOUDINARY_URL`, `B2_SECRET_ACCESS_KEY`, or legacy `R2_SECRET_ACCESS_KEY` inside `apps/desktop` or `apps/ui`. All privileged cloud operations execute exclusively in `crates/yomiri-server` (Gateway Mode) and wrap secrets in `secrecy::SecretString`.
+4. **OS Keyring Credential Isolation (`apps/desktop/src/keyring_vault.rs`)**: Client-side user credentials (Gateway `access_token`/`refresh_token`, WebDAV password, BYO S3/B2 `secret_access_key`, Personal SMTP password, `app_lock_secret_hash`, `kosync_auth_key`, `anki_connect_api_key`, `opds_password:<catalog_id>`) **MUST** live solely in the OS Keyring under service `"yomiri.vault"`. Never persist raw secrets to SQLite, `settings` JSON, or `tracing` logs. Passing `None` preserves an existing Keyring entry; passing `Some("")` explicitly deletes it.
 5. **Strict Clean Architecture Boundaries (`crates/yomiri-server`)**: Layer rules are enforced automatically by `crates/yomiri-server/tests/architecture_boundaries.rs`. Never bypass them (see Section 4).
 6. **No Direct DB/FS Access from WebView**: `apps/ui` must never touch SQLite or the local filesystem directly. All persistence, indexing, exports, snapshots, sync, and file streaming go through typed Tauri IPC commands (`apps/desktop/src/lib.rs`) and the `yomiri://` custom protocol.
 7. **Vault Path Containment**: Any filesystem operation on user books, covers, fonts, or snapshots must pass through `yomiri_storage::LocalVault::validate_child_path` to prevent path traversal outside the vault root.
@@ -18,6 +18,16 @@ This document defines the authoritative architecture, Clean Architecture boundar
 ---
 
 ## 2. Commands & Verification Matrix
+
+### Branches and releases
+
+Start work on `develop` or a feature branch based on it. Target `develop` for
+feature PRs. Only a release PR from this repository's `develop` can target
+`master`. Keep `develop` after merging. The required GitHub check is
+`Quality Gate`. See [CI setup](docs/CI_CD.md) for ruleset activation and GHCR.
+Include the root `Cargo.lock` whenever workspace dependencies change.
+
+### Local verification
 
 Run all Rust commands from the workspace root (`yomiri/`) and UI commands from `yomiri/apps/ui/` (or via root `package.json` scripts).
 
@@ -79,14 +89,14 @@ yomiri/
 ├── .env.example                                  # Complete server & client env contract
 ├── database/
 │   └── migrations/
-│       ├── 001_initial_schema.sql                # Standard PostgreSQL schema (Manual Auth + Sync + Cloudinary + R2)
+│       ├── 001_initial_schema.sql                # Standard PostgreSQL schema (Manual Auth + Sync + Cloudinary + B2)
 │       ├── 002_phase2_annotations_and_styles.sql # Phase 2 PostgreSQL parity (bookmarks, styles, sessions, text_rules)
 │       └── 003_phase3_sync_parity.sql            # Phase 3 PostgreSQL parity (sync cursors, book/cover keys, devices)
 ├── crates/
 │   ├── yomiri-models/                            # Pure domain structs (Book, Note, OCR, Dictionary, OPDS, KOReader, AppLock, Auth, Sync, Config)
 │   ├── yomiri-formats/                           # BookDocument trait, detector, CFI 1.1, sanitizers, 100% pure-Rust Tier 1–3 parsers (25+ formats) + MDict/StarDict
 │   ├── yomiri-storage/                           # SQLite WAL + FTS5 (v5: books/notes/vocab/ocr), LocalVault, repos, obsidian/6-format exporters, .hdz, snapshots, sync_repo
-│   ├── yomiri-sync/                              # Offline-first DeltaSyncEngine, conflict resolution, drivers (GatewayR2/WebDAV/S3R2/LocalFolder)
+│   ├── yomiri-sync/                              # Offline-first DeltaSyncEngine, conflict resolution, drivers (Gateway B2/WebDAV/S3/LocalFolder)
 │   ├── yomiri-services/                          # YomiriApiClient, MetadataLookup, Personal SMTP, Native Offline OCR, OPDS, KOReader, Anki, Argon2id AppLock, Updater
 │   └── yomiri-server/                            # Clean Architecture Axum Gateway API (bin: api)
 ├── apps/
@@ -102,7 +112,7 @@ yomiri/
 - `yomiri-models`: Leaf crate. Depends only on `serde`, `serde_json`, `thiserror`, `chrono`, `uuid`. Never add I/O, HTTP, or SQLite dependencies here.
 - `yomiri-formats`: Depends on `yomiri-models` + **100% pure-Rust, zero-C** format/archive parsers (`zip`, `tar`, `sevenz-rust`, `rar-reader`, `flate2` with `rust_backend`, `lzxd`, `cfb`, `ttf-parser`, `png`, `zune-jpeg`, `lopdf`, `quick-xml`, `ammonia`, `pulldown-cmark`, `chardetng`, `encoding_rs`). Never add C/C++ build-script dependencies (`cc`, `unrar`, `djvulibre`) so builds stay deterministic on Windows GNU (`x86_64-pc-windows-gnu`), MSVC, macOS, Linux, and Android Phase 6.
 - `yomiri-storage`: Depends on `yomiri-models` + `rusqlite` (`bundled`, `backup`) + `zip`. Owns all SQLite schema migrations (`SCHEMA_VERSION = 5`), FTS5 sync updates (`books_fts`, `notes_fts`, `vocab_words_fts`, `ocr_pages_fts`), `vocab_repo`, `dicts_repo`, `obsidian` idempotent exporter, `ocr_repo`, `LocalVault` filesystem safety, 6-format annotation export/import, `.hdz` packaging, WAL-safe `VACUUM INTO` snapshots (including nested `dicts/` directories), and `sync_repo` delta change-log/watermark/tombstone tracking.
-- `yomiri-sync`: Depends on `yomiri-models`, `yomiri-storage`, `yomiri-services`, `reqwest`, `hmac`/`sha2` (SigV4), `quick-xml` (WebDAV `PROPFIND`), and `tokio`. Implements `RemoteStoreDriver` (`GatewayR2Driver`, `WebDavDriver`, `S3R2Driver`, `LocalFolderDriver`) and two-phase `DeltaSyncEngine` (Push -> Pull -> Binary E-Book Sync -> Advance Cursor -> Reindex FTS5). Never embeds vendor-specific auth SDKs.
+- `yomiri-sync`: Depends on `yomiri-models`, `yomiri-storage`, `yomiri-services`, `reqwest`, `hmac`/`sha2` (SigV4), `quick-xml` (WebDAV `PROPFIND`), and `tokio`. Implements Gateway B2 transfers and `RemoteObjectStore` (`WebDavStore`, `S3Store`, `LocalFolderStore`) and two-phase `DeltaSyncEngine` (Push -> Pull -> Binary E-Book Sync -> Advance Cursor -> Reindex FTS5). Never embeds vendor-specific auth SDKs.
 - `yomiri-services`: Client-side HTTP adapters pointing at `yomiri-server` (unwrapping `ApiEnvelope<T>` + automatic single-flight token refresh), online book metadata lookup (Open Library + Google Books + validated cover downloader), Personal SMTP Kindle sender (`lettre`), **Native Offline OCR** (`crates/yomiri-services/src/ocr.rs`: Windows in-process WinRT `OcrEngine` via `windows = "0.62"` + cross-platform `tesseract` CLI `stdin -> TSV`), **OPDS 1.2/2.0** client (`opds.rs`), **KOReader `kosync` v1** client (`koreader.rs`), **AnkiConnect** JSON-RPC v6 client (`anki.rs`), **Argon2id App Lock** (`app_lock.rs`), and read-only **GitHub Releases** semver checker (`updater.rs`).
 - `yomiri-server`: Standalone Clean Architecture server binary (`api`) and library crate. Never imported by `apps/desktop`.
 
@@ -135,7 +145,7 @@ crates/yomiri-server/
 │       ├── middleware/             # correlation_id (tokio::task_local! UUIDv7) + auth_guard (Bearer JWT)
 │       ├── response/               # Unified ApiResponse<T> envelope + IntoResponse for ApiResponse & AppError
 │       ├── security/               # Argon2id password hashing, HS256 JWT, 6-digit OTP + SHA-256
-│       └── storage/                # CoverStoragePort (Cloudinary) & ObjectStoragePort (Cloudflare R2 SigV4 presigner)
+│       └── storage/                # CoverStoragePort (Cloudinary) & ObjectStoragePort (Backblaze B2 regional SigV4 presigner)
 └── tests/
     └── architecture_boundaries.rs  # Automated static layer-violation scanner + HTTP envelope contract tests
 ```
@@ -169,7 +179,7 @@ Every JSON response from `yomiri-server` uses camelCase `ApiResponse<T>` and ech
 
 - Begin every module with a concise `//!` doc comment explaining its boundary and purpose.
 - Annotate pure constructors and getters with `#[must_use]`.
-- Wrap all secrets (`DATABASE_URL`, JWT secrets, SMTP password, Upstash token, Cloudinary API secret, R2 secret access key) in `secrecy::SecretString`.
+- Wrap all secrets (`DATABASE_URL`, JWT secrets, SMTP password, Upstash token, Cloudinary API secret and URL, B2 secret access key) in `secrecy::SecretString`.
 - Use `Uuid::now_v7()` for time-ordered primary IDs and correlation IDs.
 - Never serialize `AppError::internal_source` to HTTP clients; log it server-side with `correlation_id`.
 
@@ -264,7 +274,7 @@ Every new IPC command requires synchronized updates in **all three places**:
 - **`apps/desktop/src/sync_manager.rs`**: Singleflight-guarded `SyncManager` (`tokio::sync::Mutex` + `AtomicBool`) managing startup sync, periodic background sync loop, manual `sync_now`, `test_sync_connection`, auth token refresh/persistence, and emitting `yomiri://sync-updated` and `yomiri://auth-updated` Tauri events to update Zustand live without polling.
 - **Exact `serde` Wire Shapes (`crates/yomiri-models`)**:
   - `AuthUser` & `AuthSessionStatus`: `#[serde(rename_all = "camelCase")]` (`displayName`, `emailVerifiedAt`, `needsReauth`, `deviceId`, `gatewayUrl`).
-  - `SyncProviderKind`: `#[serde(rename_all = "snake_case")]` -> `"none" | "yomiri_cloud" | "web_dav" | "s3_r2" | "local_folder"` (note `"web_dav"`).
+  - `SyncProviderKind`: `#[serde(rename_all = "snake_case")]` -> `"none" | "yomiri_cloud" | "web_dav" | "s3_r2" | "local_folder"` (keep `"s3_r2"` for compatibility with existing S3 settings, including Backblaze B2).
   - `ConflictStrategy`: `#[serde(rename_all = "lowercase")]` -> `"lastwritewins" | "preferlocal" | "prefercloud"`.
   - `SendToKindleMode`: `#[serde(rename_all = "snake_case")]` -> `"gateway" | "personal_smtp"`.
 - **Send-to-Kindle Boundary**: Enforces an explicit **50 MB** (`52_428_800` bytes) file limit and recipient `@kindle.com` / `@free.kindle.com` validation in both Rust (`yomiri-server`, `yomiri-services`, `apps/desktop`) and `SendToKindleModal.tsx`.
@@ -324,7 +334,7 @@ Every new IPC command requires synchronized updates in **all three places**:
 | **Email & Kindle**        | Gmail SMTP via `lettre` (`MailerPort` + `ConsoleMailer` dev adapter) in Gateway + Personal SMTP in `yomiri-services` (50 MB cap) | `crates/yomiri-server/src/modules/mail/` & `crates/yomiri-services/src/lib.rs`                                      |
 | **Cache & Rate Limit**    | Two-tier `HybridCache` (`moka` L1 + Upstash Redis REST L2)                                                                       | `crates/yomiri-server/src/pkg/cache/`                                                                               |
 | **Cover / Media Storage** | Cloudinary (SHA-256 deterministic signed uploads & constant-time verify)                                                         | `crates/yomiri-server/src/pkg/storage/cloudinary.rs` & `src/modules/media/`                                         |
-| **Book Binary & Delta**   | Local Vault (default) + Dual-Mode Sync: Gateway + Cloudflare R2 (SigV4 presigned), BYO WebDAV, BYO S3/R2, Local Folder Mirror    | `crates/yomiri-sync/src/lib.rs` & `crates/yomiri-server/src/modules/{storage,sync}/`                                |
+| **Book Binary & Delta**   | Local Vault (default) + Dual-Mode Sync: Gateway + Backblaze B2 (SigV4 presigned), BYO WebDAV, BYO S3/B2, Local Folder Mirror    | `crates/yomiri-sync/src/lib.rs` & `crates/yomiri-server/src/modules/{storage,sync}/`                                |
 
 ### Sync Schema Invariant
 

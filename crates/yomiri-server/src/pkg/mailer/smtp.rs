@@ -7,8 +7,10 @@ use lettre::{
 };
 use secrecy::{ExposeSecret, SecretString};
 
+use super::otp::OtpEmail;
 use crate::{
     config::SmtpConfig,
+    domain::auth::OtpPurpose,
     pkg::error::{AppError, AppResult, ErrorReason},
 };
 
@@ -55,7 +57,12 @@ impl SmtpMailer {
             .map(|builder| builder.port(creds.port).credentials(auth).build())
     }
 
-    pub async fn send_otp(&self, to_email: &str, otp_code: &str, purpose: &str) -> AppResult<()> {
+    pub async fn send_otp(
+        &self,
+        to_email: &str,
+        otp_code: &str,
+        purpose: OtpPurpose,
+    ) -> AppResult<()> {
         let Some(creds) = &self.creds else {
             return Err(AppError::service_unavailable(
                 ErrorReason::ServiceUnavailable,
@@ -63,6 +70,7 @@ impl SmtpMailer {
             ));
         };
 
+        let content = OtpEmail::render(purpose, otp_code)?;
         let email = Message::builder()
             .from(
                 format!("Yomiri <{}>", creds.username)
@@ -70,12 +78,13 @@ impl SmtpMailer {
                     .map_err(|err| AppError::internal(format!("Invalid SMTP sender: {err}")))?,
             )
             .to(to_email.parse().map_err(|_| {
-                AppError::bad_request(ErrorReason::ValidationError, "Alamat email tujuan tidak valid")
+                AppError::bad_request(
+                    ErrorReason::ValidationError,
+                    "Alamat email tujuan tidak valid",
+                )
             })?)
-            .subject(format!("Kode Verifikasi Yomiri: {otp_code}"))
-            .body(format!(
-                "Kode OTP Yomiri Anda untuk {purpose} adalah: {otp_code}\n\nKode ini berlaku selama 10 menit."
-            ))
+            .subject(content.subject)
+            .multipart(content.into_body())
             .map_err(|err| AppError::internal(format!("Email build failed: {err}")))?;
 
         let transport = Self::build_transport(creds)?;

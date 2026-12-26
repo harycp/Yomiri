@@ -22,7 +22,9 @@ pub enum SyncProviderKind {
     None,
     YomiriCloud,
     WebDav,
-    S3R2,
+    // Keep the existing serialized provider ID for saved settings and IPC.
+    #[serde(rename = "s3_r2")]
+    S3Compatible,
     LocalFolder,
 }
 
@@ -87,7 +89,7 @@ pub struct SyncConfig {
     pub webdav_username: String,
     #[serde(default = "default_webdav_root")]
     pub webdav_root_path: String,
-    // S3 / Cloudflare R2 / MinIO / B2
+    // S3 / Backblaze B2 / MinIO
     #[serde(default)]
     pub s3_endpoint: String,
     #[serde(default = "default_s3_region")]

@@ -1,4 +1,4 @@
-//! Pure-Rust AWS SigV4 S3 / Cloudflare R2 / MinIO / Backblaze B2 object store driver
+//! Pure-Rust AWS SigV4 S3 / Backblaze B2 / MinIO object store driver
 //! with header signing, `ListObjectsV2`, streaming transfers, & 8 MiB Multipart Upload.
 
 use std::{path::Path, time::Duration};
@@ -6,7 +6,6 @@ use std::{path::Path, time::Duration};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use futures_util::StreamExt;
-use yomiri_models::{YomiriError, YomiriResult};
 use hmac::{Hmac, Mac};
 use quick_xml::{Reader, events::Event};
 use reqwest::{Body, Client, Method, StatusCode, Url};
@@ -16,6 +15,7 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
 };
 use uuid::Uuid;
+use yomiri_models::{YomiriError, YomiriResult};
 
 use super::{RemoteObjectStore, sanitize_relative_key};
 
@@ -23,8 +23,8 @@ type HmacSha256 = Hmac<Sha256>;
 
 const MULTIPART_CHUNK_SIZE: usize = 8 * 1024 * 1024; // 8 MiB
 
-#[derive(Debug, Clone)]
-pub struct S3R2Store {
+#[derive(Clone)]
+pub struct S3Store {
     http: Client,
     endpoint: Url,
     region: String,
@@ -35,7 +35,7 @@ pub struct S3R2Store {
     force_path_style: bool,
 }
 
-impl S3R2Store {
+impl S3Store {
     pub fn new(
         endpoint: &str,
         region: &str,
@@ -48,10 +48,15 @@ impl S3R2Store {
         let ep_raw = endpoint.trim().trim_end_matches('/');
         if ep_raw.is_empty() {
             return Err(YomiriError::ValidationError(
-                "Endpoint S3 / Cloudflare R2 wajib diisi".to_string(),
+                "Endpoint S3 / Backblaze B2 wajib diisi".to_string(),
             ));
         }
-        let parsed = Url::parse(ep_raw)
+        let endpoint_url = if ep_raw.starts_with("s3.") && ep_raw.ends_with(".backblazeb2.com") {
+            format!("https://{ep_raw}")
+        } else {
+            ep_raw.to_owned()
+        };
+        let parsed = Url::parse(&endpoint_url)
             .map_err(|e| YomiriError::ValidationError(format!("Endpoint S3 tidak valid: {e}")))?;
         if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
             return Err(YomiriError::ValidationError(
@@ -62,19 +67,44 @@ impl S3R2Store {
         let clean_bucket = bucket.trim();
         if clean_bucket.is_empty() {
             return Err(YomiriError::ValidationError(
-                "Nama bucket S3 / R2 wajib diisi".to_string(),
+                "Nama bucket S3 / B2 wajib diisi".to_string(),
             ));
         }
         if access_key_id.trim().is_empty() || secret_access_key.trim().is_empty() {
             return Err(YomiriError::ValidationError(
-                "Access Key ID dan Secret Access Key S3 / R2 wajib diisi".to_string(),
+                "Access Key ID dan Secret Access Key S3 / B2 wajib diisi".to_string(),
             ));
         }
 
-        let clean_region = if region.trim().is_empty() {
+        let requested = region.trim();
+        let endpoint_region = parsed
+            .host_str()
+            .and_then(|host| host.strip_prefix("s3."))
+            .and_then(|host| host.strip_suffix(".backblazeb2.com"));
+        let clean_region = if let Some(b2_region) = endpoint_region {
+            if parsed.scheme() != "https"
+                || parsed.path() != "/"
+                || parsed.query().is_some()
+                || parsed.fragment().is_some()
+                || parsed.port().is_some()
+                || b2_region.is_empty()
+                || !parsed.username().is_empty()
+                || parsed.password().is_some()
+            {
+                return Err(YomiriError::ValidationError(
+                    "Gunakan alamat HTTPS Backblaze B2 tanpa nama bucket.".into(),
+                ));
+            }
+            if !requested.is_empty() && requested != "auto" && requested != b2_region {
+                return Err(YomiriError::ValidationError(
+                    "Wilayah tidak cocok dengan alamat Backblaze B2.".into(),
+                ));
+            }
+            b2_region.to_string()
+        } else if requested.is_empty() {
             "auto".to_string()
         } else {
-            region.trim().to_string()
+            requested.to_string()
         };
 
         let http = Client::builder()
@@ -327,7 +357,7 @@ impl S3R2Store {
         let parts = match upload_res {
             Ok(p) => p,
             Err(err) => {
-                // Best-effort abort so incomplete parts do not accumulate cost in R2/S3
+                // Best-effort abort so incomplete parts do not accumulate cost in B2/S3
                 if let Ok(abort_url) =
                     self.build_object_url(Some(full_key), &[("uploadId".into(), upload_id.clone())])
                     && let Ok(abort_sig) =
@@ -384,7 +414,7 @@ impl S3R2Store {
 }
 
 #[async_trait]
-impl RemoteObjectStore for S3R2Store {
+impl RemoteObjectStore for S3Store {
     async fn put_object(&self, key: &str, bytes: Vec<u8>, content_type: &str) -> YomiriResult<()> {
         let full_key = self.full_key(key)?;
         let payload_hash = sha256_hex(&bytes);
@@ -410,7 +440,7 @@ impl RemoteObjectStore for S3R2Store {
         match self.get_object_optional(key).await? {
             Some(bytes) => Ok(bytes),
             None => Err(YomiriError::NotFound(format!(
-                "Objek tidak ditemukan di S3/R2: {key}"
+                "Objek tidak ditemukan di S3/B2: {key}"
             ))),
         }
     }
@@ -434,7 +464,7 @@ impl RemoteObjectStore for S3R2Store {
         match resp.status() {
             StatusCode::NOT_FOUND => Ok(None),
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(YomiriError::Unauthorized(
-                "Kredensial S3/R2 ditolak oleh server".to_string(),
+                "Kredensial S3/B2 ditolak oleh server".to_string(),
             )),
             s if s.is_success() => {
                 let bytes = resp
@@ -511,7 +541,7 @@ impl RemoteObjectStore for S3R2Store {
 
         if resp.status() == StatusCode::NOT_FOUND {
             return Err(YomiriError::NotFound(format!(
-                "Berkas tidak ditemukan di S3/R2: {key}"
+                "Berkas tidak ditemukan di S3/B2: {key}"
             )));
         }
         check_s3_status(resp.status(), "GET stream")?;
@@ -640,7 +670,7 @@ fn check_s3_status(status: StatusCode, op: &str) -> YomiriResult<()> {
     match status {
         s if s.is_success() => Ok(()),
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(YomiriError::Unauthorized(
-            "Kredensial S3/R2 tidak valid atau akses bucket ditolak".to_string(),
+            "Kredensial S3/B2 tidak valid atau akses bucket ditolak".to_string(),
         )),
         s => Err(YomiriError::SyncError(format!("S3 {op} error ({s})"))),
     }
@@ -760,4 +790,26 @@ fn parse_list_v2_xml(xml: &str) -> ListV2Page {
         }
     }
     page
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backblaze_accepts_a_bare_host_and_signs_with_its_region() {
+        let store = |host: &str, region: &str| {
+            S3Store::new(host, region, "yomiri-books", "id", "secret", "", true)
+        };
+        let host = "s3.us-west-004.backblazeb2.com";
+        let direct = store(host, "auto").unwrap();
+        assert_eq!(direct.region, "us-west-004");
+        assert_eq!(direct.endpoint.scheme(), "https");
+        assert!(store(host, "eu-central-003").is_err());
+        assert!(store(&format!("http://{host}"), "auto").is_err());
+        assert_eq!(
+            store("http://localhost:9000", "custom").unwrap().region,
+            "custom"
+        );
+    }
 }

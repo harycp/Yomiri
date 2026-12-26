@@ -146,7 +146,12 @@ mod tests {
     struct StubMailer;
 
     impl MailerPort for StubMailer {
-        async fn send_otp(&self, _to: &str, _otp: &str, _purpose: &str) -> AppResult<()> {
+        async fn send_otp(
+            &self,
+            _to: &str,
+            _otp: &str,
+            _purpose: crate::domain::auth::OtpPurpose,
+        ) -> AppResult<()> {
             Ok(())
         }
 

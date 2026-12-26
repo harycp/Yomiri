@@ -1,4 +1,4 @@
-//! Manual authentication & Cloudinary/R2 direct-upload wire DTOs shared across clients.
+//! Manual authentication & Cloudinary/B2 direct-upload wire DTOs shared across clients.
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -113,8 +113,9 @@ pub struct CloudinaryUploadSignature {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct R2PresignRequest {
+pub struct B2PresignRequest {
     pub book_id: String,
+    pub extension: Option<String>,
     pub object_key: Option<String>,
     pub content_type: Option<String>,
     pub size_bytes: Option<u64>,
@@ -122,7 +123,7 @@ pub struct R2PresignRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct R2PresignResponse {
+pub struct B2PresignResponse {
     pub url: String,
     pub object_key: String,
     pub method: String,

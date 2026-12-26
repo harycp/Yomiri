@@ -9,9 +9,9 @@ use axum::{
     body::{Body, to_bytes},
     http::{Request, StatusCode},
 };
-use yomiri_server::{AppState, build_router, config::AppConfig};
 use serde_json::Value;
 use tower::ServiceExt;
+use yomiri_server::{AppState, build_router, config::AppConfig};
 
 fn src_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src")
@@ -226,7 +226,7 @@ fn boundary_scanner_catches_real_imports_and_ignores_comments() {
 
 #[tokio::test]
 async fn health_and_ready_endpoints_return_unified_envelope_and_correlation_id() {
-    let state = AppState::from_config(AppConfig::from_env()).expect("state");
+    let state = AppState::from_config(AppConfig::from_env().expect("config")).expect("state");
     let app = build_router(state);
 
     let health_resp = app
@@ -259,7 +259,7 @@ async fn health_and_ready_endpoints_return_unified_envelope_and_correlation_id()
     assert_eq!(json["correlationId"], corr_header);
     assert_eq!(json["data"]["service"], "yomiri-server");
     assert_eq!(json["data"]["mediaStorage"], "cloudinary");
-    assert_eq!(json["data"]["binaryStorage"], "cloudflare_r2");
+    assert_eq!(json["data"]["binaryStorage"], "backblaze_b2");
 
     let custom_id = "trace_yomiri_12345";
     let ready_resp = app
@@ -281,11 +281,61 @@ async fn health_and_ready_endpoints_return_unified_envelope_and_correlation_id()
             .and_then(|v| v.to_str().ok()),
         Some(custom_id)
     );
+    let bytes = to_bytes(ready_resp.into_body(), 8192).await.expect("body");
+    let ready: serde_json::Value = serde_json::from_slice(&bytes).expect("ready JSON");
+    assert!(ready["data"]["b2Configured"].is_boolean());
+}
+
+#[tokio::test]
+async fn storage_routes_and_legacy_clients_receive_scoped_b2_urls() {
+    use yomiri_server::{config::B2Config, pkg::security::jwt::issue_access_token};
+
+    let mut cfg = AppConfig::from_env().expect("config");
+    cfg.jwt.access_secret = "isolated-signing-key-for-router-tests".into();
+    cfg.b2 = Some(B2Config {
+        region: "eu-central-003".into(),
+        bucket: "test-books".into(),
+        access_key_id: "example-id".into(),
+        secret_access_key: "private-example-key".into(),
+    });
+    let user = uuid::Uuid::now_v7();
+    let token = issue_access_token(user, "test@example.invalid", &cfg.jwt.access_secret, 60)
+        .expect("test token");
+    let app = build_router(AppState::from_config(cfg).expect("state"));
+    for provider in ["b2", "r2"] {
+        for (action, method) in [("upload", "PUT"), ("download", "GET")] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri(format!("/api/v1/storage/{provider}-presign-{action}"))
+                        .header("authorization", format!("Bearer {token}"))
+                        .header("content-type", "application/json")
+                        .body(Body::from(r#"{"bookId":"sample","extension":"epub"}"#))
+                        .expect("request"),
+                )
+                .await
+                .expect("response");
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = to_bytes(response.into_body(), 8192).await.expect("body");
+            let json: Value = serde_json::from_slice(&bytes).expect("JSON");
+            assert!(!json.to_string().contains("private-example-key"));
+            let data: yomiri_models::B2PresignResponse =
+                serde_json::from_value(json["data"].clone()).expect("client contract");
+            assert_eq!(data.method, method);
+            assert_eq!(data.object_key, format!("users/{user}/books/sample.epub"));
+            assert!(
+                data.url
+                    .starts_with("https://s3.eu-central-003.backblazeb2.com/test-books/")
+            );
+        }
+    }
 }
 
 #[tokio::test]
 async fn protected_media_endpoint_rejects_missing_bearer_token_with_envelope() {
-    let state = AppState::from_config(AppConfig::from_env()).expect("state");
+    let state = AppState::from_config(AppConfig::from_env().expect("config")).expect("state");
     let app = build_router(state);
 
     let resp = app

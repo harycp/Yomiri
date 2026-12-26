@@ -36,7 +36,7 @@ pub enum ErrorReason {
 
     // Media & Storage
     CloudinaryNotConfigured,
-    R2NotConfigured,
+    B2NotConfigured,
     UnsupportedImageFormat,
     PayloadTooLarge,
 }
@@ -58,7 +58,7 @@ impl ErrorReason {
             Self::InvalidOrExpiredOtp => "INVALID_OR_EXPIRED_OTP",
             Self::WeakPassword => "WEAK_PASSWORD",
             Self::CloudinaryNotConfigured => "CLOUDINARY_NOT_CONFIGURED",
-            Self::R2NotConfigured => "R2_NOT_CONFIGURED",
+            Self::B2NotConfigured => "B2_NOT_CONFIGURED",
             Self::UnsupportedImageFormat => "UNSUPPORTED_IMAGE_FORMAT",
             Self::PayloadTooLarge => "PAYLOAD_TOO_LARGE",
         }

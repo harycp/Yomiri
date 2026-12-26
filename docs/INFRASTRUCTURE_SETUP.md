@@ -2,8 +2,8 @@
 
 `yomiri` berjalan 100% **offline-first** menggunakan SQLite v3 (WAL + FTS5) lokal. Untuk sinkronisasi lintas perangkat, `yomiri` mendukung dua arsitektur resmi tanpa vendor lock-in:
 
-1. **Mode Gateway (`yomiri Cloud`)**: Seluruh layanan free-tier dikelola lewat **Gateway Server Rust (`crates/yomiri-server`)** sehingga kredensial infrastruktur (`DATABASE_URL`, `JWT_SECRET`, `GMAIL_SMTP_*`, `UPSTASH_*`, `CLOUDINARY_*`, `R2_*`) tetap aman di sisi server.
-2. **Mode Serverless BYO Direct Drive**: Pengguna dapat menyinkronkan database delta (`yomiri-sync/manifest.json` + TTL lock `.lock`) dan biner buku langsung ke **WebDAV** pribadi, bucket **Cloudflare R2 / S3 / MinIO / Backblaze B2**, atau **Folder Lokal** (OneDrive/Dropbox/Syncthing/NAS) tanpa menjalankan `yomiri-server`. Semua rahasia lokal (token sesi, password WebDAV, S3 secret access key, maupun App Password Gmail pribadi) disimpan di **OS Keyring (`yomiri.vault`)**.
+1. **Mode Gateway (`yomiri Cloud`)**: Seluruh layanan free-tier dikelola lewat **Gateway Server Rust (`crates/yomiri-server`)** sehingga kredensial infrastruktur (`DATABASE_URL`, `JWT_SECRET`, `GMAIL_SMTP_*`, `UPSTASH_*`, `CLOUDINARY_*`, `B2_*`) tetap aman di sisi server.
+2. **Mode Serverless BYO Direct Drive**: Pengguna dapat menyinkronkan database delta (`yomiri-sync/manifest.json` + TTL lock `.lock`) dan biner buku langsung ke **WebDAV** pribadi, bucket **Backblaze B2 / S3 / MinIO**, atau **Folder Lokal** (OneDrive/Dropbox/Syncthing/NAS) tanpa menjalankan `yomiri-server`. Semua rahasia lokal (token sesi, password WebDAV, S3 secret access key, maupun App Password Gmail pribadi) disimpan di **OS Keyring (`yomiri.vault`)**.
 
 ---
 
@@ -35,16 +35,19 @@
 ## 4. Cloudinary Gratis (Penyimpanan Cover Buku & Avatar)
 
 1. Buat akun Cloudinary gratis (25 credits/bulan).
-2. Ambil `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, dan `CLOUDINARY_API_SECRET`.
+2. Di `.env` milik Gateway, isi `CLOUDINARY_URL` dengan format `cloudinary://API_KEY:API_SECRET@CLOUD_NAME`. Gunakan pasangan kunci dari environment yang sama dan lakukan percent-encoding pada karakter khusus di kredensial. Jangan sertakan path tambahan, query, atau fragmen. Simpan URL ini hanya di server.
+   - `CLOUDINARY_UPLOAD_FOLDER` tetap terpisah dan secara bawaan bernilai `yomiri/covers`.
+   - Jika `CLOUDINARY_URL` kosong atau tidak ada, server membaca `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, dan `CLOUDINARY_API_SECRET`. Jika URL terisi tetapi formatnya salah, server menolak konfigurasi saat dijalankan.
+   - Setelah menjalankan ulang Gateway, cek `cloudinaryConfigured` melalui `GET /ready`. Indikator ini memeriksa kelengkapan konfigurasi. Uji unggah sampul untuk memastikan Cloudinary menerima kredensial.
 3. `yomiri-server` menerbitkan **Signed Upload Parameters** (`POST /api/v1/media/cloudinary-sign` dengan SHA-256 signature) dan menyimpan konfirmasi metadata cover ke PostgreSQL (`POST /api/v1/media/cover-commit`) agar klien dapat mengunggah cover buku langsung dengan optimasi otomatis (`w_400,c_limit,f_auto,q_auto`).
 
-## 5. Cloudflare R2 & BYO Direct Storage Drivers
+## 5. Backblaze B2 dan penyimpanan pribadi
 
-1. Buat bucket di **Cloudflare R2** (gratis **10 GB storage** dan **0 biaya egress**).
-2. Buat R2 API Token (Object Read & Write pada bucket `yomiri-books`).
-3. **Gateway Presigned Mode**: Isi `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, dan `R2_ENDPOINT` di `yomiri-server`. Server menerbitkan URL presigned AWS Signature V4 (`POST /api/v1/storage/r2-presign-upload` & `r2-presign-download`) via modul pure-Rust `pkg/storage/r2.rs`.
+1. Buat bucket privat di Backblaze B2. Buat Application Key khusus bucket tersebut dengan izin baca dan tulis. Gunakan Key ID untuk `B2_ACCESS_KEY_ID` dan Application Key untuk `B2_SECRET_ACCESS_KEY`.
+2. Isi `B2_BUCKET` dengan nama bucket dan `B2_REGION` dengan wilayah pada [endpoint S3 Backblaze](https://www.backblaze.com/docs/cloud-storage-call-the-s3-compatible-api). Misalnya, `s3.us-west-004.backblazeb2.com` menggunakan wilayah `us-west-004`. `B2_ENDPOINT` boleh berupa nama host atau URL HTTPS tanpa path. Jika kosong, Gateway membentuknya dari wilayah. Simpan kredensial Gateway hanya di server.
+3. Jalankan ulang Gateway. `GET /health` menampilkan `binaryStorage=backblaze_b2` dan `GET /ready` melaporkan kelengkapan konfigurasi melalui `b2Configured`. Uji unggah dan unduh buku untuk memeriksa akses. Klien meminta tautan sementara melalui `POST /api/v1/storage/b2-presign-upload` dan `POST /api/v1/storage/b2-presign-download`. Versi lama tetap dapat meminta tautan B2 melalui alamat API sebelumnya. Jika sudah ada buku di penyimpanan lama, salin objek ke B2 dengan kunci yang sama sebelum beralih. Perubahan konfigurasi tidak menyalin data.
 4. **BYO Direct Drive Mode (`crates/yomiri-sync`)**: Pengguna dapat memilih salah satu penyimpanan langsung di **Cloud & Sinkronisasi**:
-   - **S3 / R2 Direct**: Autentikasi AWS SigV4 langsung dari Rust dengan **S3 Multipart Upload** otomatis untuk file > 8 MiB (dilengkapi auto-abort bila gagal) dan listing `ListObjectsV2`.
+   - **S3 / B2 Direct**: Autentikasi AWS SigV4 langsung dari Rust dengan **S3 Multipart Upload** otomatis untuk file > 8 MiB (dilengkapi auto-abort bila gagal) dan listing `ListObjectsV2`.
    - **WebDAV**: Mendukung Nextcloud/ownCloud/NAS dengan `MKCOL` rekursif, `PROPFIND Depth: 1` XML parser (`quick-xml`), dan streaming 64 KiB `PUT`/`GET`.
    - **Folder Lokal**: Sinkronisasi atomik (`.tmp` → rename) ke folder sinkron OS seperti OneDrive, Dropbox, Google Drive mount, atau Syncthing.
    - Seluruh driver memverifikasi koneksi secara jujur menggunakan siklus **Write → Read & Byte-Verify → Delete**.

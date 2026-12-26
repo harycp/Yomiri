@@ -16,11 +16,11 @@ edition = "2024"
 license = "AGPL-3.0-or-later"
 
 [workspace.dependencies]
-yomiri-models = { path = "crates/yomiri-models" }
-yomiri-formats = { path = "crates/yomiri-formats" }
-yomiri-storage = { path = "crates/yomiri-storage" }
-yomiri-services = { path = "crates/yomiri-services" }
-yomiri-sync = { path = "crates/yomiri-sync" }
+yomiri-models = { version = "0.1.0", path = "crates/yomiri-models" }
+yomiri-formats = { version = "0.1.0", path = "crates/yomiri-formats" }
+yomiri-storage = { version = "0.1.0", path = "crates/yomiri-storage" }
+yomiri-services = { version = "0.1.0", path = "crates/yomiri-services" }
+yomiri-sync = { version = "0.1.0", path = "crates/yomiri-sync" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
