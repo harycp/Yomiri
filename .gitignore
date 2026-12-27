@@ -15,6 +15,12 @@ apps/desktop/target/
 apps/desktop/gen/
 
 # Env & Local Secrets
+/.yomiri-signing/
+*.p12
+*.keystore
+*.jks
+*.dpapi
+keystore.properties
 .env
 .env.*
 !.env.example

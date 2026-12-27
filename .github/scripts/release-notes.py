@@ -42,7 +42,7 @@ def notes(tag):
     )
     return f"""**Your books. Your quiet place.**
 
-Read and annotate your own books offline on Windows. No account or hosted server is required.
+Read and annotate your own books offline on Windows and Android. No account or hosted server is required.
 
 ## Install on Windows x64
 
@@ -52,7 +52,7 @@ Choose one installer under **Assets**.
 | --- | --- |
 | `Yomiri_{version}_x64-setup.exe` | Standard setup for a personal computer |
 | `Yomiri_{version}_x64.msi` | Windows Installer package for managed installations |
-| `SHA256SUMS.txt` | SHA-256 checksums for both installers |
+| `SHA256SUMS.txt` | SHA-256 checksums for the Windows and Android packages |
 
 **These installers are unsigned.** Windows may show a warning or block the installer.
 Keep your device's security protections enabled. To check the download for corruption,
@@ -62,11 +62,17 @@ run this in PowerShell in the download folder and compare the result with `SHA25
 Get-FileHash .\\Yomiri_{version}_x64-setup.exe -Algorithm SHA256
 ```
 
+## Install on Android ARM64
+
+Download `Yomiri_{version}_arm64.apk` for Android 7.0 or newer on ARM64 devices.
+The APK is signed with the Yomiri release key. If switching from a debug build,
+export and verify a full ZIP outside the app before uninstalling the debug build.
+Install the signed APK and restore the ZIP. Keep the backup until you verify your library.
+
 ## Before you start
 
 - Use books and backups from trusted sources.{advisory} [Report a security issue privately]({root}SECURITY.md).
 - Back up an existing library before upgrading. The source archives are for developers.
-- This release includes Windows installers only. Android packages will appear only after signing and upgrade tests.
 
 ## What's in {tag}
 

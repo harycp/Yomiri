@@ -33,8 +33,11 @@ latest release and choose the `.exe` for a personal computer or the `.msi` for
 a managed installation. Both installers are unsigned. Check the release notes
 for known limitations and compare the download with `SHA256SUMS.txt`.
 
-**Android** · A signed Android package is still in preparation. The screenshots
-below show a development build. You can also [build the desktop app](#development).
+**[Android ARM64 downloads](https://github.com/harycp/Yomiri/releases/latest)** ·
+Choose the signed `_arm64.apk` for Android 7.0 or newer on ARM64 devices.
+If you installed a debug build, export a full backup to a separate location
+and verify it before uninstalling that build. Install the release and restore
+your backup. Future signed releases can update the app in place.
 
 ## Inside the reader
 
