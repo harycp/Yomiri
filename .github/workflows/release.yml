@@ -117,6 +117,8 @@ jobs:
           # Only the isolated Android checkout needs a shared library.
           sed -i 's/^crate-type = \["rlib"\]$/crate-type = ["cdylib", "rlib"]/' Cargo.toml
           ../ui/node_modules/.bin/tauri android init --ci --skip-targets-install
+          # Install our inset-aware activity before Gradle schedules Kotlin compilation.
+          install -m 644 android/MainActivity.kt gen/android/app/src/main/java/app/yomiri/reader/MainActivity.kt
           node ../ui/scripts/generate-icons.mjs
           ../ui/node_modules/.bin/tauri android build --ci --apk --split-per-abi --target aarch64
           git diff --exit-code -- ../../Cargo.lock

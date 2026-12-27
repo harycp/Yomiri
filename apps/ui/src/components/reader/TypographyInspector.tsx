@@ -1,3 +1,4 @@
+import { tr, type Message } from "../../lib/i18n";
 import { useMemo, useState } from "react";
 import {
   AlignJustify,
@@ -79,8 +80,8 @@ const QUICK_PRESET_IDS = [
 
 interface ComfortPreset {
   id: "compact" | "comfortable" | "airy";
-  label: string;
-  hint: string;
+  label: Message;
+  hint: Message;
   patch: Partial<ReaderTypography>;
 }
 
@@ -219,7 +220,7 @@ export function TypographyInspector({
   const allFonts = [
     ...BUILTIN_FONTS,
     ...customFonts.map((f) => ({
-      label: `${f.family_name} (Lokal)`,
+      label: tr("{0} (Lokal)", f.family_name),
       value: `'${f.family_name}', serif`,
     })),
   ];
@@ -254,8 +255,9 @@ export function TypographyInspector({
   const activeComfortId = useMemo(() => {
     for (const p of COMFORT_PRESETS) {
       const lhMatch =
-        Math.abs((typography.line_height ?? 1.8) - (p.patch.line_height ?? 1.8)) <
-        0.04;
+        Math.abs(
+          (typography.line_height ?? 1.8) - (p.patch.line_height ?? 1.8),
+        ) < 0.04;
       const gapMatch =
         Math.abs(
           (typography.paragraph_spacing_px ?? 16) -
@@ -358,8 +360,12 @@ export function TypographyInspector({
           : "flex w-[328px] shrink-0 flex-col border-l text-xs"
       }
       style={{
-        backgroundColor: mobileSheet ? "var(--hr-elevated)" : "var(--hr-surface)",
-        borderColor: mobileSheet ? "var(--hr-border)" : "var(--hr-border-subtle)",
+        backgroundColor: mobileSheet
+          ? "var(--hr-elevated)"
+          : "var(--hr-surface)",
+        borderColor: mobileSheet
+          ? "var(--hr-border)"
+          : "var(--hr-border-subtle)",
         boxShadow: mobileSheet ? "var(--hr-shadow)" : undefined,
       }}
     >
@@ -370,14 +376,16 @@ export function TypographyInspector({
             style={{ backgroundColor: "var(--hr-border)" }}
           />
           <div className="flex w-full items-center justify-between px-4 pt-1.5 pb-0.5">
-            <span className="text-[13px] font-semibold">Tampilan &amp; Baca</span>
+            <span className="text-[13px] font-semibold">
+              {tr("Tampilan & Baca")}
+            </span>
             {onClose && (
               <button
                 type="button"
                 onClick={onClose}
                 className="hr-btn-ghost h-8 px-2.5 text-[12px]"
               >
-                Selesai
+                {tr("Selesai")}
               </button>
             )}
           </div>
@@ -393,15 +401,15 @@ export function TypographyInspector({
           <ToggleSwitch
             checked={perBookEnabled}
             onChange={onTogglePerBookOverride}
-            label="Gaya khusus buku ini"
+            label={tr("Gaya khusus buku ini")}
           />
-          <span className="text-xs font-medium">Khusus buku ini</span>
+          <span className="text-xs font-medium">{tr("Khusus buku ini")}</span>
         </div>
         {perBookEnabled && (
           <button
             type="button"
             onClick={onResetBookOverride}
-            title="Kembalikan ke pengaturan global"
+            title={tr("Kembalikan ke pengaturan global")}
             className="hr-btn-ghost h-7 px-2 text-[11px]"
           >
             <RotateCcw className="h-3 w-3" />
@@ -415,9 +423,9 @@ export function TypographyInspector({
         <div className="hr-segment-full">
           {(
             [
-              { id: "appearance", label: "Tampilan" },
-              { id: "page", label: "Halaman" },
-              { id: "aids", label: "Bantu" },
+              { id: "appearance", label: tr("Tampilan") },
+              { id: "page", label: tr("Halaman") },
+              { id: "aids", label: tr("Bantu") },
             ] as { id: InspectorTab; label: string }[]
           ).map((t) => (
             <button
@@ -448,7 +456,7 @@ export function TypographyInspector({
                     })
                   }
                   disabled={typography.font_size_px <= 12}
-                  title="Perkecil huruf"
+                  title={tr("Perkecil huruf")}
                   className="flex h-9 flex-1 items-center justify-center gap-1 rounded-xl text-sm font-medium transition-colors hover:bg-[var(--hr-hover)] disabled:opacity-35"
                   style={{ backgroundColor: "var(--hr-surface)" }}
                 >
@@ -463,7 +471,7 @@ export function TypographyInspector({
                     className="text-[10px]"
                     style={{ color: "var(--hr-text-faint)" }}
                   >
-                    Ukuran
+                    {tr("Ukuran")}
                   </div>
                 </div>
                 <button
@@ -474,7 +482,7 @@ export function TypographyInspector({
                     })
                   }
                   disabled={typography.font_size_px >= 36}
-                  title="Perbesar huruf"
+                  title={tr("Perbesar huruf")}
                   className="flex h-9 flex-1 items-center justify-center gap-1 rounded-xl text-sm font-medium transition-colors hover:bg-[var(--hr-hover)] disabled:opacity-35"
                   style={{ backgroundColor: "var(--hr-surface)" }}
                 >
@@ -502,7 +510,7 @@ export function TypographyInspector({
                   className="text-xs font-medium"
                   style={{ color: "var(--hr-text-muted)" }}
                 >
-                  Warna kertas
+                  {tr("Warna kertas")}
                 </span>
                 {(typography.preset_theme ||
                   typography.custom_bg_hex ||
@@ -597,8 +605,8 @@ export function TypographyInspector({
               >
                 <span>
                   {showAllPresets
-                    ? "Sembunyikan pilihan warna lain"
-                    : "Lihat semua 20 warna kertas & warna kustom"}
+                    ? tr("Sembunyikan pilihan warna lain")
+                    : tr("Lihat semua 20 warna kertas & warna kustom")}
                 </span>
                 <ChevronDown
                   className={`h-3.5 w-3.5 transition-transform ${showAllPresets ? "rotate-180" : ""}`}
@@ -643,7 +651,7 @@ export function TypographyInspector({
                       style={{ backgroundColor: "var(--hr-surface)" }}
                     >
                       <span style={{ color: "var(--hr-text-muted)" }}>
-                        Latar
+                        {tr("Latar")}
                       </span>
                       <input
                         type="color"
@@ -662,7 +670,7 @@ export function TypographyInspector({
                       style={{ backgroundColor: "var(--hr-surface)" }}
                     >
                       <span style={{ color: "var(--hr-text-muted)" }}>
-                        Teks
+                        {tr("Teks")}
                       </span>
                       <input
                         type="color"
@@ -696,7 +704,7 @@ export function TypographyInspector({
                 onChange={(e) =>
                   onPatchTypography({ brightness: Number(e.target.value) })
                 }
-                aria-label="Kecerahan halaman"
+                aria-label={tr("Kecerahan halaman")}
                 className="flex-1"
               />
               <span
@@ -714,7 +722,7 @@ export function TypographyInspector({
                   className="text-xs font-medium"
                   style={{ color: "var(--hr-text-muted)" }}
                 >
-                  Jenis huruf
+                  {tr("Jenis huruf")}
                 </span>
                 <button
                   type="button"
@@ -722,7 +730,7 @@ export function TypographyInspector({
                   className="hr-btn-ghost h-6 px-2 text-[11px]"
                 >
                   <Upload className="h-3 w-3" />
-                  <span>Impor</span>
+                  <span>{tr("Impor")}</span>
                 </button>
               </div>
               <select
@@ -759,7 +767,7 @@ export function TypographyInspector({
                   }}
                 >
                   <span className="font-bold">B</span>
-                  <span>Tebal</span>
+                  <span>{tr("Tebal")}</span>
                 </button>
                 <button
                   type="button"
@@ -775,7 +783,7 @@ export function TypographyInspector({
                   }}
                 >
                   <span className="font-serif text-[13px] italic">I</span>
-                  <span>Miring</span>
+                  <span>{tr("Miring")}</span>
                 </button>
                 <button
                   type="button"
@@ -792,7 +800,7 @@ export function TypographyInspector({
                       : "var(--hr-bg)",
                   }}
                 >
-                  <span>Indentasi</span>
+                  <span>{tr("Indentasi")}</span>
                 </button>
               </div>
             </div>
@@ -808,7 +816,7 @@ export function TypographyInspector({
                 className="mb-2 text-xs font-medium"
                 style={{ color: "var(--hr-text-muted)" }}
               >
-                Kenyamanan baca
+                {tr("Kenyamanan baca")}
               </div>
               <div className="grid grid-cols-3 gap-2">
                 {COMFORT_PRESETS.map((preset) => {
@@ -829,13 +837,13 @@ export function TypographyInspector({
                       }}
                     >
                       <span className="text-xs font-semibold">
-                        {preset.label}
+                        {tr(preset.label)}
                       </span>
                       <span
                         className="mt-0.5 text-[10px]"
                         style={{ color: "var(--hr-text-faint)" }}
                       >
-                        {preset.hint}
+                        {tr(preset.hint)}
                       </span>
                     </button>
                   );
@@ -850,7 +858,7 @@ export function TypographyInspector({
                   className="mb-1.5 text-[11px] font-medium"
                   style={{ color: "var(--hr-text-muted)" }}
                 >
-                  Mode halaman
+                  {tr("Mode halaman")}
                 </div>
                 <div
                   className="hr-segment-full"
@@ -860,17 +868,17 @@ export function TypographyInspector({
                     [
                       {
                         id: "single",
-                        label: "Tunggal",
+                        label: tr("Tunggal"),
                         icon: <FileText className="h-3.5 w-3.5" />,
                       },
                       {
                         id: "double",
-                        label: "Dua",
+                        label: tr("Dua"),
                         icon: <Columns2 className="h-3.5 w-3.5" />,
                       },
                       {
                         id: "scroll",
-                        label: "Gulir",
+                        label: tr("Gulir"),
                         icon: <ScrollText className="h-3.5 w-3.5" />,
                       },
                     ] as {
@@ -898,7 +906,7 @@ export function TypographyInspector({
                   className="mb-1.5 text-[11px] font-medium"
                   style={{ color: "var(--hr-text-muted)" }}
                 >
-                  Perataan teks
+                  {tr("Perataan teks")}
                 </div>
                 <div
                   className="hr-segment-full"
@@ -911,7 +919,7 @@ export function TypographyInspector({
                     data-active={typography.text_align === "left"}
                   >
                     <AlignLeft className="h-3.5 w-3.5" />
-                    <span>Rata kiri</span>
+                    <span>{tr("Rata kiri")}</span>
                   </button>
                   <button
                     type="button"
@@ -920,7 +928,7 @@ export function TypographyInspector({
                     data-active={typography.text_align === "justify"}
                   >
                     <AlignJustify className="h-3.5 w-3.5" />
-                    <span>Rata kanan-kiri</span>
+                    <span>{tr("Rata kanan-kiri")}</span>
                   </button>
                 </div>
               </div>
@@ -935,7 +943,7 @@ export function TypographyInspector({
                       className="mb-1.5 text-[11px] font-medium"
                       style={{ color: "var(--hr-text-muted)" }}
                     >
-                      Animasi balik halaman
+                      {tr("Animasi balik halaman")}
                     </div>
                     <div
                       className="hr-segment-full"
@@ -943,9 +951,9 @@ export function TypographyInspector({
                     >
                       {(
                         [
-                          { id: "curl", label: "Gulung" },
-                          { id: "slide", label: "Geser" },
-                          { id: "none", label: "Mati" },
+                          { id: "curl", label: tr("Gulung") },
+                          { id: "slide", label: tr("Geser") },
+                          { id: "none", label: tr("Mati") },
                         ] as const
                       ).map((opt) => (
                         <button
@@ -973,7 +981,7 @@ export function TypographyInspector({
                           style={{ color: "var(--hr-text-muted)" }}
                         />
                         <span className="text-xs font-medium">
-                          Suara membalik kertas
+                          {tr("Suara membalik kertas")}
                         </span>
                       </div>
                       <ToggleSwitch
@@ -987,7 +995,7 @@ export function TypographyInspector({
                             });
                           }
                         }}
-                        label="Suara membalik kertas"
+                        label={tr("Suara membalik kertas")}
                       />
                     </div>
 
@@ -1045,13 +1053,14 @@ export function TypographyInspector({
               >
                 <div>
                   <div className="text-xs font-medium">
-                    Sesuaikan detail jarak &amp; margin
+                    {tr("Sesuaikan detail jarak & margin")}
                   </div>
                   <div
                     className="text-[10px] tabular-nums"
                     style={{ color: "var(--hr-text-faint)" }}
                   >
-                    Baris {typography.line_height.toFixed(2)} · Paragraf{" "}
+                    {tr("Baris")} {typography.line_height.toFixed(2)}{" "}
+                    {tr("· Paragraf")}{" "}
                     {Math.round(typography.paragraph_spacing_px)}px · Margin{" "}
                     {Math.round(typography.margin_horizontal_px)}px
                   </div>
@@ -1070,7 +1079,7 @@ export function TypographyInspector({
                   <div>
                     <div className="mb-1 flex justify-between text-[11px]">
                       <span style={{ color: "var(--hr-text-muted)" }}>
-                        Spasi baris
+                        {tr("Spasi baris")}
                       </span>
                       <span className="tabular-nums">
                         {typography.line_height.toFixed(2)}
@@ -1094,7 +1103,7 @@ export function TypographyInspector({
                   <div>
                     <div className="mb-1 flex justify-between text-[11px]">
                       <span style={{ color: "var(--hr-text-muted)" }}>
-                        Jarak paragraf
+                        {tr("Jarak paragraf")}
                       </span>
                       <span className="tabular-nums">
                         {Math.round(typography.paragraph_spacing_px)} px
@@ -1118,7 +1127,7 @@ export function TypographyInspector({
                   <div>
                     <div className="mb-1 flex justify-between text-[11px]">
                       <span style={{ color: "var(--hr-text-muted)" }}>
-                        Margin samping
+                        {tr("Margin samping")}
                       </span>
                       <span className="tabular-nums">
                         {Math.round(typography.margin_horizontal_px)} px
@@ -1142,7 +1151,7 @@ export function TypographyInspector({
                   <div>
                     <div className="mb-1 flex justify-between text-[11px]">
                       <span style={{ color: "var(--hr-text-muted)" }}>
-                        Margin atas &amp; bawah
+                        {tr("Margin atas & bawah")}
                       </span>
                       <span className="tabular-nums">
                         {Math.round(typography.margin_vertical_px)} px
@@ -1166,7 +1175,7 @@ export function TypographyInspector({
                   <div>
                     <div className="mb-1 flex justify-between text-[11px]">
                       <span style={{ color: "var(--hr-text-muted)" }}>
-                        Spasi huruf
+                        {tr("Spasi huruf")}
                       </span>
                       <span className="tabular-nums">
                         {typography.letter_spacing_px.toFixed(1)} px
@@ -1191,7 +1200,7 @@ export function TypographyInspector({
                     <div>
                       <div className="mb-1 flex justify-between text-[11px]">
                         <span style={{ color: "var(--hr-text-muted)" }}>
-                          Jarak antar dua halaman
+                          {tr("Jarak antar dua halaman")}
                         </span>
                         <span className="tabular-nums">
                           {Math.round(typography.page_gap_px)} px
@@ -1222,7 +1231,7 @@ export function TypographyInspector({
                         className="mb-1 text-[11px] font-medium"
                         style={{ color: "var(--hr-text-muted)" }}
                       >
-                        Arah baca
+                        {tr("Arah baca")}
                       </div>
                       <div
                         className="hr-segment-full"
@@ -1230,9 +1239,9 @@ export function TypographyInspector({
                       >
                         {(
                           [
-                            { id: "ltr", label: "Kiri → Kanan" },
-                            { id: "rtl", label: "Kanan → Kiri" },
-                            { id: "verticalrl", label: "Vertikal" },
+                            { id: "ltr", label: tr("Kiri → Kanan") },
+                            { id: "rtl", label: tr("Kanan → Kiri") },
+                            { id: "verticalrl", label: tr("Vertikal") },
                           ] as { id: WritingDirection; label: string }[]
                         ).map((dir) => (
                           <button
@@ -1255,7 +1264,7 @@ export function TypographyInspector({
                         className="mb-1 text-[11px] font-medium"
                         style={{ color: "var(--hr-text-muted)" }}
                       >
-                        Huruf cadangan
+                        {tr("Huruf cadangan")}
                       </div>
                       <select
                         value={typography.sub_font_family ?? ""}
@@ -1267,7 +1276,7 @@ export function TypographyInspector({
                         className="hr-select h-8 w-full px-2.5 text-xs"
                         style={{ backgroundColor: "var(--hr-surface)" }}
                       >
-                        <option value="">Otomatis (Sistem)</option>
+                        <option value="">{tr("Otomatis (Sistem)")}</option>
                         {allFonts.map((f) => (
                           <option key={`sub-${f.label}`} value={f.value}>
                             {f.label}
@@ -1303,7 +1312,7 @@ export function TypographyInspector({
               className="hr-btn-ghost w-full justify-center text-[11px]"
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              <span>Kembalikan standar baca nyaman</span>
+              <span>{tr("Kembalikan standar baca nyaman")}</span>
             </button>
           </>
         )}
@@ -1319,7 +1328,7 @@ export function TypographyInspector({
                 className="hr-btn-primary-sm justify-center"
               >
                 <Zap className="h-3.5 w-3.5" />
-                <span>Baca cepat</span>
+                <span>{tr("Baca cepat")}</span>
               </button>
               <button
                 type="button"
@@ -1333,7 +1342,9 @@ export function TypographyInspector({
                 }}
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                <span>{autoScrollActive ? "Berhenti" : "Auto-gulir"}</span>
+                <span>
+                  {autoScrollActive ? tr("Berhenti") : tr("Auto-gulir")}
+                </span>
               </button>
             </div>
 
@@ -1341,10 +1352,10 @@ export function TypographyInspector({
               <div className="hr-card-inset rounded-2xl p-3">
                 <div className="mb-1 flex justify-between text-[11px]">
                   <span style={{ color: "var(--hr-text-muted)" }}>
-                    Kecepatan gulir
+                    {tr("Kecepatan gulir")}
                   </span>
                   <span className="tabular-nums">
-                    {typography.auto_scroll_speed} px/d
+                    {typography.auto_scroll_speed} {tr("px/d")}
                   </span>
                 </div>
                 <input
@@ -1367,12 +1378,14 @@ export function TypographyInspector({
             <div className="hr-card-inset space-y-3 rounded-2xl p-3.5">
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="text-xs font-medium">Fokus awal kata</div>
+                  <div className="text-xs font-medium">
+                    {tr("Fokus awal kata")}
+                  </div>
                   <div
                     className="text-[10.5px]"
                     style={{ color: "var(--hr-text-faint)" }}
                   >
-                    Menebalkan awal kata agar lebih cepat dipindai
+                    {tr("Menebalkan awal kata agar lebih cepat dipindai")}
                   </div>
                 </div>
                 <ToggleSwitch
@@ -1380,7 +1393,7 @@ export function TypographyInspector({
                   onChange={(next) =>
                     onPatchTypography({ bionic_reading: next })
                   }
-                  label="Fokus awal kata"
+                  label={tr("Fokus awal kata")}
                 />
               </div>
 
@@ -1390,12 +1403,14 @@ export function TypographyInspector({
               >
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <div className="text-xs font-medium">Fokus paragraf</div>
+                    <div className="text-xs font-medium">
+                      {tr("Fokus paragraf")}
+                    </div>
                     <div
                       className="text-[10.5px]"
                       style={{ color: "var(--hr-text-faint)" }}
                     >
-                      Meredupkan paragraf lain di sekitar bacaan
+                      {tr("Meredupkan paragraf lain di sekitar bacaan")}
                     </div>
                   </div>
                   <ToggleSwitch
@@ -1406,7 +1421,7 @@ export function TypographyInspector({
                         ...(next ? {} : { paragraph_focus_zen_card: false }),
                       })
                     }
-                    label="Fokus paragraf"
+                    label={tr("Fokus paragraf")}
                   />
                 </div>
 
@@ -1419,14 +1434,14 @@ export function TypographyInspector({
                       className="text-[11px]"
                       style={{ color: "var(--hr-text-muted)" }}
                     >
-                      Tampilkan sebagai kartu fokus
+                      {tr("Tampilkan sebagai kartu fokus")}
                     </span>
                     <ToggleSwitch
                       checked={Boolean(typography.paragraph_focus_zen_card)}
                       onChange={(next) =>
                         onPatchTypography({ paragraph_focus_zen_card: next })
                       }
-                      label="Tampilkan sebagai kartu fokus"
+                      label={tr("Tampilkan sebagai kartu fokus")}
                     />
                   </div>
                 )}
@@ -1438,12 +1453,14 @@ export function TypographyInspector({
               >
                 <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <div className="text-xs font-medium">Penggaris baca</div>
+                    <div className="text-xs font-medium">
+                      {tr("Penggaris baca")}
+                    </div>
                     <div
                       className="text-[10.5px]"
                       style={{ color: "var(--hr-text-faint)" }}
                     >
-                      Garis pandu mengikuti baris yang dibaca
+                      {tr("Garis pandu mengikuti baris yang dibaca")}
                     </div>
                   </div>
                   <ToggleSwitch
@@ -1451,7 +1468,7 @@ export function TypographyInspector({
                     onChange={(next) =>
                       onPatchTypography({ reading_ruler: next })
                     }
-                    label="Penggaris baca"
+                    label={tr("Penggaris baca")}
                   />
                 </div>
 
@@ -1471,13 +1488,15 @@ export function TypographyInspector({
                           className="hr-segment-btn text-[11px]"
                           data-active={typography.reading_ruler_mode === m}
                         >
-                          {m === "stepped" ? "Per baris" : "Ikuti kursor"}
+                          {m === "stepped"
+                            ? tr("Per baris")
+                            : tr("Ikuti kursor")}
                         </button>
                       ))}
                     </div>
                     <div className="flex items-center gap-2.5 text-[11px]">
                       <span style={{ color: "var(--hr-text-muted)" }}>
-                        Kegelapan
+                        {tr("Kegelapan")}
                       </span>
                       <input
                         type="range"
@@ -1502,12 +1521,14 @@ export function TypographyInspector({
             <div className="hr-card-inset space-y-3 rounded-2xl p-3.5">
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="text-xs font-medium">Sorot jenis teks</div>
+                  <div className="text-xs font-medium">
+                    {tr("Sorot jenis teks")}
+                  </div>
                   <div
                     className="text-[10.5px]"
                     style={{ color: "var(--hr-text-faint)" }}
                   >
-                    Beri warna pada kutipan, angka, atau nama tokoh
+                    {tr("Beri warna pada kutipan, angka, atau nama tokoh")}
                   </div>
                 </div>
                 <ToggleSwitch
@@ -1520,7 +1541,7 @@ export function TypographyInspector({
                       },
                     })
                   }
-                  label="Sorot jenis teks"
+                  label={tr("Sorot jenis teks")}
                 />
               </div>
 
@@ -1530,11 +1551,11 @@ export function TypographyInspector({
                     {(
                       [
                         ["quoted", "Kutipan"],
-                        ["bracketed", "Dalam kurung"],
-                        ["number", "Angka"],
-                        ["latin", "Kata asing"],
-                        ["punctuation", "Tanda baca"],
-                        ["symbol", "Simbol"],
+                        ["bracketed", tr("Dalam kurung")],
+                        ["number", tr("Angka")],
+                        ["latin", tr("Kata asing")],
+                        ["punctuation", tr("Tanda baca")],
+                        ["symbol", tr("Simbol")],
                       ] as const
                     ).map(([key, label]) => (
                       <label
@@ -1567,19 +1588,19 @@ export function TypographyInspector({
                       className="text-[11px] font-medium"
                       style={{ color: "var(--hr-text-muted)" }}
                     >
-                      Kelompok kata khusus
+                      {tr("Kelompok kata khusus")}
                     </div>
                     <input
                       value={wgLabel}
                       onChange={(e) => setWgLabel(e.target.value)}
-                      placeholder="Label (mis. Nama tokoh)"
+                      placeholder={tr("Label (mis. Nama tokoh)")}
                       className="hr-input w-full px-2.5 py-1.5 text-xs"
                       style={{ backgroundColor: "var(--hr-surface)" }}
                     />
                     <input
                       value={wgWords}
                       onChange={(e) => setWgWords(e.target.value)}
-                      placeholder="Pisahkan dengan koma (Laut, Sunu)"
+                      placeholder={tr("Pisahkan dengan koma (Laut, Sunu)")}
                       className="hr-input w-full px-2.5 py-1.5 text-xs"
                       style={{ backgroundColor: "var(--hr-surface)" }}
                     />
@@ -1610,7 +1631,7 @@ export function TypographyInspector({
                           checked={wgWholeWord}
                           onChange={(e) => setWgWholeWord(e.target.checked)}
                         />
-                        <span>Kata utuh</span>
+                        <span>{tr("Kata utuh")}</span>
                       </label>
                       <button
                         type="button"
@@ -1618,7 +1639,7 @@ export function TypographyInspector({
                         disabled={!wgWords.trim()}
                         className="hr-btn-primary-sm h-7 px-3 text-[11px] disabled:opacity-40"
                       >
-                        Tambah
+                        {tr("Tambah")}
                       </button>
                     </div>
 
@@ -1664,7 +1685,7 @@ export function TypographyInspector({
                                 height: 24,
                                 color: "var(--hr-red)",
                               }}
-                              title="Hapus kelompok"
+                              title={tr("Hapus kelompok")}
                             >
                               <Trash2 className="h-3 w-3" />
                             </button>
@@ -1683,7 +1704,7 @@ export function TypographyInspector({
                 className="mb-1.5 text-xs font-medium"
                 style={{ color: "var(--hr-text-muted)" }}
               >
-                Aksi saat memilih teks
+                {tr("Aksi saat memilih teks")}
               </div>
               <select
                 value={typography.select_action}
@@ -1696,11 +1717,11 @@ export function TypographyInspector({
                 className="hr-select h-9 w-full px-3 text-xs"
                 style={{ backgroundColor: "var(--hr-bg)" }}
               >
-                <option value="popover">Tampilkan menu aksi</option>
-                <option value="highlight">Langsung sorot kuning</option>
-                <option value="note">Langsung tulis catatan</option>
-                <option value="copy">Langsung salin</option>
-                <option value="search">Langsung cari di web</option>
+                <option value="popover">{tr("Tampilkan menu aksi")}</option>
+                <option value="highlight">{tr("Langsung sorot kuning")}</option>
+                <option value="note">{tr("Langsung tulis catatan")}</option>
+                <option value="copy">{tr("Langsung salin")}</option>
+                <option value="search">{tr("Langsung cari di web")}</option>
               </select>
             </div>
 
@@ -1713,7 +1734,7 @@ export function TypographyInspector({
                 <span className="flex items-center gap-1.5">
                   <ChevronRight className="h-3.5 w-3.5 transition-transform group-open:rotate-90" />
                   <span>
-                    Aturan ganti &amp; sorot teks
+                    {tr("Aturan ganti & sorot teks")}
                     {textRules.length > 0 ? ` (${textRules.length})` : ""}
                   </span>
                 </span>
@@ -1727,7 +1748,7 @@ export function TypographyInspector({
                   <input
                     value={rulePattern}
                     onChange={(e) => setRulePattern(e.target.value)}
-                    placeholder="Kata yang dicari…"
+                    placeholder={tr("Kata yang dicari…")}
                     className="hr-input w-full px-2.5 py-1.5 text-xs"
                     style={{ backgroundColor: "var(--hr-surface)" }}
                   />
@@ -1745,10 +1766,10 @@ export function TypographyInspector({
                           data-active={ruleAction === act}
                         >
                           {act === "replace"
-                            ? "Ganti"
+                            ? tr("Ganti")
                             : act === "delete"
-                              ? "Sembunyi"
-                              : "Sorot"}
+                              ? tr("Sembunyi")
+                              : tr("Sorot")}
                         </button>
                       ),
                     )}
@@ -1757,7 +1778,7 @@ export function TypographyInspector({
                     <input
                       value={ruleReplacement}
                       onChange={(e) => setRuleReplacement(e.target.value)}
-                      placeholder="Ganti menjadi…"
+                      placeholder={tr("Ganti menjadi…")}
                       className="hr-input w-full px-2.5 py-1.5 text-xs"
                       style={{ backgroundColor: "var(--hr-surface)" }}
                     />
@@ -1788,7 +1809,7 @@ export function TypographyInspector({
                         type="color"
                         value={ruleHighlightColor}
                         onChange={(e) => setRuleHighlightColor(e.target.value)}
-                        title="Pilih warna kustom"
+                        title={tr("Pilih warna kustom")}
                         className="h-5 w-6 cursor-pointer border-0 bg-transparent p-0"
                       />
                     </div>
@@ -1796,7 +1817,7 @@ export function TypographyInspector({
                   <input
                     value={ruleName}
                     onChange={(e) => setRuleName(e.target.value)}
-                    placeholder="Nama aturan (opsional)"
+                    placeholder={tr("Nama aturan (opsional)")}
                     className="hr-input w-full px-2.5 py-1.5 text-xs"
                     style={{ backgroundColor: "var(--hr-surface)" }}
                   />
@@ -1805,11 +1826,9 @@ export function TypographyInspector({
                       <input
                         type="checkbox"
                         checked={ruleCaseSensitive}
-                        onChange={(e) =>
-                          setRuleCaseSensitive(e.target.checked)
-                        }
+                        onChange={(e) => setRuleCaseSensitive(e.target.checked)}
                       />
-                      <span>Peka kapital</span>
+                      <span>{tr("Peka kapital")}</span>
                     </label>
                     <label className="flex cursor-pointer items-center gap-1.5">
                       <input
@@ -1817,7 +1836,7 @@ export function TypographyInspector({
                         checked={ruleBookOnly}
                         onChange={(e) => setRuleBookOnly(e.target.checked)}
                       />
-                      <span>Buku ini</span>
+                      <span>{tr("Buku ini")}</span>
                     </label>
                     <label className="flex cursor-pointer items-center gap-1.5">
                       <input
@@ -1825,7 +1844,7 @@ export function TypographyInspector({
                         checked={ruleRegex}
                         onChange={(e) => setRuleRegex(e.target.checked)}
                       />
-                      <span>Pola lanjutan</span>
+                      <span>{tr("Pola lanjutan")}</span>
                     </label>
                   </div>
                   <button
@@ -1833,7 +1852,7 @@ export function TypographyInspector({
                     disabled={!rulePattern.trim()}
                     className="hr-btn-primary-sm w-full disabled:opacity-45"
                   >
-                    Simpan aturan
+                    {tr("Simpan aturan")}
                   </button>
                 </form>
 
@@ -1880,8 +1899,8 @@ export function TypographyInspector({
                             {rule.action === "replace"
                               ? ` → ${rule.replacement}`
                               : rule.action === "delete"
-                                ? " (sembunyi)"
-                                : " (sorot)"}
+                                ? tr(" (sembunyi)")
+                                : tr(" (sorot)")}
                           </div>
                         </div>
                         <button
@@ -1893,7 +1912,7 @@ export function TypographyInspector({
                             height: 24,
                             color: "var(--hr-red)",
                           }}
-                          title="Hapus aturan"
+                          title={tr("Hapus aturan")}
                         >
                           <Trash2 className="h-3 w-3" />
                         </button>
@@ -1908,7 +1927,7 @@ export function TypographyInspector({
               <summary className="flex cursor-pointer list-none items-center gap-1.5 text-xs font-medium">
                 <ChevronRight className="h-3.5 w-3.5 transition-transform group-open:rotate-90" />
                 <span style={{ color: "var(--hr-text-muted)" }}>
-                  Opsi tambahan (aksara &amp; gaya lanjutan)
+                  {tr("Opsi tambahan (aksara & gaya lanjutan)")}
                 </span>
               </summary>
 
@@ -1918,7 +1937,7 @@ export function TypographyInspector({
                     className="mb-1 text-[11px] font-medium"
                     style={{ color: "var(--hr-text-muted)" }}
                   >
-                    Konversi aksara Tionghoa
+                    {tr("Konversi aksara Tionghoa")}
                   </div>
                   <select
                     value={typography.zh_convert}
@@ -1931,12 +1950,14 @@ export function TypographyInspector({
                     className="hr-select h-8 w-full px-2.5 text-xs"
                     style={{ backgroundColor: "var(--hr-surface)" }}
                   >
-                    <option value="none">Nonaktif</option>
-                    <option value="s2t">Sederhana → Tradisional</option>
-                    <option value="t2s">Tradisional → Sederhana</option>
-                    <option value="s2tw">Sederhana → Taiwan</option>
-                    <option value="s2twp">Sederhana → Taiwan (Frasa)</option>
-                    <option value="s2hk">Sederhana → Hong Kong</option>
+                    <option value="none">{tr("Nonaktif")}</option>
+                    <option value="s2t">{tr("Sederhana → Tradisional")}</option>
+                    <option value="t2s">{tr("Tradisional → Sederhana")}</option>
+                    <option value="s2tw">{tr("Sederhana → Taiwan")}</option>
+                    <option value="s2twp">
+                      {tr("Sederhana → Taiwan (Frasa)")}
+                    </option>
+                    <option value="s2hk">{tr("Sederhana → Hong Kong")}</option>
                   </select>
                 </div>
 
@@ -1945,13 +1966,15 @@ export function TypographyInspector({
                     className="mb-1 text-[11px] font-medium"
                     style={{ color: "var(--hr-text-muted)" }}
                   >
-                    Gaya lanjutan buku ini
+                    {tr("Gaya lanjutan buku ini")}
                   </div>
                   <textarea
                     rows={3}
                     value={bookOverride?.custom_css ?? ""}
                     onChange={(e) => onUpdateBookCustomCss(e.target.value)}
-                    placeholder="Tambahkan aturan gaya khusus untuk buku ini…"
+                    placeholder={tr(
+                      "Tambahkan aturan gaya khusus untuk buku ini…",
+                    )}
                     className="hr-input font-mono-hr w-full p-2 text-[11px]"
                     style={{ backgroundColor: "var(--hr-surface)" }}
                   />

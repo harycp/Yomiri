@@ -1,3 +1,4 @@
+import { displayAuthor, tr } from "../../lib/i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Copy, Download, X } from "lucide-react";
 import yomiriMarkDark from "../../assets/brand/yomiri-mark-dark.svg";
@@ -322,7 +323,7 @@ export function QuoteCardModal({
 
     ctx.fillStyle = tpl.muted;
     ctx.font = "400 18px Inter, 'Segoe UI', sans-serif";
-    const metaParts = [data.bookAuthor || "Penulis tidak diketahui"];
+    const metaParts = [displayAuthor(data.bookAuthor)];
     if (data.chapterTitle) metaParts.push(data.chapterTitle.slice(0, 28));
     if (showProgress && typeof data.percentage === "number") {
       metaParts.push(`${data.percentage.toFixed(1)}%`);
@@ -390,7 +391,7 @@ export function QuoteCardModal({
       noteSvg = `<rect x="${pad + 48}" y="${noteStartY - 10}" width="3" height="${barH}" fill="${tpl.accent}" />\n  ${noteTextEls}`;
     }
 
-    const metaParts = [data.bookAuthor || "Penulis tidak diketahui"];
+    const metaParts = [displayAuthor(data.bookAuthor)];
     if (data.chapterTitle) metaParts.push(data.chapterTitle.slice(0, 28));
     if (showProgress && typeof data.percentage === "number") {
       metaParts.push(`${data.percentage.toFixed(1)}%`);
@@ -447,7 +448,9 @@ export function QuoteCardModal({
         base64,
       );
       if (saved) {
-        onStatus?.(`Kartu kutipan PNG (${scaleExport}x) berhasil disimpan.`);
+        onStatus?.(
+          tr("Kartu kutipan PNG ({0}x) berhasil disimpan.", scaleExport),
+        );
       }
     } finally {
       setExporting(false);
@@ -467,7 +470,7 @@ export function QuoteCardModal({
         base64,
       );
       if (saved) {
-        onStatus?.("Kartu kutipan SVG vektor berhasil disimpan.");
+        onStatus?.(tr("Kartu kutipan SVG vektor berhasil disimpan."));
       }
     } finally {
       setExporting(false);
@@ -483,18 +486,18 @@ export function QuoteCardModal({
       if (blob && navigator.clipboard && "ClipboardItem" in window) {
         const ItemCtor = window.ClipboardItem;
         await navigator.clipboard.write([new ItemCtor({ "image/png": blob })]);
-        onStatus?.("Gambar kartu kutipan disalin ke clipboard.");
+        onStatus?.(tr("Gambar kartu kutipan disalin ke clipboard."));
         return;
       }
       await navigator.clipboard.writeText(
         `“${data.quote}” — ${data.bookTitle}`,
       );
-      onStatus?.("Teks kutipan disalin ke clipboard.");
+      onStatus?.(tr("Teks kutipan disalin ke clipboard."));
     } catch {
       await navigator.clipboard.writeText(
         `“${data.quote}” — ${data.bookTitle}`,
       );
-      onStatus?.("Teks kutipan disalin ke clipboard.");
+      onStatus?.(tr("Teks kutipan disalin ke clipboard."));
     }
   };
 
@@ -513,7 +516,7 @@ export function QuoteCardModal({
           className="flex h-12 shrink-0 items-center justify-between border-b px-5"
           style={{ borderColor: "var(--hr-border-subtle)" }}
         >
-          <span className="text-sm font-semibold">Kartu Kutipan</span>
+          <span className="text-sm font-semibold">{tr("Kartu Kutipan")}</span>
           <button
             type="button"
             onClick={onClose}
@@ -604,7 +607,7 @@ export function QuoteCardModal({
                         className="truncate text-[10px] tabular-nums"
                         style={{ color: tpl.muted }}
                       >
-                        {data.bookAuthor || "Penulis tidak diketahui"}
+                        {displayAuthor(data.bookAuthor)}
                         {showProgress && typeof data.percentage === "number"
                           ? ` · ${data.percentage.toFixed(1)}%`
                           : ""}
@@ -648,7 +651,7 @@ export function QuoteCardModal({
                   className="mb-2 text-xs font-medium"
                   style={{ color: "var(--hr-text-muted)" }}
                 >
-                  Tema kartu
+                  {tr("Tema kartu")}
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   {TEMPLATES.map((t) => {
@@ -679,7 +682,7 @@ export function QuoteCardModal({
                   className="mb-2 text-xs font-medium"
                   style={{ color: "var(--hr-text-muted)" }}
                 >
-                  Rasio aspek
+                  {tr("Rasio aspek")}
                 </div>
                 <div className="hr-segment-full">
                   {(["1:1", "4:5", "16:9", "auto"] as AspectRatioId[]).map(
@@ -701,12 +704,12 @@ export function QuoteCardModal({
               <div className="space-y-2.5">
                 {data.noteContent?.trim() && (
                   <div className="flex items-center justify-between gap-3 text-xs">
-                    <span>Sertakan catatan pribadi</span>
+                    <span>{tr("Sertakan catatan pribadi")}</span>
                     <button
                       type="button"
                       role="switch"
                       aria-checked={showNote}
-                      aria-label="Sertakan catatan pribadi"
+                      aria-label={tr("Sertakan catatan pribadi")}
                       onClick={() => setShowNote((v) => !v)}
                       className="hr-switch"
                     >
@@ -716,12 +719,12 @@ export function QuoteCardModal({
                 )}
                 {coverAsset && (
                   <div className="flex items-center justify-between gap-3 text-xs">
-                    <span>Tampilkan sampul buku</span>
+                    <span>{tr("Tampilkan sampul buku")}</span>
                     <button
                       type="button"
                       role="switch"
                       aria-checked={showCover}
-                      aria-label="Tampilkan sampul buku"
+                      aria-label={tr("Tampilkan sampul buku")}
                       onClick={() => setShowCover((v) => !v)}
                       className="hr-switch"
                     >
@@ -730,12 +733,12 @@ export function QuoteCardModal({
                   </div>
                 )}
                 <div className="flex items-center justify-between gap-3 text-xs">
-                  <span>Tampilkan progres (%)</span>
+                  <span>{tr("Tampilkan progres (%)")}</span>
                   <button
                     type="button"
                     role="switch"
                     aria-checked={showProgress}
-                    aria-label="Tampilkan progres"
+                    aria-label={tr("Tampilkan progres")}
                     onClick={() => setShowProgress((v) => !v)}
                     className="hr-switch"
                   >
@@ -744,7 +747,7 @@ export function QuoteCardModal({
                 </div>
                 <div className="flex items-center justify-between pt-1">
                   <span style={{ color: "var(--hr-text-muted)" }}>
-                    Resolusi PNG
+                    {tr("Resolusi PNG")}
                   </span>
                   <div className="hr-segment">
                     {([2, 3] as const).map((s) => (
@@ -771,7 +774,10 @@ export function QuoteCardModal({
                 className="hr-btn-primary-sm w-full disabled:opacity-50"
               >
                 <Download className="h-3.5 w-3.5" />
-                <span>Simpan PNG ({scaleExport}x)</span>
+                <span>
+                  {tr("Simpan PNG (")}
+                  {scaleExport}x)
+                </span>
               </button>
               <button
                 type="button"
@@ -784,7 +790,7 @@ export function QuoteCardModal({
                 }}
               >
                 <Download className="h-3.5 w-3.5" />
-                <span>Simpan SVG</span>
+                <span>{tr("Simpan SVG")}</span>
               </button>
               <button
                 type="button"
@@ -792,7 +798,7 @@ export function QuoteCardModal({
                 className="hr-btn-ghost w-full"
               >
                 <Copy className="h-3.5 w-3.5" />
-                <span>Salin ke Clipboard</span>
+                <span>{tr("Salin ke Clipboard")}</span>
               </button>
             </div>
           </div>

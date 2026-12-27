@@ -1,3 +1,5 @@
+import { usePageSwipe } from "../../lib/usePageSwipe";
+import { tr } from "../../lib/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpen,
@@ -26,6 +28,8 @@ type FixedLayoutMode = "single" | "double" | "scroll";
 type FixedZoomMode = "fit-width" | "fit-page" | "custom";
 
 interface FixedDocumentViewerProps {
+  motion?: "slide" | "curl" | "none";
+  rtl?: boolean;
   bookId: string;
   format: string; // xps | oxps | ofd | pptx | ppt | djvu
   protocolOrigin: string;
@@ -90,7 +94,9 @@ function FixedPageSurface({
   const [svgMarkup, setSvgMarkup] = useState<string | null>(() =>
     isVectorSvg ? (svgCache.current.get(pageIndex) ?? null) : null,
   );
-  const [loading, setLoading] = useState(isVectorSvg && !svgCache.current.has(pageIndex));
+  const [loading, setLoading] = useState(
+    isVectorSvg && !svgCache.current.has(pageIndex),
+  );
   const [error, setError] = useState<string | null>(null);
   const [visible, setVisible] = useState(!lazy);
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -149,7 +155,7 @@ function FixedPageSurface({
       })
       .catch(() => {
         if (!cancelled) {
-          setError(`Halaman ${pageIndex + 1} belum dapat ditampilkan.`);
+          setError(tr("Halaman {0} belum dapat ditampilkan.", pageIndex + 1));
           setLoading(false);
         }
       });
@@ -160,7 +166,10 @@ function FixedPageSurface({
   }, [isVectorSvg, pageIndex, pageUrl, svgCache, visible]);
 
   const widthPx = Math.max(180, Math.round(targetWidthPx));
-  const heightPx = Math.max(120, Math.round(widthPx / Math.max(aspectRatio, 0.25)));
+  const heightPx = Math.max(
+    120,
+    Math.round(widthPx / Math.max(aspectRatio, 0.25)),
+  );
 
   return (
     <div
@@ -180,7 +189,9 @@ function FixedPageSurface({
             style={{ color: "var(--hr-text-muted)" }}
           >
             <Loader2 className="h-4 w-4 animate-spin" />
-            <span className="tabular-nums">Halaman {pageIndex + 1}…</span>
+            <span className="tabular-nums">
+              {tr("Halaman")} {pageIndex + 1}…
+            </span>
           </div>
         ) : error ? (
           <div
@@ -200,7 +211,7 @@ function FixedPageSurface({
           {visible && (
             <img
               src={pageUrl}
-              alt={`Halaman ${pageIndex + 1}`}
+              alt={tr("Halaman {0}", pageIndex + 1)}
               draggable={false}
               className="h-full w-full object-contain select-none"
             />
@@ -225,6 +236,8 @@ function FixedPageSurface({
  * vector SVG with native text selection + speaker notes) and DjVu (MRC PNG + hidden text / OCR).
  */
 export function FixedDocumentViewer({
+  motion,
+  rtl,
   bookId,
   format,
   protocolOrigin,
@@ -245,8 +258,12 @@ export function FixedDocumentViewer({
   const [startFromEven, setStartFromEven] = useState<boolean>(false);
   const [viewportSize, setViewportSize] = useState({ width: 920, height: 680 });
   const [showNotes, setShowNotes] = useState<boolean>(false);
-  const [metaByPage, setMetaByPage] = useState<Record<number, FixedPageMeta>>({});
-  const [ocrByPage, setOcrByPage] = useState<Record<number, OcrPageResult | null>>({});
+  const [metaByPage, setMetaByPage] = useState<Record<number, FixedPageMeta>>(
+    {},
+  );
+  const [ocrByPage, setOcrByPage] = useState<
+    Record<number, OcrPageResult | null>
+  >({});
   const [showTextLayer, setShowTextLayer] = useState<boolean>(true);
   const [showOcrBoxes, setShowOcrBoxes] = useState<boolean>(false);
 
@@ -341,6 +358,24 @@ export function FixedDocumentViewer({
     [currentPage, layout, onChangePage, startFromEven, totalPages],
   );
 
+  const pageSwipe = usePageSwipe({
+    motion,
+    rtl,
+    enabled: layout !== "scroll" && zoomMode !== "custom",
+    pageKey: bookId + ":" + currentPage + ":" + layout,
+
+    canStep: (delta) =>
+      delta > 0
+        ? (layout === "double"
+            ? (spreadPages.at(-1) ?? currentPage)
+            : currentPage) <
+          totalPages - 1
+        : (layout === "double"
+            ? (spreadPages[0] ?? currentPage)
+            : currentPage) > 0,
+    step: stepPage,
+  });
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -380,10 +415,15 @@ export function FixedDocumentViewer({
   const computePageWidthPx = useCallback(
     (idx: number): number => {
       const aspect = aspectForPage(idx);
-      const availW = Math.max(320, viewportSize.width - 64);
-      const availH = Math.max(260, viewportSize.height - (showNotes ? 188 : 56));
+      const availW = Math.max(1, viewportSize.width);
+      const availH = Math.max(
+        260,
+        viewportSize.height - (showNotes ? 188 : 56),
+      );
       const basePerSlotW =
-        layout === "double" ? Math.max(240, (availW - 24) / 2) : Math.min(availW, 1080);
+        layout === "double"
+          ? Math.max(1, (availW - 24) / 2)
+          : Math.min(availW, 1080);
 
       if (zoomMode === "fit-width") {
         return basePerSlotW;
@@ -394,7 +434,15 @@ export function FixedDocumentViewer({
       }
       return Math.round((basePerSlotW * zoomPct) / 100);
     },
-    [aspectForPage, layout, showNotes, viewportSize.height, viewportSize.width, zoomMode, zoomPct],
+    [
+      aspectForPage,
+      layout,
+      showNotes,
+      viewportSize.height,
+      viewportSize.width,
+      zoomMode,
+      zoomPct,
+    ],
   );
 
   const currentNotes = metaByPage[currentPage]?.notes?.trim() ?? "";
@@ -409,7 +457,7 @@ export function FixedDocumentViewer({
   );
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {/* Quiet Ivory Secondary Viewer Bar */}
       <div
         className="hr-no-scrollbar flex h-11 shrink-0 items-center justify-between gap-2 overflow-x-auto border-b px-3 text-xs sm:px-4"
@@ -424,17 +472,17 @@ export function FixedDocumentViewer({
               [
                 {
                   id: "single",
-                  label: "Tunggal",
+                  label: tr("Tunggal"),
                   icon: <FileText className="h-3.5 w-3.5" />,
                 },
                 {
                   id: "double",
-                  label: "Dua halaman",
+                  label: tr("Dua halaman"),
                   icon: <Columns2 className="h-3.5 w-3.5" />,
                 },
                 {
                   id: "scroll",
-                  label: "Gulir",
+                  label: tr("Gulir"),
                   icon: <ScrollText className="h-3.5 w-3.5" />,
                 },
               ] as {
@@ -462,10 +510,10 @@ export function FixedDocumentViewer({
               onClick={() => setStartFromEven((v) => !v)}
               className="hr-btn-ghost"
               data-active={startFromEven}
-              title="Halaman sampul tampil sendiri sebelum berpasangan"
+              title={tr("Halaman sampul tampil sendiri sebelum berpasangan")}
             >
               <BookOpen className="h-3.5 w-3.5" />
-              <span>Sampul solo</span>
+              <span>{tr("Sampul solo")}</span>
             </button>
           )}
 
@@ -475,10 +523,10 @@ export function FixedDocumentViewer({
               onClick={() => setShowNotes((v) => !v)}
               className="hr-btn-ghost"
               data-active={showNotes}
-              title="Tampilkan catatan pembicara untuk slide ini"
+              title={tr("Tampilkan catatan pembicara untuk slide ini")}
             >
               <StickyNote className="h-3.5 w-3.5" />
-              <span>Catatan pembicara</span>
+              <span>{tr("Catatan pembicara")}</span>
               {currentNotes && (
                 <span
                   className="h-1.5 w-1.5 rounded-full"
@@ -489,7 +537,7 @@ export function FixedDocumentViewer({
           )}
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1">
           {isDjvu && (
             <OcrPopoverControl
               bookId={bookId}
@@ -516,7 +564,7 @@ export function FixedDocumentViewer({
             data-active={zoomMode === "fit-width"}
           >
             <MoveHorizontal className="h-3.5 w-3.5" />
-            <span>Fit lebar</span>
+            <span>{tr("Fit lebar")}</span>
           </button>
 
           <button
@@ -529,7 +577,7 @@ export function FixedDocumentViewer({
             data-active={zoomMode === "fit-page"}
           >
             <Maximize2 className="h-3.5 w-3.5" />
-            <span>Fit halaman</span>
+            <span>{tr("Fit halaman")}</span>
           </button>
 
           <div className="ml-1 flex items-center gap-0.5">
@@ -541,7 +589,7 @@ export function FixedDocumentViewer({
               }}
               className="hr-icon-btn"
               style={{ width: 30, height: 30 }}
-              title="Perkecil"
+              title={tr("Perkecil")}
             >
               <ZoomOut className="h-3.5 w-3.5" />
             </button>
@@ -559,7 +607,7 @@ export function FixedDocumentViewer({
               }}
               className="hr-icon-btn"
               style={{ width: 30, height: 30 }}
-              title="Perbesar"
+              title={tr("Perbesar")}
             >
               <ZoomIn className="h-3.5 w-3.5" />
             </button>
@@ -570,6 +618,7 @@ export function FixedDocumentViewer({
       {/* Main Document Canvas */}
       <div
         ref={scrollerRef}
+        {...pageSwipe}
         className="flex-1 overflow-auto p-6"
         style={{ backgroundColor: "var(--hr-bg)" }}
       >
@@ -601,8 +650,10 @@ export function FixedDocumentViewer({
                   className="text-[11px] tabular-nums"
                   style={{ color: "var(--hr-text-faint)" }}
                 >
-                  {isPresentation ? `Slide ${idx + 1}` : `Halaman ${idx + 1}`} /{" "}
-                  {totalPages}
+                  {isPresentation
+                    ? `Slide ${idx + 1}`
+                    : tr("Halaman {0}", idx + 1)}{" "}
+                  / {totalPages}
                 </span>
               </div>
             ))}
@@ -644,7 +695,7 @@ export function FixedDocumentViewer({
             className="mb-1.5 text-[12px] font-semibold"
             style={{ color: "var(--hr-text-muted)" }}
           >
-            Catatan Pembicara · Slide {currentPage + 1}
+            {tr("Catatan Pembicara · Slide")} {currentPage + 1}
           </div>
           <p
             className="whitespace-pre-wrap text-[13px] leading-relaxed"
@@ -652,7 +703,7 @@ export function FixedDocumentViewer({
               color: currentNotes ? "var(--hr-text)" : "var(--hr-text-faint)",
             }}
           >
-            {currentNotes || "Tidak ada catatan pada slide ini."}
+            {currentNotes || tr("Tidak ada catatan pada slide ini.")}
           </p>
         </div>
       )}

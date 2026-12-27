@@ -9,6 +9,7 @@
  * - Computes an EWMA-smoothed reading ETA (`minutes left in chapter` / `book`).
  */
 
+import { tr } from "./i18n";
 import { recordReadingHeartbeat } from "./tauri";
 
 export function formatLocalYmd(date: Date = new Date()): string {
@@ -20,23 +21,25 @@ export function formatLocalYmd(date: Date = new Date()): string {
 
 export function formatDurationCompact(totalSeconds: number): string {
   const secs = Math.max(0, Math.floor(totalSeconds));
-  if (secs < 60) return `${secs}d`;
+  if (secs < 60) return tr("{0}d", secs);
   const mins = Math.floor(secs / 60);
-  if (mins < 60) return `${mins} mnt`;
+  if (mins < 60) return tr("{0} mnt", mins);
   const hrs = Math.floor(mins / 60);
   const remMins = mins % 60;
-  return remMins > 0 ? `${hrs}j ${remMins}m` : `${hrs} jam`;
+  return remMins > 0 ? tr("{0}j {1}m", hrs, remMins) : tr("{0} jam", hrs);
 }
 
 export function formatEtaMinutes(minutes: number | null): string {
   if (minutes === null || !Number.isFinite(minutes) || minutes <= 0) {
     return "";
   }
-  if (minutes < 1) return "< 1 mnt tersisa";
-  if (minutes < 60) return `~${Math.round(minutes)} mnt tersisa`;
+  if (minutes < 1) return tr("< 1 mnt tersisa");
+  if (minutes < 60) return tr("~{0} mnt tersisa", Math.round(minutes));
   const hrs = Math.floor(minutes / 60);
   const mins = Math.round(minutes % 60);
-  return mins > 0 ? `~${hrs}j ${mins}m tersisa` : `~${hrs} jam tersisa`;
+  return mins > 0
+    ? tr("~{0}j {1}m tersisa", hrs, mins)
+    : tr("~{0} jam tersisa", hrs);
 }
 
 export class ActiveReadingTracker {
@@ -144,8 +147,12 @@ export class ActiveReadingTracker {
     this.lastActivityMs = Date.now();
     this.currentYmd = formatLocalYmd();
 
-    window.addEventListener("pointermove", this.recordActivity, { passive: true });
-    window.addEventListener("pointerdown", this.recordActivity, { passive: true });
+    window.addEventListener("pointermove", this.recordActivity, {
+      passive: true,
+    });
+    window.addEventListener("pointerdown", this.recordActivity, {
+      passive: true,
+    });
     window.addEventListener("wheel", this.recordActivity, { passive: true });
     window.addEventListener("keydown", this.recordActivity, { passive: true });
     window.addEventListener("focus", this.handleFocus);
@@ -165,7 +172,8 @@ export class ActiveReadingTracker {
         this.currentYmd = today;
       }
 
-      const isIdle = !this.keepAlive && now - this.lastActivityMs > this.idleTimeoutMs;
+      const isIdle =
+        !this.keepAlive && now - this.lastActivityMs > this.idleTimeoutMs;
       if (this.isWindowActive && !isIdle) {
         const dtSec = dtMs / 1000;
         this.pendingSeconds += dtSec;

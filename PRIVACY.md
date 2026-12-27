@@ -6,7 +6,9 @@ This notice describes the 0.2 development line. The maintainer is Hary Capri. Fo
 
 Books, annotations, searches, reading history, OCR results, settings and dictionaries live in the application vault. Yomiri requires no account and operates no analytics or central sync service. The reader uses local app protocols for book pages and covers. OCR and speech require compatible local engines and language resources.
 
-No network permission is granted on a fresh launch. An explicit action can prompt for a service for the rest of the session. Review or revoke access under **Pengaturan → Umum → Akses jaringan**. Restarting the process or restoring a library clears grants. Revocation cannot recall data already sent. Android needs internet permission for optional integrations.
+Catalogs, cover previews, metadata lookups, web searches and manual updates are available by default. Starting the reader, reading a local book and closing it do not initiate these requests. Android uses the system file picker for imports. Yomiri does not scan your device at startup.
+
+Remote library sync, progress sync, sending books by email and sending notes or vocabulary to Anki require permission for the current session. Review or revoke access under **Pengaturan → Umum → Akses jaringan**. Restoring a library disables all services until you enable them or restart the app. Restarting restores the defaults. Revocation cannot recall data already sent.
 
 ## Where information goes
 
@@ -14,7 +16,7 @@ No network permission is granted on a fresh launch. An explicit action can promp
 | --- | --- |
 | Open or search a catalog | Search contacts up to three selected providers. Providers with search receive the query. Personal catalog credentials are scoped to their configured origin. Book links may point to other hosts. Indonesian title queries go to id.wikisource.org and EPUB requests go to ws-export.wmcloud.org. |
 | Find metadata | [Open Library](https://archive.org/about/terms.php) and [Google Books](https://policies.google.com/privacy) receive search terms such as title, author or ISBN. |
-| Preview or apply a cover | The image host receives the requested URL. |
+| Preview or apply a cover | Catalog and metadata results automatically request nearby previews from image hosts, which may differ from the catalog host. Applying a cover also contacts the image host. Preview requests omit catalog credentials. |
 | Web search | The browser and configured search engine receive selected text. |
 | Personal sync | Your WebDAV or S3 provider receives synchronized records, preferences and selected file payloads. A shared folder can be copied by a separate sync client. |
 | Email a book | Your email service and the receiving service process the book, sender and recipient. |

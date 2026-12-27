@@ -12,7 +12,7 @@ React and Zustand call typed Tauri commands. The desktop host also serves Androi
 | apps/desktop | Session grants, validated IPC, file dialogs, keyring, protocol and manual sync |
 | apps/ui | Library, reader, storage, catalog directory and privacy controls |
 
-Network grants live only in a process-local watch channel. Commands wrap asynchronous work in Permissions::run. Revocation interrupts pending futures. The internal document and IPC origins remain allowed by CSP. External URLs are handled by native adapters. Imported documents must never become a permission source.
+Network grants live only in a process-local watch channel. Catalog, metadata, cover, web and update commands start enabled. Private transfers require a session grant. Restore clears all grants. Only visible and nearby catalog or metadata results request previews through the host. Commands wrap asynchronous work in Permissions::run. Revocation interrupts pending futures. The internal document and IPC origins remain allowed by CSP. External URLs are handled by native adapters. Imported documents must never become a permission source.
 
 The stable serialized identifiers web_dav, s3_r2 and local_folder remain supported. Legacy yomiri_cloud is read as none. The previous application and server are recoverable from tag v0.1.1. The active workspace has no server, database provisioning or image publication job.
 

@@ -1,3 +1,4 @@
+import { displayAuthor, tr } from "../../lib/i18n";
 import { useEffect, useMemo, useState } from "react";
 import {
   BarChart3,
@@ -64,8 +65,8 @@ export function CommandPalette({
     const base: CommandItem[] = [
       {
         id: "import-books",
-        label: "Impor buku baru",
-        category: "Pustaka",
+        label: tr("Impor buku baru"),
+        category: tr("Pustaka"),
         shortcut: formatBindingLabel(
           getEffectiveBindings("import_book", shortcuts)[0] ?? "Mod+O",
         ),
@@ -74,15 +75,15 @@ export function CommandPalette({
       },
       {
         id: "open-vocab",
-        label: "Buka Kosakata",
-        category: "Pustaka",
+        label: tr("Buka Kosakata"),
+        category: tr("Pustaka"),
         icon: <BookMarked className="h-4 w-4" />,
         run: () => setActiveNav("vocab"),
       },
       {
         id: "open-catalog",
-        label: "Buka Katalog Buku",
-        category: "Pustaka",
+        label: tr("Buka Katalog Buku"),
+        category: tr("Pustaka"),
         icon: <Globe className="h-4 w-4" />,
         run: () => setActiveNav("catalog"),
       },
@@ -90,8 +91,8 @@ export function CommandPalette({
         ? [
             {
               id: "lock-app",
-              label: "Kunci Aplikasi Sekarang",
-              category: "Keamanan",
+              label: tr("Kunci Aplikasi Sekarang"),
+              category: tr("Keamanan"),
               shortcut: formatBindingLabel(
                 getEffectiveBindings("lock_app", shortcuts)[0] ?? "Mod+Shift+L",
               ),
@@ -102,8 +103,8 @@ export function CommandPalette({
         : []),
       {
         id: "import-hdz",
-        label: "Impor paket buku .hdz",
-        category: "Pustaka",
+        label: tr("Impor paket buku .hdz"),
+        category: tr("Pustaka"),
         icon: <Package className="h-4 w-4" />,
         run: () => {
           if (onRequestImportHdz) {
@@ -114,7 +115,12 @@ export function CommandPalette({
             if (rep) {
               void refreshLibrary();
               setStatusMessage(
-                `Paket .hdz diimpor (${rep.imported_notes} catatan, ${rep.imported_bookmarks} bookmark, ${rep.imported_vocab} kosakata).`,
+                tr(
+                  "Paket .hdz diimpor ({0} catatan, {1} bookmark, {2} kosakata).",
+                  rep.imported_notes,
+                  rep.imported_bookmarks,
+                  rep.imported_vocab,
+                ),
               );
             }
           });
@@ -122,72 +128,72 @@ export function CommandPalette({
       },
       {
         id: "sync-now",
-        label: "Sinkronkan pustaka sekarang",
-        category: "Penyimpanan",
+        label: tr("Sinkronkan pustaka sekarang"),
+        category: tr("Penyimpanan"),
         icon: <RefreshCw className="h-4 w-4" />,
         run: () => void runSyncNow(),
       },
       {
         id: "nav-books",
-        label: "Buka perpustakaan buku",
-        category: "Navigasi",
+        label: tr("Buka perpustakaan buku"),
+        category: tr("Navigasi"),
         icon: <BookOpen className="h-4 w-4" />,
         run: () => setActiveNav("all"),
       },
       {
         id: "nav-notes",
-        label: "Buka catatan & sorotan",
-        category: "Navigasi",
+        label: tr("Buka catatan & sorotan"),
+        category: tr("Navigasi"),
         icon: <Highlighter className="h-4 w-4" />,
         run: () => setActiveNav("notes"),
       },
       {
         id: "nav-stats",
-        label: "Buka statistik membaca",
-        category: "Navigasi",
+        label: tr("Buka statistik membaca"),
+        category: tr("Navigasi"),
         icon: <BarChart3 className="h-4 w-4" />,
         run: () => setActiveNav("stats"),
       },
       {
         id: "nav-sync",
-        label: "Buka penyimpanan & cadangan",
-        category: "Navigasi",
+        label: tr("Buka penyimpanan & cadangan"),
+        category: tr("Navigasi"),
         icon: <HardDrive className="h-4 w-4" />,
         run: () => setActiveNav("sync"),
       },
       {
         id: "nav-settings",
-        label: "Buka pengaturan",
-        category: "Navigasi",
+        label: tr("Buka pengaturan"),
+        category: tr("Navigasi"),
         shortcut: "Ctrl+,",
         icon: <Settings className="h-4 w-4" />,
         run: () => setActiveNav("settings"),
       },
       {
         id: "theme-dark",
-        label: "Tema: Obsidian Dark",
-        category: "Tampilan",
+        label: tr("Tema: Obsidian Dark"),
+        category: tr("Tampilan"),
         icon: <Moon className="h-4 w-4" />,
         run: () => setTheme("obsidian_dark"),
       },
       {
         id: "theme-light",
-        label: "Tema: Paper Light",
-        category: "Tampilan",
+        label: tr("Tema: Paper Light"),
+        category: tr("Tampilan"),
         icon: <Sun className="h-4 w-4" />,
         run: () => setTheme("paper_light"),
       },
       {
         id: "theme-sepia",
-        label: "Tema: Warm Sepia",
-        category: "Tampilan",
+        label: tr("Tema: Warm Sepia"),
+        category: tr("Tampilan"),
         icon: <Coffee className="h-4 w-4" />,
         run: () => setTheme("warm_sepia"),
       },
       {
         id: "toggle-sidebar",
-        label: "Tampilkan / sembunyikan sidebar",
-        category: "Tampilan",
+        label: tr("Tampilkan / sembunyikan sidebar"),
+        category: tr("Tampilan"),
         shortcut: "Ctrl+B",
         icon: <BookOpen className="h-4 w-4" />,
         run: () => toggleSidebar(),
@@ -196,7 +202,11 @@ export function CommandPalette({
 
     const bookCommands: CommandItem[] = books.slice(0, 30).map((b) => ({
       id: `open-book-${b.id}`,
-      label: `Baca: ${b.title}${b.author ? ` — ${b.author}` : ""}`,
+      label: tr(
+        "Baca: {0}{1}",
+        b.title,
+        b.author ? ` — ${displayAuthor(b.author)}` : "",
+      ),
       category: b.format.toUpperCase(),
       icon: <BookOpen className="h-4 w-4" />,
       run: () => void openBookInTab(b.id),
@@ -204,6 +214,8 @@ export function CommandPalette({
 
     return [...base, ...bookCommands];
   }, [
+    tr,
+    shortcuts,
     books,
     importViaDialog,
     onRequestImportHdz,
@@ -319,7 +331,7 @@ export function CommandPalette({
             autoFocus
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
-            placeholder="Cari perintah, buku, atau tema…"
+            placeholder={tr("Cari perintah, buku, atau tema…")}
             className="w-full bg-transparent text-[14px] outline-none placeholder:text-[var(--hr-text-faint)]"
             style={{ color: "var(--hr-text)" }}
           />
@@ -340,7 +352,7 @@ export function CommandPalette({
               className="px-3 py-8 text-center text-[13px]"
               style={{ color: "var(--hr-text-muted)" }}
             >
-              Tidak ada perintah atau buku yang cocok.
+              {tr("Tidak ada perintah atau buku yang cocok.")}
             </div>
           ) : (
             filtered.map((item, idx) => {

@@ -1,3 +1,4 @@
+import { tr } from "../../lib/i18n";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AppTheme } from "../../lib/tauri";
 import { BrandMark } from "./BrandMark";
@@ -84,7 +85,7 @@ export function SplashIntro({ theme, ready, onDone }: SplashIntroProps) {
   return (
     <div
       role="status"
-      aria-label="Memuat Yomiri"
+      aria-label={tr("Memuat Yomiri")}
       onClick={handleClick}
       className="hr-safe-top hr-safe-bottom hr-safe-x fixed inset-0 z-[120] flex flex-col items-center justify-center select-none"
       style={{

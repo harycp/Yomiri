@@ -1,3 +1,4 @@
+import { tr, appLocale, APP_LANGUAGES, type Message } from "../../lib/i18n";
 import { useCallback, useEffect, useState } from "react";
 import {
   Archive,
@@ -78,7 +79,7 @@ const WEB_SEARCH_PRESETS = [
 const THEME_CARDS: {
   id: AppTheme;
   label: string;
-  desc: string;
+  desc: Message;
   bg: string;
   surface: string;
   fg: string;
@@ -172,7 +173,7 @@ export function SettingsPanel({
     try {
       const snap = await createSnapshot();
       if (snap) {
-        onStatus(`Titik pulih dibuat: ${snap.file_name}`);
+        onStatus(tr("Titik pulih dibuat: {0}", snap.file_name));
         await loadSnapshots();
       }
     } finally {
@@ -183,7 +184,10 @@ export function SettingsPanel({
   const handleRestoreSnapshot = async (fileName: string) => {
     if (
       !window.confirm(
-        `Pulihkan perpustakaan dari titik pulih ${fileName}? Cadangan pengaman akan dibuat otomatis terlebih dahulu.`,
+        tr(
+          "Pulihkan perpustakaan dari titik pulih {0}? Cadangan pengaman akan dibuat otomatis terlebih dahulu.",
+          fileName,
+        ),
       )
     ) {
       return;
@@ -196,9 +200,9 @@ export function SettingsPanel({
         onRefreshLibrary(),
         onRefreshFonts(),
       ]);
-      onStatus(`Perpustakaan dipulihkan dari ${fileName}.`);
+      onStatus(tr("Perpustakaan dipulihkan dari {0}.", fileName));
     } catch (err) {
-      onStatus(`Gagal memulihkan titik pulih: ${String(err)}`);
+      onStatus(tr("Gagal memulihkan titik pulih: {0}", String(err)));
     } finally {
       setBusy(false);
     }
@@ -207,7 +211,7 @@ export function SettingsPanel({
   const handleDeleteSnapshot = async (fileName: string) => {
     await deleteSnapshot(fileName);
     await loadSnapshots();
-    onStatus(`Titik pulih ${fileName} dihapus.`);
+    onStatus(tr("Titik pulih {0} dihapus.", fileName));
   };
 
   const handleImportFont = async () => {
@@ -216,10 +220,10 @@ export function SettingsPanel({
       const added = await pickAndImportFont();
       if (added) {
         await onRefreshFonts();
-        onStatus(`Font "${added.family_name}" berhasil ditambahkan.`);
+        onStatus(tr('Font "{0}" berhasil ditambahkan.', added.family_name));
       }
     } catch (err) {
-      onStatus(`Gagal mengimpor font: ${String(err)}`);
+      onStatus(tr("Gagal mengimpor font: {0}", String(err)));
     } finally {
       setBusy(false);
     }
@@ -228,7 +232,7 @@ export function SettingsPanel({
   const handleDeleteFont = async (font: CustomFont) => {
     await deleteCustomFont(font.id);
     await onRefreshFonts();
-    onStatus(`Font "${font.family_name}" dihapus.`);
+    onStatus(tr('Font "{0}" dihapus.', font.family_name));
   };
 
   const handleExportAllAnnotations = async () => {
@@ -236,7 +240,9 @@ export function SettingsPanel({
     try {
       const count = await exportAnnotations(exportFmt, null, false);
       if (count !== null) {
-        onStatus(`${count} catatan diekspor ke ${exportFmt.toUpperCase()}.`);
+        onStatus(
+          tr("{0} catatan diekspor ke {1}.", count, exportFmt.toUpperCase()),
+        );
       }
     } finally {
       setBusy(false);
@@ -249,7 +255,11 @@ export function SettingsPanel({
       const rep = await pickAndImportAnnotations();
       if (rep) {
         onStatus(
-          `Impor catatan: ${rep.imported_notes} masuk, ${rep.skipped_duplicates} duplikat dilewati.`,
+          tr(
+            "Impor catatan: {0} masuk, {1} duplikat dilewati.",
+            rep.imported_notes,
+            rep.skipped_duplicates,
+          ),
         );
       }
     } finally {
@@ -266,15 +276,22 @@ export function SettingsPanel({
       const rep = await importBookHdzPath(sourcePath, policy);
       setPendingHdzConflict(null);
       if (rep.skipped_book) {
-        onStatus("Impor paket buku dilewati (buku duplikat dipertahankan).");
+        onStatus(
+          tr("Impor paket buku dilewati (buku duplikat dipertahankan)."),
+        );
         return;
       }
       await onRefreshLibrary();
       onStatus(
-        `Paket buku berhasil diimpor (${rep.imported_notes} catatan, ${rep.imported_bookmarks} bookmark, ${rep.imported_vocab} kosakata).`,
+        tr(
+          "Paket buku berhasil diimpor ({0} catatan, {1} bookmark, {2} kosakata).",
+          rep.imported_notes,
+          rep.imported_bookmarks,
+          rep.imported_vocab,
+        ),
       );
     } catch (err) {
-      onStatus(`Gagal mengimpor paket buku: ${String(err)}`);
+      onStatus(tr("Gagal mengimpor paket buku: {0}", String(err)));
     } finally {
       setBusy(false);
     }
@@ -291,7 +308,7 @@ export function SettingsPanel({
       }
       await executeHdzImport(inspected.source_path, "merge");
     } catch (err) {
-      onStatus(`Gagal memeriksa paket buku: ${String(err)}`);
+      onStatus(tr("Gagal memeriksa paket buku: {0}", String(err)));
     } finally {
       setBusy(false);
     }
@@ -302,10 +319,12 @@ export function SettingsPanel({
     try {
       const bytes = await exportFullBackup();
       if (bytes !== null) {
-        onStatus(`Cadangan perpustakaan disimpan (${formatBytes(bytes)}).`);
+        onStatus(
+          tr("Cadangan perpustakaan disimpan ({0}).", formatBytes(bytes)),
+        );
       }
     } catch (err) {
-      onStatus(`Gagal membuat cadangan penuh: ${String(err)}`);
+      onStatus(tr("Gagal membuat cadangan penuh: {0}", String(err)));
     } finally {
       setBusy(false);
     }
@@ -314,7 +333,9 @@ export function SettingsPanel({
   const handleRestoreFullBackup = async () => {
     if (
       !window.confirm(
-        "Pulihkan seluruh perpustakaan dari arsip cadangan? Data saat ini akan digantikan setelah cadangan pengaman dibuat.",
+        tr(
+          "Pulihkan seluruh perpustakaan dari arsip cadangan? Data saat ini akan digantikan setelah cadangan pengaman dibuat.",
+        ),
       )
     ) {
       return;
@@ -328,10 +349,10 @@ export function SettingsPanel({
           onRefreshLibrary(),
           onRefreshFonts(),
         ]);
-        onStatus("Cadangan penuh berhasil dipulihkan.");
+        onStatus(tr("Cadangan penuh berhasil dipulihkan."));
       }
     } catch (err) {
-      onStatus(`Gagal memulihkan cadangan penuh: ${String(err)}`);
+      onStatus(tr("Gagal memulihkan cadangan penuh: {0}", String(err)));
     } finally {
       setBusy(false);
     }
@@ -342,9 +363,16 @@ export function SettingsPanel({
       {/* Header + 4 Clean Single-Word Category Tabs */}
       <div className="space-y-4">
         <div>
-          <h1 className="text-xl font-semibold">Pengaturan</h1>
-          <p className="mt-1 text-sm" style={{ color: "var(--hr-text-muted)" }}>
-            Atur tampilan, alat baca, cadangan data, dan layanan tambahan.
+          <h1 className="text-[20px] font-semibold md:text-xl">
+            {tr("Pengaturan")}
+          </h1>
+          <p
+            className="mt-1 hidden text-sm md:block"
+            style={{ color: "var(--hr-text-muted)" }}
+          >
+            {tr(
+              "Atur tampilan, alat baca, cadangan data, dan layanan tambahan.",
+            )}
           </p>
         </div>
 
@@ -354,10 +382,10 @@ export function SettingsPanel({
         >
           {(
             [
-              { id: "general", label: "Umum" },
-              { id: "reading", label: "Baca" },
+              { id: "general", label: tr("Umum") },
+              { id: "reading", label: tr("Baca") },
               { id: "data", label: "Data" },
-              { id: "integrations", label: "Integrasi" },
+              { id: "integrations", label: tr("Integrasi") },
             ] as { id: SettingsTab; label: string }[]
           ).map((t) => (
             <button
@@ -378,13 +406,37 @@ export function SettingsPanel({
         <div className="space-y-4">
           {/* Theme & Daily Reading Goal */}
           <section className="hr-card space-y-5 rounded-2xl p-5">
+            <div role="group" aria-labelledby="app-language">
+              <div id="app-language" className="text-sm font-semibold">
+                {tr("Bahasa aplikasi")}
+              </div>
+              <div className="hr-segment-full mt-3 max-w-sm">
+                {APP_LANGUAGES.map(({ id, name }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    lang={id}
+                    className="hr-segment-btn"
+                    data-active={id === appLocale}
+                    aria-pressed={id === appLocale}
+                    onClick={() => {
+                      if (id !== appLocale) onUpdateSettings({ locale: id });
+                    }}
+                  >
+                    {name}
+                  </button>
+                ))}
+              </div>
+            </div>
             <div>
-              <div className="text-sm font-semibold">Tema Antarmuka</div>
+              <div className="text-sm font-semibold">
+                {tr("Tema Antarmuka")}
+              </div>
               <p
                 className="mt-0.5 text-xs"
                 style={{ color: "var(--hr-text-muted)" }}
               >
-                Pilih suasana warna ruang kerja dan pustaka Anda.
+                {tr("Pilih suasana warna ruang kerja dan pustaka Anda.")}
               </p>
               <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                 {THEME_CARDS.map((opt) => {
@@ -413,7 +465,7 @@ export function SettingsPanel({
                       <div className="min-w-0">
                         <div className="text-xs font-semibold">{opt.label}</div>
                         <div className="truncate text-[10.5px] opacity-65">
-                          {opt.desc}
+                          {tr(opt.desc)}
                         </div>
                       </div>
                     </button>
@@ -428,12 +480,14 @@ export function SettingsPanel({
               style={{ borderColor: "var(--hr-border-subtle)" }}
             >
               <div>
-                <div className="text-sm font-semibold">Target Baca Harian</div>
+                <div className="text-sm font-semibold">
+                  {tr("Target Baca Harian")}
+                </div>
                 <div
                   className="mt-0.5 text-xs"
                   style={{ color: "var(--hr-text-muted)" }}
                 >
-                  Ditampilkan sebagai progres harian di Statistik Baca.
+                  {tr("Ditampilkan sebagai progres harian di Statistik Baca.")}
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
@@ -454,7 +508,7 @@ export function SettingsPanel({
                           : "var(--hr-bg)",
                       }}
                     >
-                      {min} mnt
+                      {min} {tr("mnt")}
                     </button>
                   );
                 })}
@@ -473,14 +527,14 @@ export function SettingsPanel({
                         ),
                       })
                     }
-                    aria-label="Target baca harian dalam menit"
+                    aria-label={tr("Target baca harian dalam menit")}
                     className="hr-input h-8 w-16 px-2.5 text-right text-xs tabular-nums"
                   />
                   <span
                     className="text-xs"
                     style={{ color: "var(--hr-text-muted)" }}
                   >
-                    mnt
+                    {tr("mnt")}
                   </span>
                 </div>
               </div>
@@ -497,14 +551,15 @@ export function SettingsPanel({
                     className="h-4 w-4"
                     style={{ color: "var(--hr-text-muted)" }}
                   />
-                  <span>Pencarian Web</span>
+                  <span>{tr("Pencarian Web")}</span>
                 </div>
                 <p
                   className="mt-0.5 text-xs"
                   style={{ color: "var(--hr-text-muted)" }}
                 >
-                  Dipakai saat Anda memilih “Cari di web” pada kata di dalam
-                  buku.
+                  {tr(
+                    "Dipakai saat Anda memilih “Cari di web” pada kata di dalam buku.",
+                  )}
                 </p>
               </div>
               <div className="flex flex-wrap gap-1.5">
@@ -517,7 +572,9 @@ export function SettingsPanel({
                       onClick={() => {
                         setSearchUrlDraft(preset.url);
                         onUpdateSettings({ web_search_url: preset.url });
-                        onStatus(`Pencarian web diatur ke ${preset.label}.`);
+                        onStatus(
+                          tr("Pencarian web diatur ke {0}.", preset.label),
+                        );
                       }}
                       className="hr-pill-btn h-8 px-3 text-xs"
                       data-active={active}
@@ -540,7 +597,7 @@ export function SettingsPanel({
               >
                 <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-[11px] hover:underline">
                   <ChevronRight className="h-3 w-3 transition-transform group-open:rotate-90" />
-                  <span>Gunakan alamat pencari lain</span>
+                  <span>{tr("Gunakan alamat pencari lain")}</span>
                 </summary>
                 <div className="mt-2 flex gap-2">
                   <input
@@ -555,11 +612,11 @@ export function SettingsPanel({
                       const trimmed = searchUrlDraft.trim();
                       if (!trimmed) return;
                       onUpdateSettings({ web_search_url: trimmed });
-                      onStatus("Alamat pencarian web disimpan.");
+                      onStatus(tr("Alamat pencarian web disimpan."));
                     }}
                     className="hr-btn-primary-sm h-9 px-4"
                   >
-                    Simpan
+                    {tr("Simpan")}
                   </button>
                 </div>
               </details>
@@ -595,13 +652,15 @@ export function SettingsPanel({
                     className="h-4 w-4"
                     style={{ color: "var(--hr-text-muted)" }}
                   />
-                  <span>Font Kustom</span>
+                  <span>{tr("Font Kustom")}</span>
                 </div>
                 <p
                   className="mt-0.5 text-xs"
                   style={{ color: "var(--hr-text-muted)" }}
                 >
-                  Tambahkan jenis huruf favorit Anda untuk dipakai saat membaca.
+                  {tr(
+                    "Tambahkan jenis huruf favorit Anda untuk dipakai saat membaca.",
+                  )}
                 </p>
               </div>
               <button
@@ -611,7 +670,7 @@ export function SettingsPanel({
                 className="hr-btn-primary-sm"
               >
                 <Upload className="h-3.5 w-3.5" />
-                <span>Impor Font</span>
+                <span>{tr("Impor Font")}</span>
               </button>
             </div>
 
@@ -620,8 +679,9 @@ export function SettingsPanel({
                 className="hr-card-inset rounded-xl p-3.5 text-xs"
                 style={{ color: "var(--hr-text-muted)" }}
               >
-                Belum ada font tambahan. Mendukung berkas .ttf, .otf, .woff, dan
-                .woff2.
+                {tr(
+                  "Belum ada font tambahan. Mendukung berkas .ttf, .otf, .woff, dan .woff2.",
+                )}
               </div>
             ) : (
               <div className="space-y-1.5">
@@ -647,7 +707,7 @@ export function SettingsPanel({
                       onClick={() => void handleDeleteFont(font)}
                       className="hr-icon-btn"
                       style={{ width: 28, height: 28, color: "var(--hr-red)" }}
-                      title="Hapus font"
+                      title={tr("Hapus font")}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -672,13 +732,13 @@ export function SettingsPanel({
             <summary className="flex cursor-pointer list-none items-center justify-between text-sm font-semibold">
               <span className="flex items-center gap-2">
                 <ChevronRight className="h-4 w-4 transition-transform group-open:rotate-90" />
-                <span>Gaya Tampilan Lanjutan</span>
+                <span>{tr("Gaya Tampilan Lanjutan")}</span>
               </span>
               <span
                 className="text-xs font-normal"
                 style={{ color: "var(--hr-text-faint)" }}
               >
-                Opsional
+                {tr("Opsional")}
               </span>
             </summary>
 
@@ -689,13 +749,13 @@ export function SettingsPanel({
                     className="mb-1.5 text-xs font-medium"
                     style={{ color: "var(--hr-text-muted)" }}
                   >
-                    Gaya halaman buku
+                    {tr("Gaya halaman buku")}
                   </div>
                   <textarea
                     rows={4}
                     value={bookCssDraft}
                     onChange={(e) => setBookCssDraft(e.target.value)}
-                    placeholder="Aturan tampilan khusus untuk isi buku…"
+                    placeholder={tr("Aturan tampilan khusus untuk isi buku…")}
                     className="hr-input font-mono-hr w-full p-3 text-xs"
                   />
                 </div>
@@ -704,13 +764,13 @@ export function SettingsPanel({
                     className="mb-1.5 text-xs font-medium"
                     style={{ color: "var(--hr-text-muted)" }}
                   >
-                    Gaya ruang kerja aplikasi
+                    {tr("Gaya ruang kerja aplikasi")}
                   </div>
                   <textarea
                     rows={4}
                     value={appCssDraft}
                     onChange={(e) => setAppCssDraft(e.target.value)}
-                    placeholder="Aturan tampilan khusus untuk aplikasi…"
+                    placeholder={tr("Aturan tampilan khusus untuk aplikasi…")}
                     className="hr-input font-mono-hr w-full p-3 text-xs"
                   />
                 </div>
@@ -723,12 +783,14 @@ export function SettingsPanel({
                       custom_app_css: appCssDraft,
                       custom_book_css: bookCssDraft,
                     });
-                    onStatus("Gaya tampilan lanjutan disimpan dan diterapkan.");
+                    onStatus(
+                      tr("Gaya tampilan lanjutan disimpan dan diterapkan."),
+                    );
                   }}
                   className="hr-btn-primary-sm"
                 >
                   <Save className="h-3.5 w-3.5" />
-                  <span>Simpan Gaya</span>
+                  <span>{tr("Simpan Gaya")}</span>
                 </button>
               </div>
             </div>
@@ -746,7 +808,7 @@ export function SettingsPanel({
                 className="h-4 w-4"
                 style={{ color: "var(--hr-text-muted)" }}
               />
-              <span>Cadangan &amp; Ekspor Data</span>
+              <span>{tr("Cadangan & Ekspor Data")}</span>
             </div>
 
             {pendingHdzConflict && (
@@ -758,13 +820,14 @@ export function SettingsPanel({
                   className="font-semibold"
                   style={{ color: "var(--hr-amber)" }}
                 >
-                  Buku ini sudah ada di perpustakaan
+                  {tr("Buku ini sudah ada di perpustakaan")}
                 </div>
                 <p style={{ color: "var(--hr-text-muted)" }}>
-                  Paket <strong>{pendingHdzConflict.book_title}</strong> (
-                  {pendingHdzConflict.notes_count} catatan,{" "}
-                  {pendingHdzConflict.bookmarks_count} bookmark,{" "}
-                  {pendingHdzConflict.vocab_count} kosakata) cocok dengan{" "}
+                  {tr("Paket")} <strong>{pendingHdzConflict.book_title}</strong>{" "}
+                  ({pendingHdzConflict.notes_count} {tr("catatan,")}{" "}
+                  {pendingHdzConflict.bookmarks_count} {tr("bookmark,")}{" "}
+                  {pendingHdzConflict.vocab_count}{" "}
+                  {tr("kosakata) cocok dengan")}{" "}
                   <strong>{pendingHdzConflict.existing_book_title}</strong>.
                 </p>
                 <div className="flex flex-wrap gap-2 pt-1">
@@ -779,7 +842,7 @@ export function SettingsPanel({
                     }
                     className="hr-btn-primary-sm"
                   >
-                    Gabungkan Catatan
+                    {tr("Gabungkan Catatan")}
                   </button>
                   <button
                     type="button"
@@ -792,14 +855,14 @@ export function SettingsPanel({
                     }
                     className="hr-pill-btn"
                   >
-                    Lewati
+                    {tr("Lewati")}
                   </button>
                   <button
                     type="button"
                     onClick={() => setPendingHdzConflict(null)}
                     className="hr-btn-ghost"
                   >
-                    Batal
+                    {tr("Batal")}
                   </button>
                 </div>
               </div>
@@ -809,14 +872,15 @@ export function SettingsPanel({
               <div className="hr-card-inset space-y-3 rounded-xl p-4">
                 <div>
                   <div className="text-xs font-semibold">
-                    Cadangan Perpustakaan &amp; Paket Buku
+                    {tr("Cadangan Perpustakaan & Paket Buku")}
                   </div>
                   <p
                     className="mt-1 text-xs leading-relaxed"
                     style={{ color: "var(--hr-text-muted)" }}
                   >
-                    Simpan seluruh koleksi, sampul, dan catatan dalam satu arsip
-                    cadangan atau pindahkan buku satuan (.hdz).
+                    {tr(
+                      "Simpan seluruh koleksi, sampul, dan catatan dalam satu arsip cadangan atau pindahkan buku satuan (.hdz).",
+                    )}
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2 pt-0.5">
@@ -827,7 +891,7 @@ export function SettingsPanel({
                     className="hr-btn-primary-sm"
                   >
                     <Archive className="h-3.5 w-3.5" />
-                    <span>Cadangkan</span>
+                    <span>{tr("Cadangkan")}</span>
                   </button>
                   <button
                     type="button"
@@ -837,7 +901,7 @@ export function SettingsPanel({
                     style={{ color: "var(--hr-amber)" }}
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
-                    <span>Pulihkan</span>
+                    <span>{tr("Pulihkan")}</span>
                   </button>
                   <button
                     type="button"
@@ -847,14 +911,14 @@ export function SettingsPanel({
                     style={{ color: "var(--hr-text)" }}
                   >
                     <Upload className="h-3.5 w-3.5" />
-                    <span>Impor Paket Buku</span>
+                    <span>{tr("Impor Paket Buku")}</span>
                   </button>
                 </div>
               </div>
 
               <div className="hr-card-inset space-y-3 rounded-xl p-4">
                 <div className="text-xs font-semibold">
-                  Ekspor &amp; Impor Catatan
+                  {tr("Ekspor & Impor Catatan")}
                 </div>
                 <div
                   className="hr-segment-full"
@@ -882,7 +946,9 @@ export function SettingsPanel({
                     className="hr-btn-primary-sm"
                   >
                     <Download className="h-3.5 w-3.5" />
-                    <span>Ekspor {exportFmt.toUpperCase()}</span>
+                    <span>
+                      {tr("Ekspor")} {exportFmt.toUpperCase()}
+                    </span>
                   </button>
                   <button
                     type="button"
@@ -892,7 +958,7 @@ export function SettingsPanel({
                     style={{ color: "var(--hr-text)" }}
                   >
                     <Upload className="h-3.5 w-3.5" />
-                    <span>Impor Catatan</span>
+                    <span>{tr("Impor Catatan")}</span>
                   </button>
                 </div>
               </div>
@@ -908,13 +974,15 @@ export function SettingsPanel({
                     className="h-4 w-4"
                     style={{ color: "var(--hr-green)" }}
                   />
-                  <span>Titik Pulih Otomatis</span>
+                  <span>{tr("Titik Pulih Otomatis")}</span>
                 </div>
                 <p
                   className="mt-0.5 text-xs"
                   style={{ color: "var(--hr-text-muted)" }}
                 >
-                  Salinan pengaman harian dibuat otomatis saat aplikasi dibuka.
+                  {tr(
+                    "Salinan pengaman harian dibuat otomatis saat aplikasi dibuka.",
+                  )}
                 </p>
               </div>
               <div className="flex items-center gap-2.5">
@@ -922,7 +990,7 @@ export function SettingsPanel({
                   className="flex items-center gap-2 text-xs"
                   style={{ color: "var(--hr-text-muted)" }}
                 >
-                  <span>Simpan maks</span>
+                  <span>{tr("Simpan maks")}</span>
                   <input
                     type="number"
                     min={3}
@@ -949,7 +1017,7 @@ export function SettingsPanel({
                     color: "var(--hr-text)",
                   }}
                 >
-                  Buat Sekarang
+                  {tr("Buat Sekarang")}
                 </button>
               </div>
             </div>
@@ -959,7 +1027,7 @@ export function SettingsPanel({
                 className="hr-card-inset rounded-xl p-3.5 text-xs"
                 style={{ color: "var(--hr-text-faint)" }}
               >
-                Belum ada titik pulih tersimpan.
+                {tr("Belum ada titik pulih tersimpan.")}
               </div>
             ) : (
               <div className="max-h-56 space-y-1.5 overflow-y-auto">
@@ -990,7 +1058,7 @@ export function SettingsPanel({
                         style={{ color: "var(--hr-amber)" }}
                       >
                         <RotateCcw className="h-3.5 w-3.5" />
-                        <span>Pulihkan</span>
+                        <span>{tr("Pulihkan")}</span>
                       </button>
                       <button
                         type="button"
@@ -1004,7 +1072,7 @@ export function SettingsPanel({
                           height: 28,
                           color: "var(--hr-red)",
                         }}
-                        title="Hapus titik pulih"
+                        title={tr("Hapus titik pulih")}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -1017,13 +1085,16 @@ export function SettingsPanel({
 
           {/* Local Storage Location */}
           <section className="hr-card rounded-2xl p-5">
-            <div className="text-sm font-semibold">Lokasi Penyimpanan</div>
+            <div className="text-sm font-semibold">
+              {tr("Lokasi Penyimpanan")}
+            </div>
             <p
               className="mt-0.5 text-xs"
               style={{ color: "var(--hr-text-muted)" }}
             >
-              Folder tempat buku, sampul, dan basis data perpustakaan disimpan
-              di perangkat ini.
+              {tr(
+                "Folder tempat buku, sampul, dan basis data perpustakaan disimpan di perangkat ini.",
+              )}
             </p>
             <div
               className="hr-card-inset mt-2.5 truncate rounded-xl px-3.5 py-2.5 text-xs select-text"

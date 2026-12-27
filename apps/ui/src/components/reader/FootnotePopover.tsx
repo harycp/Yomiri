@@ -1,3 +1,4 @@
+import { tr } from "../../lib/i18n";
 import { useEffect, useMemo } from "react";
 import { ArrowUpRight, Copy, X } from "lucide-react";
 import type { ExtractedFootnote } from "../../lib/footnoteEngine";
@@ -51,7 +52,7 @@ export function FootnotePopover({
         style={{ borderColor: "var(--hr-border-subtle)" }}
       >
         <span className="font-semibold" style={{ color: "var(--hr-text)" }}>
-          Catatan Kaki {footnote.label}
+          {tr("Catatan Kaki")} {footnote.label}
         </span>
         <div className="flex items-center gap-1">
           <button
@@ -59,7 +60,7 @@ export function FootnotePopover({
             onClick={() =>
               void navigator.clipboard.writeText(footnote.plainText)
             }
-            title="Salin catatan kaki"
+            title={tr("Salin catatan kaki")}
             className="hr-icon-btn"
             style={{ width: 28, height: 28 }}
           >
@@ -68,11 +69,11 @@ export function FootnotePopover({
           <button
             type="button"
             onClick={onJumpToSource}
-            title="Lompat ke sumber catatan"
+            title={tr("Lompat ke sumber catatan")}
             className="hr-btn-ghost"
             style={{ height: 28, padding: "0 10px" }}
           >
-            <span>Lompat</span>
+            <span>{tr("Lompat")}</span>
             <ArrowUpRight className="h-3.5 w-3.5" />
           </button>
           <button

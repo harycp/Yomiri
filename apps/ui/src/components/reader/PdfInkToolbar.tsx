@@ -1,3 +1,4 @@
+import { tr } from "../../lib/i18n";
 import {
   ArrowRight,
   Circle,
@@ -87,37 +88,37 @@ export function PdfInkToolbar({
           [
             {
               id: "read",
-              label: "Pilih",
+              label: tr("Pilih"),
               icon: <MousePointer2 className="h-3.5 w-3.5" />,
             },
             {
               id: "pen",
-              label: "Pena",
+              label: tr("Pena"),
               icon: <PenTool className="h-3.5 w-3.5" />,
             },
             {
               id: "highlighter",
-              label: "Stabilo",
+              label: tr("Stabilo"),
               icon: <Highlighter className="h-3.5 w-3.5" />,
             },
             {
               id: "shape",
-              label: "Bentuk",
+              label: tr("Bentuk"),
               icon: <Square className="h-3.5 w-3.5" />,
             },
             {
               id: "text",
-              label: "Teks",
+              label: tr("Teks"),
               icon: <Type className="h-3.5 w-3.5" />,
             },
             {
               id: "eraser_partial",
-              label: "Hapus sebagian",
+              label: tr("Hapus sebagian"),
               icon: <Eraser className="h-3.5 w-3.5" />,
             },
             {
               id: "eraser_stroke",
-              label: "Hapus goresan",
+              label: tr("Hapus goresan"),
               icon: <Eraser className="h-3.5 w-3.5 opacity-60" />,
             },
           ] as { id: ActiveInkTool; label: string; icon: React.ReactNode }[]
@@ -165,27 +166,27 @@ export function PdfInkToolbar({
                   {
                     id: "rect",
                     icon: <Square className="h-3.5 w-3.5" />,
-                    title: "Persegi",
+                    title: tr("Persegi"),
                   },
                   {
                     id: "circle",
                     icon: <Circle className="h-3.5 w-3.5" />,
-                    title: "Lingkaran",
+                    title: tr("Lingkaran"),
                   },
                   {
                     id: "ellipse",
                     icon: <span className="text-[11px]">⬭</span>,
-                    title: "Elips",
+                    title: tr("Elips"),
                   },
                   {
                     id: "line",
                     icon: <Minus className="h-3.5 w-3.5" />,
-                    title: "Garis",
+                    title: tr("Garis"),
                   },
                   {
                     id: "arrow",
                     icon: <ArrowRight className="h-3.5 w-3.5" />,
-                    title: "Panah",
+                    title: tr("Panah"),
                   },
                 ] as {
                   id: InkShapeKind;
@@ -240,7 +241,9 @@ export function PdfInkToolbar({
 
           {state.tool === "text" ? (
             <div className="flex items-center gap-1.5">
-              <span style={{ color: "var(--hr-text-muted)" }}>Ukuran</span>
+              <span style={{ color: "var(--hr-text-muted)" }}>
+                {tr("Ukuran")}
+              </span>
               <input
                 type="range"
                 min={10}
@@ -256,7 +259,7 @@ export function PdfInkToolbar({
           ) : (
             <div className="flex items-center gap-1.5">
               <span style={{ color: "var(--hr-text-muted)" }}>
-                {state.tool.startsWith("eraser") ? "Radius" : "Tebal"}
+                {state.tool.startsWith("eraser") ? "Radius" : tr("Tebal")}
               </span>
               <input
                 type="range"
@@ -284,14 +287,16 @@ export function PdfInkToolbar({
               className="hr-select h-7 px-2 text-xs"
             >
               <option value="solid">Solid</option>
-              <option value="dashed">Putus-putus</option>
-              <option value="dotted">Titik</option>
+              <option value="dashed">{tr("Putus-putus")}</option>
+              <option value="dotted">{tr("Titik")}</option>
             </select>
           )}
 
           {(state.tool === "highlighter" || state.tool === "shape") && (
             <div className="flex items-center gap-1.5">
-              <span style={{ color: "var(--hr-text-muted)" }}>Opasitas</span>
+              <span style={{ color: "var(--hr-text-muted)" }}>
+                {tr("Opasitas")}
+              </span>
               <input
                 type="range"
                 min={0.15}
@@ -312,7 +317,7 @@ export function PdfInkToolbar({
           type="button"
           disabled={!canUndo}
           onClick={onUndo}
-          title="Urungkan (Ctrl+Z)"
+          title={tr("Urungkan (Ctrl+Z)")}
           className="hr-icon-btn disabled:opacity-35"
           style={{ width: 28, height: 28 }}
         >
@@ -322,7 +327,7 @@ export function PdfInkToolbar({
           type="button"
           disabled={!canRedo}
           onClick={onRedo}
-          title="Ulangi (Ctrl+Y)"
+          title={tr("Ulangi (Ctrl+Y)")}
           className="hr-icon-btn disabled:opacity-35"
           style={{ width: 28, height: 28 }}
         >
@@ -331,13 +336,13 @@ export function PdfInkToolbar({
         <button
           type="button"
           onClick={onClearPage}
-          title="Bersihkan tinta halaman ini"
+          title={tr("Bersihkan tinta halaman ini")}
           className="hr-btn-ghost"
           data-danger="true"
           style={{ height: 28 }}
         >
           <Trash2 className="h-3.5 w-3.5" />
-          <span className="hidden lg:inline">Bersihkan</span>
+          <span className="hidden lg:inline">{tr("Bersihkan")}</span>
         </button>
       </div>
     </div>

@@ -1,3 +1,4 @@
+import { displayAuthor, countLabel, tr } from "../../lib/i18n";
 import { useEffect, useMemo, useState } from "react";
 import {
   Activity,
@@ -31,7 +32,7 @@ const RANGE_PRESETS = [
   { days: 90, label: "3 Bulan" },
   { days: 180, label: "6 Bulan" },
   { days: 365, label: "1 Tahun" },
-];
+] as const;
 
 const HEATMAP_COLORS = [
   "var(--hr-bg)",
@@ -44,11 +45,11 @@ const HEATMAP_COLORS = [
 function formatGranularityId(raw: string): string {
   switch (raw.toLowerCase()) {
     case "daily":
-      return "Harian";
+      return tr("Harian");
     case "weekly":
-      return "Mingguan";
+      return tr("Mingguan");
     case "monthly":
-      return "Bulanan";
+      return tr("Bulanan");
     default:
       return raw;
   }
@@ -157,22 +158,24 @@ export function StatsDashboard({
       <div className="space-y-3.5">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <h1 className="text-xl font-semibold">Statistik Baca</h1>
+            <h1 className="text-[20px] font-semibold md:text-xl">
+              {tr("Statistik Baca")}
+            </h1>
             <p
-              className="mt-1 text-sm"
+              className="mt-1 hidden text-sm md:block"
               style={{ color: "var(--hr-text-muted)" }}
             >
-              Pantau ritme, target harian, dan perjalanan membaca Anda.
+              {tr("Pantau ritme, target harian, dan perjalanan membaca Anda.")}
             </p>
           </div>
 
           <select
             value={bookId}
             onChange={(e) => setBookId(e.target.value)}
-            aria-label="Filter buku"
-            className="hr-select h-9 max-w-56 rounded-full px-3.5 text-xs"
+            aria-label={tr("Filter buku")}
+            className="hr-select h-10 w-full min-w-0 rounded-full px-3.5 text-xs sm:max-w-56"
           >
-            <option value="">Semua Buku ({books.length})</option>
+            <option value="">{tr("Semua Buku ({0})", books.length)}</option>
             {books.map((b) => (
               <option key={b.id} value={b.id}>
                 {b.title}
@@ -183,7 +186,7 @@ export function StatsDashboard({
 
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div
-            className="hr-segment flex-wrap"
+            className="hr-segment hr-stats-range flex-wrap"
             style={{ backgroundColor: "var(--hr-surface)" }}
           >
             {RANGE_PRESETS.map((p) => {
@@ -199,7 +202,7 @@ export function StatsDashboard({
                   className="hr-segment-btn whitespace-nowrap"
                   data-active={active}
                 >
-                  {p.label}
+                  {tr(p.label)}
                 </button>
               );
             })}
@@ -209,7 +212,7 @@ export function StatsDashboard({
               className="hr-segment-btn whitespace-nowrap"
               data-active={rangeMode === "custom"}
             >
-              Pilih Tanggal
+              {tr("Pilih Tanggal")}
             </button>
           </div>
 
@@ -240,7 +243,7 @@ export function StatsDashboard({
           className="py-16 text-center text-sm"
           style={{ color: "var(--hr-text-muted)" }}
         >
-          Memuat statistik membaca…
+          {tr("Memuat statistik membaca…")}
         </div>
       ) : (
         <>
@@ -251,7 +254,7 @@ export function StatsDashboard({
                 className="flex items-center justify-between text-xs"
                 style={{ color: "var(--hr-text-muted)" }}
               >
-                <span>Target Hari Ini</span>
+                <span>{tr("Target Hari Ini")}</span>
                 <Target
                   className="h-4 w-4"
                   style={{ color: "var(--hr-text-muted)" }}
@@ -285,7 +288,7 @@ export function StatsDashboard({
                 className="mt-1 text-[10.5px] tabular-nums"
                 style={{ color: "var(--hr-text-faint)" }}
               >
-                Target {dailyGoalMinutes} mnt/hari
+                {tr("Target")} {dailyGoalMinutes} {tr("mnt/hari")}
               </div>
             </div>
 
@@ -294,7 +297,7 @@ export function StatsDashboard({
                 className="flex items-center justify-between text-xs"
                 style={{ color: "var(--hr-text-muted)" }}
               >
-                <span>Total Waktu Baca</span>
+                <span>{tr("Total Waktu Baca")}</span>
                 <Clock
                   className="h-4 w-4"
                   style={{ color: "var(--hr-green)" }}
@@ -307,8 +310,9 @@ export function StatsDashboard({
                 className="mt-1.5 text-[11px] tabular-nums"
                 style={{ color: "var(--hr-text-faint)" }}
               >
-                Rata-rata {formatDurationCompact(stats.daily_average_seconds)}
-                /hari aktif
+                {tr("Rata-rata")}{" "}
+                {formatDurationCompact(stats.daily_average_seconds)}
+                {tr("/hari aktif")}
               </div>
             </div>
 
@@ -317,7 +321,7 @@ export function StatsDashboard({
                 className="flex items-center justify-between text-xs"
                 style={{ color: "var(--hr-text-muted)" }}
               >
-                <span>Buku Selesai</span>
+                <span>{tr("Buku Selesai")}</span>
                 <BookCheck
                   className="h-4 w-4"
                   style={{ color: "var(--hr-amber)" }}
@@ -336,7 +340,7 @@ export function StatsDashboard({
                 className="mt-1.5 text-[11px] tabular-nums"
                 style={{ color: "var(--hr-text-faint)" }}
               >
-                {stats.books_in_progress} sedang dibaca
+                {stats.books_in_progress} {tr("sedang dibaca")}
               </div>
             </div>
 
@@ -345,17 +349,18 @@ export function StatsDashboard({
                 className="flex items-center justify-between text-xs"
                 style={{ color: "var(--hr-text-muted)" }}
               >
-                <span>Hari Beruntun</span>
+                <span>{tr("Hari Beruntun")}</span>
                 <Flame className="h-4 w-4" style={{ color: "var(--hr-red)" }} />
               </div>
               <div className="mt-2.5 text-xl font-semibold tabular-nums">
-                {stats.current_streak_days} hari
+                {countLabel("hari", stats.current_streak_days)}
               </div>
               <div
                 className="mt-1.5 text-[11px] tabular-nums"
                 style={{ color: "var(--hr-text-faint)" }}
               >
-                Rekor terpanjang: {stats.longest_streak_days} hari
+                {tr("Rekor terpanjang:")}{" "}
+                {countLabel("hari", stats.longest_streak_days)}
               </div>
             </div>
 
@@ -364,7 +369,7 @@ export function StatsDashboard({
                 className="flex items-center justify-between text-xs"
                 style={{ color: "var(--hr-text-muted)" }}
               >
-                <span>Catatan &amp; Sorotan</span>
+                <span>{tr("Catatan & Sorotan")}</span>
                 <Highlighter
                   className="h-4 w-4"
                   style={{ color: "var(--hr-purple)" }}
@@ -377,7 +382,8 @@ export function StatsDashboard({
                 className="mt-1.5 text-[11px] tabular-nums"
                 style={{ color: "var(--hr-text-faint)" }}
               >
-                {stats.total_notes} catatan • {stats.total_bookmarks} penanda
+                {countLabel("catatan", stats.total_notes)} •{" "}
+                {countLabel("penanda", stats.total_bookmarks)}
               </div>
             </div>
           </div>
@@ -387,7 +393,9 @@ export function StatsDashboard({
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex flex-wrap items-center gap-3">
                 <div>
-                  <span className="text-sm font-semibold">Durasi Membaca</span>
+                  <span className="text-sm font-semibold">
+                    {tr("Durasi Membaca")}
+                  </span>
                   <span
                     className="ml-2 text-xs"
                     style={{ color: "var(--hr-text-faint)" }}
@@ -403,7 +411,7 @@ export function StatsDashboard({
                     data-active={chartType === "bar"}
                   >
                     <BarChart3 className="h-3.5 w-3.5" />
-                    <span>Batang</span>
+                    <span>{tr("Batang")}</span>
                   </button>
                   <button
                     type="button"
@@ -412,7 +420,7 @@ export function StatsDashboard({
                     data-active={chartType === "area"}
                   >
                     <Activity className="h-3.5 w-3.5" />
-                    <span>Garis</span>
+                    <span>{tr("Garis")}</span>
                   </button>
                 </div>
               </div>
@@ -420,7 +428,7 @@ export function StatsDashboard({
                 className="text-xs tabular-nums"
                 style={{ color: "var(--hr-text-muted)" }}
               >
-                7 hari terakhir:{" "}
+                {tr("7 hari terakhir:")}{" "}
                 <strong>
                   {formatDurationCompact(stats.last_7_days_seconds)}
                 </strong>
@@ -432,7 +440,7 @@ export function StatsDashboard({
                 className="hr-card-inset rounded-xl py-10 text-center text-xs"
                 style={{ color: "var(--hr-text-faint)" }}
               >
-                Belum ada sesi membaca pada rentang waktu ini.
+                {tr("Belum ada sesi membaca pada rentang waktu ini.")}
               </div>
             ) : (
               <div className="w-full overflow-x-auto">
@@ -440,7 +448,7 @@ export function StatsDashboard({
                   viewBox="0 0 760 190"
                   className="h-48 w-full min-w-[520px]"
                   role="img"
-                  aria-label="Grafik durasi membaca"
+                  aria-label={tr("Grafik durasi membaca")}
                 >
                   <defs>
                     <linearGradient id="hrAreaGrad" x1="0" y1="0" x2="0" y2="1">
@@ -580,13 +588,13 @@ export function StatsDashboard({
           <div className="hr-card rounded-2xl p-5">
             <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
               <span className="text-sm font-semibold">
-                Kalender Membaca (1 Tahun Terakhir)
+                {tr("Kalender Membaca (1 Tahun Terakhir)")}
               </span>
               <span
                 className="text-xs tabular-nums"
                 style={{ color: "var(--hr-text-muted)" }}
               >
-                {stats.active_days} hari aktif
+                {countLabel("hari aktif", stats.active_days)}
               </span>
             </div>
 
@@ -596,7 +604,7 @@ export function StatsDashboard({
                   {week.map((day) => {
                     const booksSuffix =
                       day.books_read && day.books_read.length > 0
-                        ? `\nBuku: ${day.books_read.join(", ")}`
+                        ? tr("\nBuku: {0}", day.books_read.join(", "))
                         : "";
                     return (
                       <div
@@ -618,7 +626,7 @@ export function StatsDashboard({
               className="mt-2.5 flex items-center justify-end gap-1.5 text-[10.5px]"
               style={{ color: "var(--hr-text-faint)" }}
             >
-              <span>Sedikit</span>
+              <span>{tr("Sedikit")}</span>
               {HEATMAP_COLORS.map((color, idx) => (
                 <span
                   key={idx}
@@ -626,7 +634,7 @@ export function StatsDashboard({
                   style={{ backgroundColor: color }}
                 />
               ))}
-              <span>Banyak</span>
+              <span>{tr("Banyak")}</span>
             </div>
           </div>
 
@@ -634,7 +642,7 @@ export function StatsDashboard({
           <div className="hr-card rounded-2xl p-5">
             <div className="mb-3.5 flex items-center gap-2 text-sm font-semibold">
               <Award className="h-4 w-4" style={{ color: "var(--hr-amber)" }} />
-              <span>Buku Paling Lama Dibaca</span>
+              <span>{tr("Buku Paling Lama Dibaca")}</span>
             </div>
 
             {stats.top_books.length === 0 ? (
@@ -642,7 +650,9 @@ export function StatsDashboard({
                 className="hr-card-inset rounded-xl p-4 text-xs"
                 style={{ color: "var(--hr-text-faint)" }}
               >
-                Mulai membaca buku untuk melihat peringkat waktu baca Anda.
+                {tr(
+                  "Mulai membaca buku untuk melihat peringkat waktu baca Anda.",
+                )}
               </div>
             ) : (
               <div className="space-y-1.5">
@@ -669,7 +679,7 @@ export function StatsDashboard({
                             className="truncate text-[11px]"
                             style={{ color: "var(--hr-text-faint)" }}
                           >
-                            {item.author || "Penulis tidak diketahui"}
+                            {displayAuthor(item.author)}
                           </span>
                           <div
                             className="hidden h-1 w-20 overflow-hidden rounded-full sm:block"

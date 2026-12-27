@@ -1,3 +1,4 @@
+import { countLabel, tr } from "../../lib/i18n";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Check,
@@ -13,10 +14,12 @@ import {
   type OcrPageResult,
   clearBookOcrCache,
   getOcrCapabilities,
+  getPdfOcrCapabilities,
   listOcrBookPages,
 } from "../../lib/tauri";
 
 interface OcrPopoverControlProps {
+  pdf?: boolean;
   bookId: string;
   currentPage: number; // 0-based
   totalPages: number;
@@ -36,6 +39,7 @@ interface OcrPopoverControlProps {
 }
 
 export function OcrPopoverControl({
+  pdf = false,
   bookId,
   currentPage,
   totalPages,
@@ -48,6 +52,7 @@ export function OcrPopoverControl({
   onCacheCleared,
   onStatus,
 }: OcrPopoverControlProps) {
+  const [placement, setPlacement] = useState({ top: 0, right: 0 });
   const [open, setOpen] = useState(false);
   const [caps, setCaps] = useState<OcrCapabilities | null>(null);
   const [selectedEngine, setSelectedEngine] = useState<string>("");
@@ -77,7 +82,7 @@ export function OcrPopoverControl({
   useEffect(() => {
     if (!open || caps) return;
     let active = true;
-    void getOcrCapabilities()
+    void (pdf ? getPdfOcrCapabilities() : getOcrCapabilities())
       .then((c) => {
         if (!active) return;
         setCaps(c);
@@ -90,7 +95,7 @@ export function OcrPopoverControl({
     return () => {
       active = false;
     };
-  }, [open, caps]);
+  }, [open, caps, pdf]);
 
   useEffect(() => {
     if (!open) return;
@@ -134,8 +139,15 @@ export function OcrPopoverControl({
       onToggleTextLayer(true);
       onStatus?.(
         res.plainText.trim()
-          ? `Teks halaman ${currentPage + 1} berhasil dikenali (${res.lines.length} baris).`
-          : `Halaman ${currentPage + 1} selesai dibaca, belum ada teks terdeteksi.`,
+          ? tr(
+              "Teks halaman {0} berhasil dikenali ({1} baris).",
+              currentPage + 1,
+              res.lines.length,
+            )
+          : tr(
+              "Halaman {0} selesai dibaca, belum ada teks terdeteksi.",
+              currentPage + 1,
+            ),
       );
     } catch (err) {
       setErrorMsg(String(err));
@@ -160,7 +172,10 @@ export function OcrPopoverControl({
     for (let i = 0; i < totalPages; i++) {
       if (!existingSet.has(i)) pending.push(i);
     }
-    const queue = pending.length > 0 ? pending : Array.from({ length: totalPages }, (_, i) => i);
+    const queue =
+      pending.length > 0
+        ? pending
+        : Array.from({ length: totalPages }, (_, i) => i);
     setBatchProgress({ done: 0, total: queue.length });
 
     let completed = 0;
@@ -180,7 +195,7 @@ export function OcrPopoverControl({
         );
         setBatchProgress({ done: completed, total: queue.length });
       } catch {
-        setErrorMsg(`Halaman ${pageIdx + 1} belum dapat dibaca.`);
+        setErrorMsg(tr("Halaman {0} belum dapat dibaca.", pageIdx + 1));
         break;
       }
     }
@@ -190,8 +205,11 @@ export function OcrPopoverControl({
       onToggleTextLayer(true);
       onStatus?.(
         cancelBatchRef.current
-          ? `Pembacaan dihentikan (${completed} halaman tersimpan).`
-          : `Semua halaman selesai dibaca dan siap dicari (${completed} halaman).`,
+          ? tr("Pembacaan dihentikan ({0} halaman tersimpan).", completed)
+          : tr(
+              "Semua halaman selesai dibaca dan siap dicari ({0} halaman).",
+              completed,
+            ),
       );
     }
   }, [
@@ -208,7 +226,7 @@ export function OcrPopoverControl({
     if (!currentPageOcr?.plainText.trim()) return;
     void navigator.clipboard.writeText(currentPageOcr.plainText);
     setCopied(true);
-    onStatus?.("Teks halaman berhasil disalin.");
+    onStatus?.(tr("Teks halaman berhasil disalin."));
     setTimeout(() => setCopied(false), 1800);
   }, [currentPageOcr, onStatus]);
 
@@ -218,9 +236,11 @@ export function OcrPopoverControl({
       const removed = await clearBookOcrCache(bookId);
       setIndexedPages([]);
       onCacheCleared?.();
-      onStatus?.(`Hasil pembacaan teks dibersihkan (${removed} halaman).`);
+      onStatus?.(
+        tr("Hasil pembacaan teks dibersihkan ({0} halaman).", removed),
+      );
     } catch {
-      setErrorMsg("Gagal membersihkan hasil pembacaan teks.");
+      setErrorMsg(tr("Gagal membersihkan hasil pembacaan teks."));
     }
   }, [bookId, onCacheCleared, onStatus]);
 
@@ -230,17 +250,29 @@ export function OcrPopoverControl({
     <div ref={containerRef} className="relative">
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={(event) => {
+          const rect = event.currentTarget.getBoundingClientRect();
+          setPlacement({
+            top: Math.min(rect.bottom + 6, window.innerHeight * 0.4),
+            right: Math.max(
+              10,
+              Math.min(window.innerWidth - 340, window.innerWidth - rect.right),
+            ),
+          });
+          setOpen((v) => !v);
+        }}
         className="hr-btn-ghost"
         data-active={open || Boolean(currentPageOcr)}
-        title="Kenali teks pada halaman gambar agar dapat disorot, disalin, dan dicari"
+        title={tr(
+          "Kenali teks pada halaman gambar agar dapat disorot, disalin, dan dicari",
+        )}
       >
         {isBusy ? (
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
         ) : (
           <ScanText className="h-3.5 w-3.5" />
         )}
-        <span>Kenali teks</span>
+        <span>{tr("Kenali teks")}</span>
         {indexedPages.length > 0 && (
           <span
             className="text-[11px] tabular-nums"
@@ -253,19 +285,24 @@ export function OcrPopoverControl({
 
       {open && (
         <div
-          className="hr-popover absolute top-10 right-0 z-40 w-80 p-4 text-[12px]"
-          style={{ color: "var(--hr-text)" }}
+          className="hr-popover fixed z-40 w-80 overflow-y-auto p-4 text-[12px]"
+          style={{
+            ...placement,
+            maxWidth: "calc(100vw - 20px)",
+            maxHeight: "calc(100dvh - " + (placement.top + 12) + "px)",
+            color: "var(--hr-text)",
+          }}
         >
           <div className="mb-3 flex items-start justify-between gap-2">
             <div>
               <div className="text-[13px] font-semibold">
-                Kenali Teks dari Gambar
+                {tr("Kenali Teks dari Gambar")}
               </div>
               <div
                 className="mt-0.5 text-[11px]"
                 style={{ color: "var(--hr-text-muted)" }}
               >
-                Supaya teks dapat disorot, disalin, dan dicari
+                {tr("Supaya teks dapat disorot, disalin, dan dicari")}
               </div>
             </div>
             <button
@@ -273,7 +310,7 @@ export function OcrPopoverControl({
               onClick={() => setOpen(false)}
               className="hr-icon-btn"
               style={{ width: 28, height: 28 }}
-              title="Tutup"
+              title={tr("Tutup")}
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -285,15 +322,16 @@ export function OcrPopoverControl({
               style={{ color: "var(--hr-text-muted)" }}
             >
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              <span>Menyiapkan pembaca teks…</span>
+              <span>{tr("Menyiapkan pembaca teks…")}</span>
             </div>
           ) : !hasEngine ? (
             <div
               className="hr-card-inset p-3 text-[12px] leading-relaxed"
               style={{ color: "var(--hr-text-muted)" }}
             >
-              Fitur pengenalan teks belum aktif di perangkat ini. Pastikan paket
-              bahasa pada pengaturan perangkat Anda sudah terpasang.
+              {tr(
+                "Fitur pengenalan teks belum aktif di perangkat ini. Pastikan paket bahasa pada pengaturan perangkat Anda sudah terpasang.",
+              )}
             </div>
           ) : (
             <div className="space-y-3">
@@ -305,7 +343,7 @@ export function OcrPopoverControl({
                       className="text-[11px]"
                       style={{ color: "var(--hr-text-muted)" }}
                     >
-                      Metode pembacaan
+                      {tr("Metode pembacaan")}
                     </span>
                     <select
                       value={selectedEngine}
@@ -332,7 +370,7 @@ export function OcrPopoverControl({
                     className="text-[11px]"
                     style={{ color: "var(--hr-text-muted)" }}
                   >
-                    Bahasa teks
+                    {tr("Bahasa teks")}
                   </span>
                   <select
                     value={selectedLang}
@@ -340,7 +378,9 @@ export function OcrPopoverControl({
                     disabled={isBusy}
                     className="hr-select h-8 w-full px-2.5 text-[12px]"
                   >
-                    <option value="auto">Otomatis (sesuai perangkat)</option>
+                    <option value="auto">
+                      {tr("Otomatis (sesuai perangkat)")}
+                    </option>
                     {(activeEngineInfo?.languages ?? []).map((lang) => (
                       <option key={lang.code} value={lang.code}>
                         {lang.label}
@@ -353,12 +393,12 @@ export function OcrPopoverControl({
               {/* Layer toggles */}
               <div className="hr-card-inset space-y-2.5 p-3">
                 <div className="flex items-center justify-between gap-3 text-[12px]">
-                  <span>Aktifkan teks yang bisa dipilih</span>
+                  <span>{tr("Aktifkan teks yang bisa dipilih")}</span>
                   <button
                     type="button"
                     role="switch"
                     aria-checked={showTextLayer}
-                    aria-label="Aktifkan teks yang bisa dipilih"
+                    aria-label={tr("Aktifkan teks yang bisa dipilih")}
                     onClick={() => onToggleTextLayer(!showTextLayer)}
                     className="hr-switch"
                   >
@@ -367,13 +407,13 @@ export function OcrPopoverControl({
                 </div>
                 <div className="flex items-center justify-between gap-3 text-[12px]">
                   <span style={{ color: "var(--hr-text-muted)" }}>
-                    Tampilkan garis bantu kata
+                    {tr("Tampilkan garis bantu kata")}
                   </span>
                   <button
                     type="button"
                     role="switch"
                     aria-checked={showBoxes}
-                    aria-label="Tampilkan garis bantu kata"
+                    aria-label={tr("Tampilkan garis bantu kata")}
                     onClick={() => onToggleBoxes(!showBoxes)}
                     className="hr-switch"
                   >
@@ -387,7 +427,8 @@ export function OcrPopoverControl({
                 <div className="hr-card-inset space-y-2 p-3">
                   <div className="flex items-center justify-between text-[12px] tabular-nums">
                     <span>
-                      Membaca {batchProgress.done} / {batchProgress.total}…
+                      {tr("Membaca")} {batchProgress.done} /{" "}
+                      {batchProgress.total}…
                     </span>
                     <button
                       type="button"
@@ -398,7 +439,7 @@ export function OcrPopoverControl({
                       data-danger="true"
                     >
                       <Square className="h-2.5 w-2.5 fill-current" />
-                      <span>Batal</span>
+                      <span>{tr("Batal")}</span>
                     </button>
                   </div>
                   <div
@@ -440,8 +481,8 @@ export function OcrPopoverControl({
                   )}
                   <span>
                     {currentPageOcr
-                      ? `Baca Ulang Halaman ${currentPage + 1}`
-                      : `Baca Halaman ${currentPage + 1}`}
+                      ? tr("Baca Ulang Halaman {0}", currentPage + 1)
+                      : tr("Baca Halaman {0}", currentPage + 1)}
                   </span>
                 </button>
 
@@ -451,7 +492,9 @@ export function OcrPopoverControl({
                   onClick={() => void handleScanAll()}
                   className="hr-pill-btn w-full justify-center disabled:opacity-45"
                 >
-                  <span>Baca Semua ({totalPages} halaman)</span>
+                  <span>
+                    {tr("Baca Semua ({0})", countLabel("halaman", totalPages))}
+                  </span>
                 </button>
               </div>
 
@@ -471,7 +514,7 @@ export function OcrPopoverControl({
                   ) : (
                     <Copy className="h-3.5 w-3.5" />
                   )}
-                  <span>{copied ? "Tersalin" : "Salin teks"}</span>
+                  <span>{copied ? tr("Tersalin") : tr("Salin teks")}</span>
                 </button>
 
                 <button
@@ -482,7 +525,7 @@ export function OcrPopoverControl({
                   data-danger={indexedPages.length > 0 ? "true" : undefined}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  <span>Hapus hasil</span>
+                  <span>{tr("Hapus hasil")}</span>
                 </button>
               </div>
             </div>

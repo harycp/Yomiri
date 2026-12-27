@@ -1,3 +1,4 @@
+import { tr, type Message } from "../../lib/i18n";
 import { useEffect, useRef, useState } from "react";
 import {
   Copy,
@@ -38,7 +39,7 @@ interface NoteEditorDrawerProps {
 
 const STYLE_BUTTONS: {
   id: HighlightStyle;
-  label: string;
+  label: Message;
   icon: React.ReactNode;
 }[] = [
   {
@@ -195,8 +196,13 @@ export function NoteEditorDrawer({
       }
       style={{
         width: mobileSheet ? "100%" : `${widthPx}px`,
-        backgroundColor: mobileSheet ? "var(--hr-elevated)" : "var(--hr-surface)",
-        borderColor: mobileSheet || floating ? "var(--hr-border)" : "var(--hr-border-subtle)",
+        backgroundColor: mobileSheet
+          ? "var(--hr-elevated)"
+          : "var(--hr-surface)",
+        borderColor:
+          mobileSheet || floating
+            ? "var(--hr-border)"
+            : "var(--hr-border-subtle)",
         boxShadow: mobileSheet ? "var(--hr-shadow)" : undefined,
       }}
     >
@@ -205,7 +211,7 @@ export function NoteEditorDrawer({
         <div
           role="separator"
           aria-orientation="vertical"
-          title="Seret untuk mengubah lebar editor catatan"
+          title={tr("Seret untuk mengubah lebar editor catatan")}
           onPointerDown={(e) => {
             e.preventDefault();
             resizingRef.current = true;
@@ -219,7 +225,9 @@ export function NoteEditorDrawer({
         className="flex h-12 shrink-0 items-center justify-between border-b px-4"
         style={{ borderColor: "var(--hr-border-subtle)" }}
       >
-        <span className="text-[13px] font-semibold">Catatan &amp; Sorotan</span>
+        <span className="text-[13px] font-semibold">
+          {tr("Catatan & Sorotan")}
+        </span>
         <div className="flex items-center gap-0.5">
           {onOpenQuoteCard && (
             <button
@@ -233,7 +241,7 @@ export function NoteEditorDrawer({
                   tags,
                 })
               }
-              title="Buat kartu kutipan"
+              title={tr("Buat kartu kutipan")}
               className="hr-icon-btn"
               style={{ width: 30, height: 30 }}
             >
@@ -243,7 +251,9 @@ export function NoteEditorDrawer({
           <button
             type="button"
             onClick={() => setFloating((v) => !v)}
-            title={floating ? "Tempelkan ke sisi kanan" : "Mode mengambang"}
+            title={
+              floating ? tr("Tempelkan ke sisi kanan") : tr("Mode mengambang")
+            }
             className="hr-icon-btn"
             style={{ width: 30, height: 30 }}
           >
@@ -288,7 +298,7 @@ export function NoteEditorDrawer({
               onClick={() =>
                 void navigator.clipboard.writeText(note.quote_text)
               }
-              title="Salin kutipan"
+              title={tr("Salin kutipan")}
               className="hr-icon-btn ml-2 shrink-0"
               style={{ width: 24, height: 24 }}
             >
@@ -303,7 +313,7 @@ export function NoteEditorDrawer({
             className="mb-2 text-[11px] font-medium"
             style={{ color: "var(--hr-text-muted)" }}
           >
-            Gaya &amp; warna sorotan
+            {tr("Gaya & warna sorotan")}
           </div>
           <div className="flex items-center justify-between gap-2">
             <div className="hr-segment">
@@ -313,7 +323,7 @@ export function NoteEditorDrawer({
                   <button
                     key={btn.id}
                     type="button"
-                    title={btn.label}
+                    title={tr(btn.label)}
                     onClick={() => setStyle(btn.id)}
                     className="hr-segment-btn"
                     data-active={active}
@@ -346,7 +356,7 @@ export function NoteEditorDrawer({
                 type="color"
                 value={colorHex}
                 onChange={(e) => setColorHex(e.target.value)}
-                title="Warna kustom"
+                title={tr("Warna kustom")}
                 className="h-5 w-5 cursor-pointer rounded-full border-0 bg-transparent p-0"
               />
             </div>
@@ -358,9 +368,9 @@ export function NoteEditorDrawer({
           <div className="hr-segment">
             {(
               [
-                { id: "text", label: "Biasa" },
-                { id: "markdown", label: "Format rapi" },
-                { id: "html", label: "Lanjutan" },
+                { id: "text", label: tr("Biasa") },
+                { id: "markdown", label: tr("Format rapi") },
+                { id: "html", label: tr("Lanjutan") },
               ] as { id: NoteContentFormat; label: string }[]
             ).map((opt) => (
               <button
@@ -384,7 +394,7 @@ export function NoteEditorDrawer({
               data-active={previewMode}
             >
               <Eye className="h-3.5 w-3.5" />
-              <span>{previewMode ? "Edit" : "Pratinjau"}</span>
+              <span>{previewMode ? "Edit" : tr("Pratinjau")}</span>
             </button>
           )}
         </div>
@@ -396,7 +406,7 @@ export function NoteEditorDrawer({
             dangerouslySetInnerHTML={{
               __html:
                 previewHtml ||
-                "<p style='opacity:0.5'>Tidak ada isi catatan.</p>",
+                tr("<p style='opacity:0.5'>Tidak ada isi catatan.</p>"),
             }}
           />
         ) : (
@@ -407,10 +417,12 @@ export function NoteEditorDrawer({
             rows={7}
             placeholder={
               format === "markdown"
-                ? "Tulis catatan dengan format rapi (tebal, miring, daftar)…"
+                ? tr(
+                    "Tulis catatan dengan format rapi (tebal, miring, daftar)…",
+                  )
                 : format === "html"
-                  ? "Tulis catatan dengan format lanjutan…"
-                  : "Tulis catatan Anda… (Ctrl+Enter simpan)"
+                  ? tr("Tulis catatan dengan format lanjutan…")
+                  : tr("Tulis catatan Anda… (Ctrl+Enter simpan)")
             }
             className="hr-input w-full resize-y p-3 text-[13px] leading-relaxed"
           />
@@ -460,7 +472,7 @@ export function NoteEditorDrawer({
                   handleAddNewTag();
                 }
               }}
-              placeholder="Tambah tag baru…"
+              placeholder={tr("Tambah tag baru…")}
               className="hr-input h-8 flex-1 px-3 text-xs"
             />
             <button
@@ -495,7 +507,7 @@ export function NoteEditorDrawer({
             data-danger="true"
           >
             <Trash2 className="h-3.5 w-3.5" />
-            <span>Hapus</span>
+            <span>{tr("Hapus")}</span>
           </button>
         ) : (
           <span />
@@ -508,7 +520,7 @@ export function NoteEditorDrawer({
           className="hr-btn-primary-sm disabled:opacity-50"
         >
           <Save className="h-3.5 w-3.5" />
-          <span>{saving ? "Menyimpan…" : "Simpan"}</span>
+          <span>{saving ? tr("Menyimpan…") : tr("Simpan")}</span>
         </button>
       </div>
     </aside>

@@ -5,6 +5,24 @@ Published builds will appear on [GitHub Releases](https://github.com/harycp/Yomi
 
 ## Unreleased
 
+## 0.3.0
+
+### Enhanced reading experience
+
+- Swipe across a paginated book to turn the page. The paper follows your finger, and a short drag settles back. Touch navigation also works in single and spread views for PDFs, comics and fixed layouts.
+- Keep text clear of Android camera cutouts and system bars. Mobile screens use more room for reading and show fewer repeated controls.
+- Switch between Indonesian and English in **Settings → General**. Indonesian remains the default. Some system messages still appear in Indonesian.
+
+### PDFs and scanned pages
+
+- [Text view](docs/OFFLINE_GUIDE.md#read-pdfs-on-a-phone) improves reading order in multi-column documents, rotated pages and simple numeric tables. It also removes repeated headers and duplicate text more selectively.
+- Read scans offline with bundled Indonesian and English recognition. Text view checks the current page for missing or damaged text and reuses saved results. Switch back to Original for precise diagrams or complex layouts.
+
+### Catalogs and privacy
+
+- Book covers load automatically as you browse a catalog. Public catalog, cover, metadata, web search and manual update requests are enabled by default. You can disable these connections for the session in Settings.
+- Personal sync, progress sharing, email and Anki transfers still require session permission. Books and reading progress stay on your device unless you choose to share them.
+
 ## 0.2.0
 
 ### Offline-first library and optional services

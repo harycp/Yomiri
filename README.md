@@ -44,7 +44,7 @@ your backup. Future signed releases can update the app in place.
 | When you want to… | Yomiri lets you… |
 | --- | --- |
 | Settle into a novel | Pick your own font and paper color, switch between scrolling and page turns, and save settings for one book. |
-| Study a PDF | Switch between original pages and reflow, draw on the page, or run offline text recognition on scans. |
+| Study a PDF | Switch between original pages and [reflow](docs/OFFLINE_GUIDE.md#read-pdfs-on-a-phone), draw on the page, or read scans with offline Indonesian and English text recognition. |
 | Keep a passage | Highlight text, add a note, or share a quote card as PNG or SVG. |
 | Learn a word | Look it up in a local dictionary, save it to your vocabulary list, and export it to Anki. |
 | Take your notes elsewhere | Export Markdown, PDF, HTML, JSON, CSV, or plain text. Create a database snapshot or a full ZIP backup with books. |
@@ -87,7 +87,8 @@ The 0.2 development line opens your local library without a Yomiri account, host
 
 - **Storage** shows estimated vault usage and lists missing book files. Snapshots include the database. A full ZIP adds local books, covers, fonts and dictionaries.
 - **Personal sync** runs on request. Choose a desktop folder, WebDAV or S3-compatible storage. Connected folders may be uploaded by another application.
-- **Catalogs** include 11 collections. Browse [Wikisumber Indonesia](https://id.wikisource.org/) alongside Project Gutenberg, Wikisource in four other languages, Unglue.it, ManyBooks, Wolne Lektury, Bibliothèque numérique romande and The Anarchist Library. Search up to three saved collections together, or add your own OPDS feed. See the [directory](apps/ui/src/lib/catalogs.json). Availability and reuse rights vary by title and country.
+- **App language** defaults to Bahasa Indonesia. Choose English under **Pengaturan → Umum → Bahasa aplikasi** on Windows or Android. Both languages work offline.
+- **Catalogs** include 11 collections. Browse [Wikisumber Indonesia](https://id.wikisource.org/) alongside Project Gutenberg, Wikisource in four other languages, Unglue.it, ManyBooks, Wolne Lektury, Bibliothèque numérique romande and The Anarchist Library. Search up to three saved collections together, or add your own OPDS feed. Available covers load automatically as you browse. See the [directory](apps/ui/src/lib/catalogs.json). Availability and reuse rights vary by title and country.
 - **Updates** are manual. Check GitHub in Settings, choose a compatible installer and save it after SHA-256 verification. Review the installer before opening it.
 
 See [offline use and recovery](docs/OFFLINE_GUIDE.md) and [privacy and permissions](PRIVACY.md). The old self-hosted service remains available at [v0.1.1](https://github.com/harycp/Yomiri/tree/v0.1.1).

@@ -1,3 +1,4 @@
+import { displayAuthor, tr } from "../../lib/i18n";
 import { useEffect, useState } from "react";
 import {
   CheckCircle2,
@@ -99,22 +100,22 @@ export function BookCard({
   const progressLabel = isTrash
     ? formatFileSize(book.file_size)
     : isFinished
-      ? "Selesai"
+      ? tr("Selesai")
       : rawPct > 0
         ? `${rawPct.toFixed(rawPct < 10 ? 2 : 1)}%`
-        : "Baru";
+        : tr("Baru");
 
   const entries: MenuEntry[] = isTrash
     ? [
         {
           key: "restore",
-          label: "Pulihkan",
+          label: tr("Pulihkan"),
           icon: <RotateCcw className="h-4 w-4" />,
           onSelect: () => onRestore?.(book.id),
         },
         {
           key: "purge",
-          label: "Hapus Permanen",
+          label: tr("Hapus Permanen"),
           icon: <Trash2 className="h-4 w-4" />,
           danger: true,
           onSelect: () => onDeletePermanent?.(book.id),
@@ -123,18 +124,20 @@ export function BookCard({
     : [
         {
           key: "open",
-          label: "Buka",
+          label: tr("Buka"),
           onSelect: () => onOpen(book.id),
         },
         {
           key: "fav",
-          label: book.is_favorite ? "Hapus dari Favorit" : "Tambah ke Favorit",
+          label: book.is_favorite
+            ? tr("Hapus dari Favorit")
+            : tr("Tambah ke Favorit"),
           icon: <Heart className="h-4 w-4" />,
           onSelect: () => onToggleFavorite(book),
         },
         {
           key: "pin",
-          label: book.is_pinned ? "Lepas Sematan" : "Sematkan di Atas",
+          label: book.is_pinned ? tr("Lepas Sematan") : tr("Sematkan di Atas"),
           icon: <Pin className="h-4 w-4" />,
           onSelect: () => onTogglePinned(book),
         },
@@ -142,7 +145,9 @@ export function BookCard({
           ? [
               {
                 key: "done",
-                label: isFinished ? "Tandai Belum Dibaca" : "Tandai Selesai",
+                label: isFinished
+                  ? tr("Tandai Belum Dibaca")
+                  : tr("Tandai Selesai"),
                 icon: <CheckCircle2 className="h-4 w-4" />,
                 onSelect: () => onToggleFinished(book.id, isFinished),
               },
@@ -152,7 +157,7 @@ export function BookCard({
           ? [
               {
                 key: "metadata",
-                label: "Edit Metadata & Sampul",
+                label: tr("Edit Metadata & Sampul"),
                 icon: <FileEdit className="h-4 w-4" />,
                 onSelect: () => onEditMetadata(book),
               },
@@ -162,7 +167,7 @@ export function BookCard({
           ? [
               {
                 key: "kindle",
-                label: "Kirim ke Kindle",
+                label: tr("Kirim ke Kindle"),
                 icon: <Send className="h-4 w-4" />,
                 onSelect: () => onSendToKindle(book),
               },
@@ -172,7 +177,7 @@ export function BookCard({
           ? [
               {
                 key: "hdz",
-                label: "Ekspor Paket .hdz",
+                label: tr("Ekspor Paket .hdz"),
                 icon: <Package className="h-4 w-4" />,
                 onSelect: () => onExportHdz(book.id),
               },
@@ -180,13 +185,13 @@ export function BookCard({
           : []),
         ...shelves.map((shelf) => ({
           key: `shelf-${shelf.id}`,
-          label: `Tambah ke Rak: ${shelf.name}`,
+          label: tr("Tambah ke Rak: {0}", shelf.name),
           icon: <Folder className="h-4 w-4" />,
           onSelect: () => onAssignShelf(shelf.id, book.id),
         })),
         {
           key: "trash",
-          label: "Pindahkan ke Sampah",
+          label: tr("Pindahkan ke Sampah"),
           icon: <Trash2 className="h-4 w-4" />,
           danger: true,
           onSelect: () => onMoveToTrash(book.id),
@@ -212,7 +217,7 @@ export function BookCard({
   const menuButton = (
     <button
       type="button"
-      title="Opsi buku"
+      title={tr("Opsi buku")}
       onClick={(e) => {
         e.stopPropagation();
         const r = e.currentTarget.getBoundingClientRect();
@@ -273,7 +278,7 @@ export function BookCard({
       ) : (
         <EmptyCover
           title={book.title}
-          author={book.author}
+          author={displayAuthor(book.author)}
           format={book.format}
         />
       )}
@@ -314,7 +319,7 @@ export function BookCard({
               className="truncate text-[12px]"
               style={{ color: "var(--hr-text-muted)" }}
             >
-              {book.author || "Penulis tidak diketahui"}
+              {displayAuthor(book.author)}
             </div>
           </div>
         </button>
@@ -371,7 +376,7 @@ export function BookCard({
             className="mt-0.5 truncate text-[12.5px]"
             style={{ color: "var(--hr-text-muted)" }}
           >
-            {book.author || "Penulis tidak diketahui"}
+            {displayAuthor(book.author)}
           </div>
           {desc && (
             <p

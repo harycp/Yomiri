@@ -21,14 +21,22 @@ export async function loadPdfDocument(
   protocolOrigin: string,
 ): Promise<LoadedPdf> {
   const url = buildYomiriUrl(protocolOrigin, `book/${bookId}/raw`);
-  const streamTask = pdfjsLib.getDocument({ url });
+  const root = new URL("/pdf/", window.location.href).href;
+  const resources = {
+    cMapUrl: root + "cmaps/",
+    cMapPacked: true,
+    standardFontDataUrl: root + "standard_fonts/",
+    wasmUrl: root + "wasm/",
+    iccUrl: root + "iccs/",
+  };
+  const streamTask = pdfjsLib.getDocument({ url, ...resources });
   try {
     const doc = await streamTask.promise;
     return { doc, task: streamTask };
   } catch {
     void streamTask.destroy().catch(() => undefined);
     const bytes = await readBookRawBytes(bookId);
-    const dataTask = pdfjsLib.getDocument({ data: bytes });
+    const dataTask = pdfjsLib.getDocument({ data: bytes, ...resources });
     const doc = await dataTask.promise;
     return { doc, task: dataTask };
   }

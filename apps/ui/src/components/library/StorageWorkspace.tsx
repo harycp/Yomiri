@@ -1,3 +1,4 @@
+import { builtinLabel, countLabel, tr } from "../../lib/i18n";
 import { useEffect, useState } from "react";
 import { Archive, BookOpen, HardDrive, Mail, RefreshCw } from "lucide-react";
 import { useYomiriStore } from "../../store/useYomiriStore";
@@ -26,7 +27,7 @@ const providers = {
   local_folder: "Folder pribadi",
   web_dav: "WebDAV",
   s3_r2: "Penyimpanan S3",
-};
+} as const;
 export function StorageWorkspace() {
   const view = useYomiriStore((s) => s.syncConfigView);
   const info = useYomiriStore((s) => s.appInfo);
@@ -80,13 +81,13 @@ export function StorageWorkspace() {
     setPwd("");
     setKey("");
     setSmtp("");
-    return "Pengaturan tersimpan di perangkat ini.";
+    return tr("Pengaturan tersimpan di perangkat ini.");
   };
   const field = (label: string, name: keyof typeof cfg) => (
     <label className="grid gap-1 text-xs">
       {label}
       <input
-        className="hr-input w-full"
+        className="hr-input h-10 w-full px-3"
         value={String(cfg[name] ?? "")}
         onChange={(e) => set({ ...cfg, [name]: e.target.value })}
       />
@@ -106,10 +107,10 @@ export function StorageWorkspace() {
           type="password"
           disabled={cleared.includes(id)}
           autoComplete="new-password"
-          className="hr-input w-full"
+          className="hr-input h-10 w-full px-3"
           value={value}
           placeholder={
-            saved ? "Tersimpan · kosongkan untuk mempertahankan" : ""
+            saved ? tr("Tersimpan · kosongkan untuk mempertahankan") : ""
           }
           onChange={(e) => change(e.target.value)}
         />
@@ -129,7 +130,8 @@ export function StorageWorkspace() {
               );
             }}
           />
-          Hapus {label.toLowerCase()} tersimpan saat menyimpan perubahan
+          {tr("Hapus")} {label.toLowerCase()}{" "}
+          {tr("tersimpan saat menyimpan perubahan")}
         </label>
       )}
     </>
@@ -142,28 +144,36 @@ export function StorageWorkspace() {
     JSON.stringify(cfg) !== JSON.stringify(view?.config ?? DEFAULT_SYNC_CONFIG)
   );
   return (
-    <div className="h-full overflow-y-auto px-4 py-6">
+    <div className="h-full overflow-y-auto px-4 py-4 md:py-6">
       <div className="mx-auto max-w-2xl space-y-5 text-[13px]">
         <header>
-          <h1 className="text-xl font-semibold">Penyimpanan & Cadangan</h1>
-          <p className="mt-1 text-[var(--hr-text-muted)]">
-            Pustaka Anda tersimpan di perangkat ini. Akun Yomiri tidak
-            diperlukan.
+          <h1 className="text-[20px] font-semibold md:text-xl">
+            {tr("Penyimpanan & Cadangan")}
+          </h1>
+          <p className="mt-1 hidden text-[var(--hr-text-muted)] md:block">
+            {tr(
+              "Pustaka Anda tersimpan di perangkat ini. Akun Yomiri tidak diperlukan.",
+            )}
           </p>
         </header>
-        <div className="hr-segment-full">
+        <div
+          className="hr-segment-full"
+          style={{ backgroundColor: "var(--hr-surface)" }}
+        >
           {(["data", "sync", "mail"] as const).map((id, i) => (
             <button
               key={id}
               type="button"
               disabled={busy}
+              className="hr-segment-btn"
+              aria-pressed={tab === id}
               data-active={tab === id}
               onClick={() => {
                 setTab(id);
                 say("");
               }}
             >
-              {["Lokal", "Sinkronisasi", "Email"][i]}
+              {[tr("Lokal"), tr("Sinkronisasi"), "Email"][i]}
             </button>
           ))}
         </div>
@@ -172,7 +182,7 @@ export function StorageWorkspace() {
             <section className="hr-card space-y-4 rounded-2xl p-5">
               <h2 className="flex items-center gap-2 font-semibold">
                 <HardDrive size={17} />
-                Pustaka lokal
+                {tr("Pustaka lokal")}
               </h2>
               {report && (
                 <>
@@ -180,7 +190,7 @@ export function StorageWorkspace() {
                     {Object.entries(report.sizes).map(([name, size]) => (
                       <div key={name} className="hr-card-inset rounded-xl p-3">
                         <div className="text-xs text-[var(--hr-text-muted)]">
-                          {name}
+                          {builtinLabel(name)}
                         </div>
                         <strong className="text-base tabular-nums">
                           {formatBytes(size)}
@@ -190,17 +200,19 @@ export function StorageWorkspace() {
                   </div>
                   <p className="flex items-center gap-2">
                     <BookOpen size={16} />
-                    {report.total - report.missing.length} dari {report.total}{" "}
-                    buku tersedia secara lokal
+                    {report.total - report.missing.length} {tr("dari")}{" "}
+                    {countLabel("buku tersedia secara lokal", report.total)}
                   </p>
                   {report.missing.length > 0 && (
                     <details>
                       <summary className="cursor-pointer">
-                        Berkas belum ditemukan ({report.missing.length})
+                        {tr("Berkas belum ditemukan (")}
+                        {report.missing.length})
                       </summary>
                       <p className="my-2">
-                        Pulihkan berkas aslinya sebelum memindahkan pustaka.
-                        Catatan tetap disimpan.
+                        {tr(
+                          "Pulihkan berkas aslinya sebelum memindahkan pustaka. Catatan tetap disimpan.",
+                        )}
                       </p>
                       <ul>
                         {report.missing.map((name, i) => (
@@ -211,27 +223,25 @@ export function StorageWorkspace() {
                   )}
                 </>
               )}
-              <p className="break-all text-xs text-[var(--hr-text-muted)]">
-                {info?.vault_path}
-              </p>
               <button className="hr-pill-btn" onClick={() => void reload()}>
                 <RefreshCw size={14} />
-                Periksa ulang
+                {tr("Periksa ulang")}
               </button>
             </section>
             <section className="hr-card space-y-3 rounded-2xl p-5">
               <h2 className="flex items-center gap-2 font-semibold">
                 <Archive size={17} />
-                Lindungi koleksi
+                {tr("Lindungi koleksi")}
               </h2>
               <p>
-                Cadangan lengkap memuat data, berkas buku lokal, sampul, font
-                dan kamus. Simpan salinan di perangkat lain. Arsip ZIP tidak
-                dienkripsi.
+                {tr(
+                  "Cadangan lengkap memuat data, berkas buku lokal, sampul, font dan kamus. Simpan salinan di perangkat lain. Arsip ZIP tidak dienkripsi.",
+                )}
               </p>
               <p className="text-xs text-[var(--hr-text-muted)]">
-                Snapshot hanya menyimpan database. Untuk memulihkan arsip, buka
-                Pengaturan → Data.
+                {tr(
+                  "Snapshot hanya menyimpan database. Untuk memulihkan arsip, buka Pengaturan → Data.",
+                )}
               </p>
               <div className="flex flex-wrap gap-2">
                 <button
@@ -241,12 +251,12 @@ export function StorageWorkspace() {
                     void task(async () => {
                       const n = await exportFullBackup();
                       return n
-                        ? "Cadangan tersimpan · " + formatBytes(n)
-                        : "Dibatalkan.";
+                        ? tr("Cadangan tersimpan · ") + formatBytes(n)
+                        : tr("Dibatalkan.");
                     })
                   }
                 >
-                  Ekspor cadangan
+                  {tr("Ekspor cadangan")}
                 </button>
                 <button
                   disabled={busy}
@@ -255,17 +265,17 @@ export function StorageWorkspace() {
                     void task(async () => {
                       await createSnapshot();
                       await reload();
-                      return "Snapshot tersimpan.";
+                      return tr("Snapshot tersimpan.");
                     })
                   }
                 >
-                  Buat snapshot
+                  {tr("Buat snapshot")}
                 </button>
                 <button
                   className="hr-pill-btn"
                   onClick={() => navigate("settings")}
                 >
-                  Pengaturan
+                  {tr("Pengaturan")}
                 </button>
               </div>
             </section>
@@ -279,16 +289,17 @@ export function StorageWorkspace() {
               <>
                 <h2 className="flex items-center gap-2 font-semibold">
                   <Mail size={16} />
-                  Kirim ke Kindle
+                  {tr("Kirim ke Kindle")}
                 </h2>
                 <p>
-                  Gunakan email dan sandi aplikasi pribadi. Pengiriman hanya
-                  dilakukan saat Anda memilih buku dan penerima.
+                  {tr(
+                    "Gunakan email dan sandi aplikasi pribadi. Pengiriman hanya dilakukan saat Anda memilih buku dan penerima.",
+                  )}
                 </p>
-                {field("Email pengirim", "smtp_email")}
+                {field(tr("Email pengirim"), "smtp_email")}
                 {secret(
                   "mail",
-                  "Sandi aplikasi",
+                  tr("Sandi aplikasi"),
                   smtp,
                   setSmtp,
                   view?.has_smtp_password,
@@ -297,9 +308,9 @@ export function StorageWorkspace() {
             ) : (
               <>
                 <label className="grid gap-2">
-                  Tujuan sinkronisasi manual
+                  {tr("Tujuan sinkronisasi manual")}
                   <select
-                    className="hr-select w-full"
+                    className="hr-select h-10 w-full px-3"
                     value={cfg.provider}
                     onChange={(e) =>
                       set({
@@ -315,7 +326,7 @@ export function StorageWorkspace() {
                       )
                       .map(([id, label]) => (
                         <option key={id} value={id}>
-                          {label}
+                          {tr(label)}
                         </option>
                       ))}
                   </select>
@@ -324,7 +335,7 @@ export function StorageWorkspace() {
                   <>
                     <p className="break-all">
                       {cfg.local_folder_path ||
-                        "Pilih folder terpisah dari pustaka."}
+                        tr("Pilih folder terpisah dari pustaka.")}
                     </p>
                     <button
                       className="hr-pill-btn"
@@ -336,21 +347,22 @@ export function StorageWorkspace() {
                         })
                       }
                     >
-                      Pilih folder
+                      {tr("Pilih folder")}
                     </button>
                     <p>
-                      Folder terhubung dapat disalin oleh aplikasi lain ke
-                      internet.
+                      {tr(
+                        "Folder terhubung dapat disalin oleh aplikasi lain ke internet.",
+                      )}
                     </p>
                   </>
                 )}
                 {cfg.provider === "web_dav" && (
                   <>
-                    {field("URL WebDAV", "webdav_url")}
-                    {field("Nama pengguna", "webdav_username")}
+                    {field(tr("URL WebDAV"), "webdav_url")}
+                    {field(tr("Nama pengguna"), "webdav_username")}
                     {secret(
                       "webdav",
-                      "Sandi",
+                      tr("Sandi"),
                       pwd,
                       setPwd,
                       view?.has_webdav_password,
@@ -377,13 +389,13 @@ export function StorageWorkspace() {
                       checked={cfg.s3_force_path_style}
                       onChange={(v) => set({ ...cfg, s3_force_path_style: v })}
                     />{" "}
-                    Gunakan path style
+                    {tr("Gunakan path style")}
                   </>
                 )}
                 {cfg.provider !== "none" && (
                   <>
                     <label className="grid gap-2">
-                      Saat perubahan bertentangan
+                      {tr("Saat perubahan bertentangan")}
                       <select
                         className="hr-select"
                         value={cfg.conflict_strategy}
@@ -395,18 +407,21 @@ export function StorageWorkspace() {
                           })
                         }
                       >
-                        <option value="lastwritewins">Paling baru</option>
+                        <option value="lastwritewins">
+                          {tr("Paling baru")}
+                        </option>
                         <option value="preferlocal">
-                          Utamakan perangkat ini
+                          {tr("Utamakan perangkat ini")}
                         </option>
                         <option value="prefercloud">
-                          Utamakan penyimpanan tujuan
+                          {tr("Utamakan penyimpanan tujuan")}
                         </option>
                       </select>
                     </label>
                     <p>
-                      Setiap sinkronisasi menyalin data pustaka dan anotasi.
-                      Pilih berkas tambahan yang ingin disertakan.
+                      {tr(
+                        "Setiap sinkronisasi menyalin data pustaka dan anotasi. Pilih berkas tambahan yang ingin disertakan.",
+                      )}
                     </p>
                     {(
                       [
@@ -416,9 +431,9 @@ export function StorageWorkspace() {
                       ] as const
                     ).map((name, i) => {
                       const label = [
-                        "Unggah buku",
-                        "Unduh buku yang belum tersedia",
-                        "Unggah sampul",
+                        tr("Unggah buku"),
+                        tr("Unduh buku yang belum tersedia"),
+                        tr("Unggah sampul"),
                       ][i];
                       return (
                         <div key={name} className="flex justify-between">
@@ -443,7 +458,7 @@ export function StorageWorkspace() {
                 className="hr-btn-primary-sm"
                 onClick={() => void task(save)}
               >
-                Simpan
+                {tr("Simpan")}
               </button>
               {tab === "sync" && cfg.provider !== "none" && (
                 <>
@@ -456,7 +471,7 @@ export function StorageWorkspace() {
                       )
                     }
                   >
-                    Uji koneksi
+                    {tr("Uji koneksi")}
                   </button>
                   <button
                     disabled={dirty}
@@ -465,11 +480,11 @@ export function StorageWorkspace() {
                       void task(
                         async () =>
                           (await run())?.status_message ??
-                          "Periksa pesan sinkronisasi.",
+                          tr("Periksa pesan sinkronisasi."),
                       )
                     }
                   >
-                    Sinkronkan
+                    {tr("Sinkronkan")}
                   </button>
                   <button
                     disabled={dirty}
@@ -477,18 +492,20 @@ export function StorageWorkspace() {
                     onClick={() => {
                       if (
                         window.confirm(
-                          "Periksa ulang seluruh perubahan saat sinkronisasi berikutnya?",
+                          tr(
+                            "Periksa ulang seluruh perubahan saat sinkronisasi berikutnya?",
+                          ),
                         )
                       )
                         void task(async () => {
                           const v = await resetSyncState();
                           setView(v);
                           set(v.config);
-                          return "Penanda direset.";
+                          return tr("Penanda direset.");
                         });
                     }}
                   >
-                    Reset penanda
+                    {tr("Reset penanda")}
                   </button>
                 </>
               )}
@@ -496,7 +513,7 @@ export function StorageWorkspace() {
           </fieldset>
         )}
         <p role="status" className="break-words">
-          {busy ? "Memproses…" : notice}
+          {busy ? tr("Memproses…") : notice}
         </p>
       </div>
     </div>

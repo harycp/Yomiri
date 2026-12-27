@@ -728,6 +728,22 @@ fn build_opds_entry(re: RawAtomEntry, base: &Url) -> OpdsEntry {
         }
     }
 
+    // Gutenberg search links to book detail feeds with a generic folder
+    // icon. Only derive an image on the same public provider for numeric IDs.
+    if base
+        .as_str()
+        .starts_with("https://www.gutenberg.org/ebooks/")
+        && let Some(id) = navigation_href
+            .as_deref()
+            .and_then(|s| s.strip_prefix("https://www.gutenberg.org/ebooks/"))
+            .and_then(|s| s.strip_suffix(".opds"))
+            .filter(|s| !s.is_empty() && s.len() <= 10 && s.bytes().all(|b| b.is_ascii_digit()))
+    {
+        let image = format!("https://www.gutenberg.org/cache/epub/{id}/pg{id}.cover.medium.jpg");
+        thumbnail_url = Some(image.clone());
+        cover_url = Some(image);
+    }
+
     if thumbnail_url.is_none() {
         thumbnail_url = cover_url.clone();
     }
@@ -1300,6 +1316,35 @@ mod tests {
 #[cfg(test)]
 mod catalog_regression {
     use super::*;
+    #[test]
+    fn gutenberg_search_previews_only_book_detail_links() {
+        let xml = r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>Search</title>
+          <entry><title>Book</title>
+            <link rel="subsection" href="/ebooks/1342.opds"/>
+            <link rel="http://opds-spec.org/image/thumbnail" href="data:image/png;base64,AA=="/>
+          </entry>
+          <entry><title>Authors</title>
+            <link rel="subsection" href="/ebooks/authors/search.opds/"/>
+          </entry>
+          </feed>"#;
+        let url = Url::parse("https://www.gutenberg.org/ebooks/search.opds/?query=pride").unwrap();
+        let feed = parse_opds1_atom(xml, &url).unwrap();
+        assert!(feed.entries[0].is_navigation);
+        assert_eq!(
+            feed.entries[0].thumbnail_url.as_deref(),
+            Some("https://www.gutenberg.org/cache/epub/1342/pg1342.cover.medium.jpg")
+        );
+        assert!(feed.entries[1].thumbnail_url.is_none());
+        let other = Url::parse("https://other.example/ebooks/search.opds/").unwrap();
+        let feed = parse_opds1_atom(xml, &other).unwrap();
+        assert!(
+            feed.entries[0]
+                .cover_url
+                .as_deref()
+                .is_none_or(|s| !s.contains("gutenberg.org"))
+        );
+    }
+
     #[test]
     fn indonesian_export_encodes_titles() {
         let feed = wikisumber_feed(

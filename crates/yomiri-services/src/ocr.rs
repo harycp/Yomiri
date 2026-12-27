@@ -17,11 +17,11 @@ use std::{
 };
 
 use chrono::Utc;
-use yomiri_models::{
-    YomiriError, YomiriResult, OcrCapabilities, OcrEngineInfo, OcrLangOption, OcrLine,
-    OcrPageResult, OcrWord,
-};
 use tokio::sync::Semaphore;
+use yomiri_models::{
+    OcrCapabilities, OcrEngineInfo, OcrLangOption, OcrLine, OcrPageResult, OcrWord, YomiriError,
+    YomiriResult,
+};
 
 const MAX_OCR_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 const MAX_CONCURRENT_OCR_JOBS: usize = 2;
@@ -232,7 +232,8 @@ fn is_cjk_char(c: char) -> bool {
     )
 }
 
-fn build_plain_text_from_lines(lines: &[OcrLine]) -> String {
+/// Build normalized text for both native scans and bundled PDF worker results.
+pub fn build_plain_text_from_lines(lines: &[OcrLine]) -> String {
     lines
         .iter()
         .map(|l| clean_cjk_horizontal_spaces(&l.text))
@@ -250,9 +251,6 @@ mod winrt_ocr {
     use std::sync::OnceLock;
 
     use chrono::Utc;
-    use yomiri_models::{
-        YomiriError, YomiriResult, OcrLangOption, OcrLine, OcrPageResult, OcrWord,
-    };
     use windows::{
         Globalization::Language,
         Graphics::Imaging::{BitmapDecoder, BitmapPixelFormat, SoftwareBitmap},
@@ -260,6 +258,9 @@ mod winrt_ocr {
         Storage::Streams::{DataWriter, InMemoryRandomAccessStream},
         Win32::System::Com::CoIncrementMTAUsage,
         core::HSTRING,
+    };
+    use yomiri_models::{
+        OcrLangOption, OcrLine, OcrPageResult, OcrWord, YomiriError, YomiriResult,
     };
 
     use super::{build_plain_text_from_lines, clean_cjk_horizontal_spaces};
@@ -587,8 +588,9 @@ pub fn parse_tesseract_tsv(tsv: &str) -> (u32, u32, Vec<OcrLine>) {
     type RawTsvWord = (String, f32, f32, f32, f32, f32);
     let mut grouped: BTreeMap<LineKey, Vec<RawTsvWord>> = BTreeMap::new();
 
-    for line in tsv.lines().skip(1) {
-        let cols: Vec<&str> = line.split('\t').collect();
+    // The CLI emits a heading row, while the embedded worker begins at level 1.
+    for line in tsv.lines() {
+        let cols: Vec<&str> = line.splitn(12, '\t').collect();
         if cols.len() < 12 {
             continue;
         }
@@ -603,6 +605,16 @@ pub fn parse_tesseract_tsv(tsv: &str) -> (u32, u32, Vec<OcrLine>) {
         let conf: f32 = cols[10].parse().unwrap_or(0.0);
         let text = cols[11].trim();
 
+        if ![left, top, w, h, conf]
+            .iter()
+            .all(|value| value.is_finite())
+            || left < 0.0
+            || top < 0.0
+            || w <= 0.0
+            || h <= 0.0
+        {
+            continue;
+        }
         if level == 1 {
             page_w = page_w.max(w.round().max(1.0) as u32);
             page_h = page_h.max(h.round().max(1.0) as u32);
@@ -695,6 +707,15 @@ mod tests {
             validate_ocr_image_bytes(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]).is_ok()
         );
         assert!(validate_ocr_image_bytes(&[0xFF, 0xD8, 0xFF, 0xE0]).is_ok());
+    }
+
+    #[test]
+    fn accepts_worker_tsv_without_heading_and_skips_invalid_geometry() {
+        let raw = "1\t1\t0\t0\t0\t0\t0\t0\t800\t1200\t-1\t\n5\t1\t1\t1\t1\t1\t80\t120\t32\t20\t95\tBuku\n5\t1\t1\t1\t1\t2\tNaN\t120\t32\t20\t95\tinvalid";
+        let (w, h, lines) = parse_tesseract_tsv(raw);
+        assert_eq!((w, h), (800, 1200));
+        assert_eq!(build_plain_text_from_lines(&lines), "Buku");
+        assert_eq!(lines[0].x, 0.1);
     }
 
     #[test]

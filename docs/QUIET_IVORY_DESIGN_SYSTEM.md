@@ -23,7 +23,7 @@
    - Tema gelap memakai karbon netral sejati (`#18181a`), bukan navy atau abu-abu kebiruan, agar nyaman untuk sesi baca berjam-jam.
 
 5. **Human-Centric Copy (Zero Developer Jargon)**
-   - Antarmuka berbicara dengan bahasa pembaca yang ringkas dan alami (Bahasa Indonesia).
+   - Gunakan bahasa Indonesia atau Inggris yang ringkas dan alami sesuai pilihan pembaca di **Pengaturan → Umum → Bahasa aplikasi**. Daftarkan teks antarmuka di `apps/ui/src/lib/en.ts` dan tampilkan dengan `tr`. Pertahankan bahasa asli isi buku, metadata, dan catatan pengguna.
    - Jangan pernah mengekspos istilah implementasi internal (`SQLite`, `FTS5`, `LocalVault`, `WAL-Safe`, `Mencari di Rust`, `Tabs: 0`, path direktori OS) pada header, placeholder pencarian, footer, atau toast status. Informasi diagnostik vault hanya berada di **Pengaturan**.
 
 6. **Strict Brand Hygiene**
@@ -234,7 +234,7 @@ Konsistensi bentuk di **Quiet Ivory** mengikuti tingkat kedekatan dan ukuran ele
 - **Kanvas Baca Utama & Animasi Balik Halaman (`ReaderWorkspace.tsx`, `PaperTurnOverlay.tsx`, `paperAudio.ts`)**:
   - **Saat Diam (Resting State)**: Kanvas bacaan **wajib 100% bersih, rata, dan full-bleed** menggunakan satu warna kertas seragam (`effectivePaperColors.bg`) tanpa bingkai kartu mengambang, tanpa latar meja yang digelapkan, tanpa garis bayangan tepi kiri, dan tanpa pola bintik tekstur.
   - **Standar Tipografi Default (Editorial Book Measure)**: `Literata Serif 19px`, spasi baris `1.80`, jarak paragraf `16px`, margin samping `72px` (~66–74 karakter/baris pada layar desktop), margin atas/bawah `44px`, jarak dua halaman `56px`, perataan `Rata kanan-kiri` (dengan pemenggalan kata otomatis). Stylesheet prioritas pengguna (`data-yomiri-user-typo`) disisipkan tepat setelah CSS penerbit EPUB agar seluruh kontrol di panel `Aa` selalu langsung bekerja pada setiap buku.
-  - **Saat Membalik Halaman (Desktop)**: Animasi gulung kertas silinder penuh tepi-ke-tepi (`Single`, dengan tembus tinta tipis cerminan teks yang mengikuti lipatan) dan balik punggung buku 3D poros tengah (`Double`) **hanya muncul selama transisi halaman atau drag dari tepi luar 16%**, dilengkapi suara membalik kertas prosedural offline via Web Audio API.
+  - **Saat Membalik Halaman (Desktop dan Android)**: Animasi gulung kertas silinder penuh tepi-ke-tepi (`Single`, dengan tembus tinta tipis cerminan teks yang mengikuti lipatan) dan balik punggung buku 3D poros tengah (`Double`) **hanya muncul selama transisi halaman atau tarikan tetikus dari tepi luar 16% atau geseran jari horizontal dari area bacaan**, dilengkapi suara membalik kertas prosedural offline via Web Audio API.
   - **Panel Tipografi (`TypographyInspector.tsx`)**: 3 tab ringkas (`Tampilan | Halaman | Bantu`), kontrol ukuran huruf `A− / A+` di posisi paling atas, 6 warna kertas cepat + lipatan 20 warna lengkap, preset 1-klik (`Ringkas | Nyaman | Lega`), toggle switch `.hr-switch` dengan keterangan 1 baris, dan seluruh opsi lanjutan (detail jarak, aturan ganti teks, konversi aksara, gaya lanjutan buku) terlipat rapi.
 - **Stage & Overlays**:
   - Pin catatan melayang memakai lingkaran `h-5 w-5 rounded-full` berlatar `--hr-elevated`, border warna sorotan catatan, dan ikon `var(--hr-text)`.
@@ -261,7 +261,7 @@ Konsistensi bentuk di **Quiet Ivory** mengikuti tingkat kedekatan dan ukuran ele
 - **Penyimpanan** memakai tiga tab Lokal, Sinkronisasi dan Email. Gunakan kartu untuk ukuran berkas lokal, daftar buku yang hilang, snapshot dan cadangan lengkap. Aksi sinkronisasi dijalankan manual.
 - **Privasi** memakai sakelar per layanan beserta keterangan data yang dibagikan. Sediakan tombol Matikan semua.
 - **Pembaruan** menawarkan pemeriksaan manual, format yang sesuai, progres dan hasil verifikasi. Jangan membuka installer secara otomatis.
-- **Katalog** menampilkan direktori lokal yang bisa dicari sebelum pengguna memilih sumber. Pencarian lintas koleksi dibuka sesuai kebutuhan dengan pilihan maksimal tiga sumber. Riwayat unduhan berada dalam bagian terlipat. Tampilkan kategori, nama dan deskripsi setiap sumber. Pratinjau sampul dimuat atas permintaan.
+- **Katalog** menampilkan direktori lokal yang bisa dicari sebelum pengguna memilih sumber. Pencarian lintas koleksi dibuka sesuai kebutuhan dengan pilihan maksimal tiga sumber. Riwayat unduhan berada dalam bagian terlipat. Tampilkan kategori, nama dan deskripsi setiap sumber. Tampilkan sampul otomatis saat hasil mendekati layar. Gunakan sampul tipografi saat gambar tidak tersedia.
 - **Edit & Cari Metadata (`BookMetadataModal.tsx`)**:
   - Modal `.hr-popover rounded-2xl` dua kolom berisi form edit detail buku (`.hr-input`) + pratinjau sampul dan panel pencarian online berdasarkan ISBN, judul, atau penulis.
   - Daftar kandidat disajikan dalam `.hr-card-inset rounded-xl` dengan sampul mini, badge sumber editorial netral, dan tombol `Terapkan` yang langsung memperbarui metadata serta mengunduh sampul tervalidasi secara lokal.
@@ -277,10 +277,10 @@ Konsistensi bentuk di **Quiet Ivory** mengikuti tingkat kedekatan dan ukuran ele
 
 ### 6.6 Antarmuka Mobile Android (`useIsMobile.ts`, `App.tsx`, `ReaderWorkspace.tsx`)
 
-- **Safe-Area & Edge-to-Edge**: Memakai `viewport-fit=cover` serta utilitas `.hr-safe-top`, `.hr-safe-bottom`, dan `.hr-safe-x` agar status bar, *notch*, dan bilah gestur Android tidak pernah menumpuk di atas header, navigasi, atau scrubber baca.
-- **Header Ringkas & Pocket Bookshelf**: Header `h-14` menampilkan wordmark `Yomiri` / judul halaman aktif, tombol pencarian yang meluas menjadi pil penuh, indikator sinkron, tema, dan tombol pil **`+ Impor`**. Grid sampul ponsel otomatis menampilkan **3 sampul buku per baris** (`minmax(102px, 1fr)`) dengan sub-bar filter ringkas tanpa slider berdesakan.
+- **Safe-Area & Edge-to-Edge**: Android membatasi WebView dengan inset bilah sistem, kamera dan papan ketik. Area aplikasi tetap memakai `viewport-fit=cover` serta utilitas `.hr-safe-top`, `.hr-safe-bottom`, dan `.hr-safe-x` agar status bar, *notch*, dan bilah gestur Android tidak pernah menumpuk di atas header, navigasi, atau scrubber baca.
+- **Header Ringkas & Pocket Bookshelf**: Setiap halaman memiliki satu judul dan hanya menampilkan aksi yang relevan. Header pustaka menampilkan wordmark `Yomiri`, pencarian, sinkronisasi jika dikonfigurasi dan **`+ Impor`**. Impor buku hanya tampil di pustaka utama. Grid sampul ponsel otomatis menampilkan **3 sampul buku per baris** (`minmax(102px, 1fr)`) dengan sub-bar filter ringkas tanpa slider berdesakan.
 - **Navigasi Bawah 5 Tab & Slide-Over Drawer**: Bilah bawah monokrom `var(--hr-tab-bar)` berisi **`Buku` | `Catatan` | `Kosakata` | `Katalog` | `Menu`** dengan kapsul aktif halus `var(--hr-selected)` (tanpa biru aksen). Tab `Menu` membuka drawer samping (`.hr-drawer-left`) berisi *Terakhir Dibaca*, *Favorit*, *Rak Buku*, *Statistik Baca*, *Penyimpanan*, *Pengaturan*, *Sampah*, dan *Kunci Aplikasi*.
-- **Ruang Baca Imersif & Bottom Sheet**: Saat membuka buku di ponsel, bilah bawah disembunyikan, margin halaman disesuaikan (`16–26px`), mode dua kolom otomatis menjadi satu kolom, dan header/scrubber disembunyikan otomatis (ketuk zona tengah untuk tampil/sembunyi, ketuk tepi kiri/kanan atau geser horizontal untuk pindah halaman). Panel *Isi/Cari/Bookmark/Catatan* tampil sebagai slide-over drawer, sedangkan `TypographyInspector` (`Aa`) dan `NoteEditorDrawer` tampil sebagai *bottom sheet* `rounded-t-2xl` (`.hr-sheet-up`).
+- **Ruang Baca Imersif & Bottom Sheet**: Saat membuka buku di ponsel, bilah bawah disembunyikan, margin halaman disesuaikan (`16–26px`), mode dua kolom otomatis menjadi satu kolom, dan header/scrubber disembunyikan otomatis (ketuk zona tengah untuk tampil/sembunyi, ketuk tepi kiri/kanan atau geser horizontal untuk pindah halaman). Lipatan kertas mengikuti jari saat membaca per halaman. Gestur yang dibatalkan harus kembali ke halaman awal. Pertahankan seleksi teks, gulir vertikal, zoom, dan tinta PDF. Panel *Isi/Cari/Bookmark/Catatan* tampil sebagai slide-over drawer, sedangkan `TypographyInspector` (`Aa`) dan `NoteEditorDrawer` tampil sebagai *bottom sheet* `rounded-t-2xl` (`.hr-sheet-up`).
 
 ---
 

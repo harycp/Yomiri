@@ -4,6 +4,18 @@
 
 Open each important book while still using the old version. Download missing books from your configured service and export a **full ZIP**. Keep your original installation, vault and archive until the replacement passes your checks. A record alone cannot reconstruct a missing book. The [previous release](https://github.com/harycp/Yomiri/releases/tag/v0.1.1) retains the legacy service code.
 
+## Choose the app language
+
+Open **Pengaturan → Umum → Bahasa aplikasi** and choose **English**. To switch back, go to **Settings → General → App language** and choose **Bahasa Indonesia**. The change takes effect immediately and is saved with your library settings. Both languages work offline. Book text, notes, catalog entries and reading voices keep their original language.
+
+## Read PDFs on a phone
+
+Choose **Teks** to reflow a PDF. The reader rebuilds paragraphs from the text layer and checks for saved recognition results. If the page has no readable text, the encoding appears damaged or a page-sized image has very little selectable text, Yomiri tries local recognition for that page. The bundled recognizer supports Indonesian and English. Windows can also use installed recognition languages. Results stay in the library and can be searched offline.
+
+If the PDF has selectable text but the words are incomplete or out of order, choose **Kenali teks**. Use **Teks PDF** or **Teks dari gambar** to compare both readings when available. Use **Asli** for drawings, formulas, complex tables and layouts where exact positioning matters. The original file stays intact. In **Asli**, open **Kenali teks** to choose the language, process multiple pages or clear saved recognition results.
+
+In paginated mode, swipe horizontally from the reading area. Release after roughly a quarter of the screen, or flick to turn. Slide back before releasing to stay on the page. Long-press selects text. Continuous scrolling, custom zoom and active drawing tools keep their own gestures.
+
 ## Read and protect your books
 
 1. Import a file from the device. Turn off the network and verify a page, a note, a bookmark and search after restarting.
@@ -15,7 +27,7 @@ Open each important book while still using the old version. Download missing boo
 
 ## Optional features
 
-Use **Katalog** to choose a collection. Adding a source saves its address. Opening the directory itself does not load any feeds. Filter long pages by title or author without sending another request. Use the catalog search box for provider-side search when available. Results depend on the provider and some titles require an account. Select a cover to fetch it. Check local copyright rules before downloading.
+Use **Katalog** to choose a collection. Adding a source saves its address. Opening the directory itself does not load any feeds. Filter long pages by title or author without sending another request. Use the catalog search box for provider-side search when available. Results depend on the provider and some titles require an account. As you scroll, Yomiri loads available covers automatically. To skip these requests for the current session, turn off **Sampul** under **Pengaturan → Umum → Akses jaringan → Atur per layanan**. Check local copyright rules before downloading.
 
 ### Find and save books
 

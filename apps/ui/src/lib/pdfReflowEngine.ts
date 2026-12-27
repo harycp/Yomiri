@@ -25,6 +25,7 @@ export interface PdfReflowPageResult {
   charCount: number;
   isScannedLikely: boolean;
   usedOcr: boolean;
+  needsRecognition: boolean;
 }
 
 interface ProjectedAtom {
@@ -36,7 +37,8 @@ interface ProjectedAtom {
   fontSize: number;
   bold: boolean;
   italic: boolean;
-  hasEOL: boolean;
+  rtl: boolean;
+  spaceAfter?: boolean;
 }
 
 interface TextLine {
@@ -59,7 +61,7 @@ interface RawTextItem {
   width?: number;
   height?: number;
   fontName?: string;
-  hasEOL?: boolean;
+  dir?: string;
 }
 
 interface RawTextStyle {
@@ -87,11 +89,7 @@ function isCjkChar(ch: string): boolean {
 }
 
 function normalizeEdgeSignature(text: string): string {
-  return text
-    .replace(/\d+/g, "#")
-    .replace(/\s+/g, " ")
-    .trim()
-    .toLowerCase();
+  return text.replace(/\d+/g, "#").replace(/\s+/g, " ").trim().toLowerCase();
 }
 
 function isStandalonePageNumber(text: string): boolean {
@@ -106,69 +104,117 @@ function isStandalonePageNumber(text: string): boolean {
   );
 }
 
+// Work in the dominant baseline's coordinate system. /Rotate alone must
+// not turn horizontal lines into columns. Some scans already rotate the text matrix.
 function extractPageAtoms(
   items: RawTextItem[],
   styles: Record<string, RawTextStyle>,
   viewport: pdfjsLib.PageViewport,
-): ProjectedAtom[] {
+) {
+  const weights = [0, 0, 0, 0];
+  for (const { transform: tr, str } of items) {
+    if (!tr || !str?.trim()) continue;
+    if (!Number.isFinite(tr[0]) || !Number.isFinite(tr[1])) continue;
+    const quadrant =
+      (Math.round((Math.atan2(tr[1], tr[0]) * 2) / Math.PI) + 4) % 4;
+    weights[quadrant] += str.length;
+  }
+  const angle = weights.indexOf(Math.max(...weights)) * 90;
+  const vp =
+    (viewport.rotation ?? 0) === angle
+      ? viewport
+      : viewport.clone({ rotation: angle });
   const atoms: ProjectedAtom[] = [];
+  const seen = new Set<string>();
   for (const item of items) {
-    const str = item.str ?? "";
     const tr = item.transform;
-    if (!tr || tr.length < 6) {
-      if (item.hasEOL && atoms.length > 0) {
-        atoms[atoms.length - 1].hasEOL = true;
-      }
+    const raw = (item.str ?? "").replace(
+      /[\u0000-\u0008\u000b-\u001f\u200b\ufeff]/g,
+      "",
+    );
+    const str = raw.trim();
+    if (!str) {
+      if (raw && atoms.length) atoms[atoms.length - 1].spaceAfter = true;
       continue;
     }
-
-    // Project origin & baseline-end through viewport so 90°/180°/270° rotated PDFs stay upright!
-    const [vx, vy] = viewport.convertToViewportPoint(tr[4], tr[5]);
-    const fontScale = Math.hypot(tr[0], tr[1]) || Math.hypot(tr[2], tr[3]) || 12;
-    const rawH = Math.abs(item.height ?? 0) || fontScale;
-    const rawW = Math.abs(item.width ?? 0);
-
-    // Handle empty EOL items cleanly without losing line break signals
-    if (str.length === 0) {
-      if (item.hasEOL && atoms.length > 0) {
-        atoms[atoms.length - 1].hasEOL = true;
-      }
-      continue;
-    }
-
-    const fontMeta =
-      `${item.fontName ?? ""} ${styles[item.fontName ?? ""]?.fontFamily ?? ""}`.toLowerCase();
-    const bold =
-      fontMeta.includes("bold") ||
-      fontMeta.includes("black") ||
-      fontMeta.includes("heavy") ||
-      fontMeta.includes("semibold") ||
-      fontMeta.includes("demi");
-    const italic =
-      fontMeta.includes("italic") ||
-      fontMeta.includes("oblique") ||
-      fontMeta.includes("slant");
-
+    if (!tr || tr.length < 6 || !tr.every(Number.isFinite)) continue;
+    const [x, baseline] = vp.convertToViewportPoint(tr[4], tr[5]);
+    const scale = vp.userUnit || 1;
+    const height =
+      (Math.abs(item.height ?? 0) ||
+        Math.hypot(tr[2], tr[3]) ||
+        Math.hypot(tr[0], tr[1]) ||
+        12) * scale;
+    const width =
+      Math.abs(item.width ?? 0) * scale || str.length * height * 0.4;
+    if (![x, baseline, height, width].every(Number.isFinite)) continue;
+    const key = [Math.round(x), Math.round(baseline), str].join(":");
+    if (seen.has(key)) continue; // overprinted glyphs and duplicate hidden layers
+    seen.add(key);
+    const font =
+      (item.fontName ?? "") +
+      " " +
+      (styles[item.fontName ?? ""]?.fontFamily ?? "");
+    if (/^\s/.test(raw) && atoms.length)
+      atoms[atoms.length - 1].spaceAfter = true;
     atoms.push({
       str,
-      x: vx,
-      y: vy - rawH * 0.85,
-      width: Math.max(rawW, str.length * fontScale * 0.25),
-      height: Math.max(rawH, 4),
-      fontSize: Math.max(fontScale, 4),
-      bold,
-      italic,
-      hasEOL: Boolean(item.hasEOL),
+      x,
+      y: baseline - height * 0.85,
+      width,
+      height,
+      fontSize: height,
+      bold: /bold|black|heavy|demi/i.test(font),
+      italic: /italic|oblique|slant/i.test(font),
+      rtl: item.dir === "rtl",
+      spaceAfter: /\s$/.test(raw),
     });
   }
-  return atoms;
+  return { atoms, width: vp.width, height: vp.height };
+}
+
+function visualRows(atoms: ProjectedAtom[]) {
+  const rows: ProjectedAtom[][] = [];
+  for (const atom of [...atoms].sort((a, b) => a.y - b.y || a.x - b.x)) {
+    const row = rows.at(-1);
+    if (
+      row &&
+      Math.abs(atom.y - row[0].y) <= Math.max(row[0].height, atom.height) * 0.48
+    )
+      row.push(atom);
+    else rows.push([atom]);
+  }
+  for (const row of rows) row.sort((a, b) => a.x - b.x);
+  return rows;
+}
+
+// Compare complete marginal lines, never common individual words such as "the".
+function edgeKey(row: ProjectedAtom[], height: number) {
+  const rel = row[0].y / Math.max(height, 1);
+  if (rel >= 0.09 && rel <= 0.91) return null;
+  const text = row.map((a) => a.str).join(" ");
+  if (text.length > 100) return null;
+  return (rel < 0.09 ? "top:" : "bottom:") + normalizeEdgeSignature(text);
 }
 
 /**
  * Stage 1: Samples up to 12 pages across the PDF to establish the true character-weighted
  * body font size and detect recurring running headers / footers.
  */
-export async function analyzePdfDocumentProfile(
+const profiles = new WeakMap<
+  pdfjsLib.PDFDocumentProxy,
+  Promise<PdfReflowDocumentProfile>
+>();
+export function analyzePdfDocumentProfile(doc: pdfjsLib.PDFDocumentProxy) {
+  let profile = profiles.get(doc);
+  if (!profile) {
+    profile = sampleProfile(doc);
+    profiles.set(doc, profile);
+  }
+  return profile;
+}
+
+async function sampleProfile(
   doc: pdfjsLib.PDFDocumentProxy,
 ): Promise<PdfReflowDocumentProfile> {
   const numPages = doc.numPages;
@@ -177,7 +223,12 @@ export async function analyzePdfDocumentProfile(
   for (let i = 0; i < sampleCount; i++) {
     const p = Math.min(
       numPages,
-      Math.max(1, Math.round(1 + (i * Math.max(0, numPages - 1)) / Math.max(1, sampleCount - 1))),
+      Math.max(
+        1,
+        Math.round(
+          1 + (i * Math.max(0, numPages - 1)) / Math.max(1, sampleCount - 1),
+        ),
+      ),
     );
     samplePages.add(p);
   }
@@ -190,7 +241,7 @@ export async function analyzePdfDocumentProfile(
       const page = await doc.getPage(pageNum);
       const vp = page.getViewport({ scale: 1 });
       const tc = await page.getTextContent();
-      const atoms = extractPageAtoms(
+      const { atoms, height } = extractPageAtoms(
         tc.items as RawTextItem[],
         (tc.styles ?? {}) as Record<string, RawTextStyle>,
         vp,
@@ -201,15 +252,14 @@ export async function analyzePdfDocumentProfile(
         const trimmed = atom.str.trim();
         if (!trimmed) continue;
         const bucket = Math.round(atom.fontSize * 2) / 2;
-        fontHistogram.set(bucket, (fontHistogram.get(bucket) ?? 0) + trimmed.length);
-
-        const relY = atom.y / Math.max(vp.height, 1);
-        if (relY < 0.09 || relY > 0.91) {
-          const sig = normalizeEdgeSignature(trimmed);
-          if (sig.length >= 2 && sig.length <= 80) {
-            seenOnThisPage.add(sig);
-          }
-        }
+        fontHistogram.set(
+          bucket,
+          (fontHistogram.get(bucket) ?? 0) + trimmed.length,
+        );
+      }
+      for (const row of visualRows(atoms)) {
+        const sig = edgeKey(row, height);
+        if (sig && row.every((a) => a.fontSize <= 16)) seenOnThisPage.add(sig);
       }
       for (const sig of seenOnThisPage) {
         edgeCounts.set(sig, (edgeCounts.get(sig) ?? 0) + 1);
@@ -253,94 +303,118 @@ function splitColumnsXY(
   pageWidth: number,
   depth = 0,
 ): ProjectedAtom[][] {
-  if (atoms.length < 18 || depth >= 2 || pageWidth <= 100) {
-    return [atoms];
+  if (atoms.length < 4 || depth >= 3) return [atoms];
+  const rows = visualRows(atoms);
+  let min = Infinity,
+    max = -Infinity;
+  for (const atom of atoms) {
+    min = Math.min(min, atom.x);
+    max = Math.max(max, atom.x + atom.width);
   }
+  const span = max - min;
+  if (span < pageWidth * 0.35 || span <= 0) return [atoms];
 
-  const minX = Math.min(...atoms.map((a) => a.x));
-  const maxX = Math.max(...atoms.map((a) => a.x + a.width));
-  const spanW = maxX - minX;
-  if (spanW < pageWidth * 0.55) {
-    return [atoms];
-  }
-
-  // Build 120-bin horizontal occupancy profile across the inner 25%..75% band
-  const bins = 120;
-  const occ = new Uint16Array(bins);
-  for (const a of atoms) {
-    // Ignore wide spanning headers/titles (> 52% of span width) when searching for body gutters
-    if (a.width > spanW * 0.52) continue;
-    const b0 = Math.max(0, Math.min(bins - 1, Math.floor(((a.x - minX) / spanW) * bins)));
-    const b1 = Math.max(
-      b0,
-      Math.min(bins - 1, Math.floor(((a.x + a.width - minX) / spanW) * bins)),
-    );
-    for (let b = b0; b <= b1; b++) occ[b] += 1;
-  }
-
-  const searchStart = Math.floor(bins * 0.25);
-  const searchEnd = Math.ceil(bins * 0.75);
-  let bestRunStart = -1;
-  let bestRunLen = 0;
-  let curStart = -1;
-  let curLen = 0;
-
-  for (let b = searchStart; b <= searchEnd; b++) {
-    if (occ[b] === 0) {
-      if (curStart < 0) curStart = b;
-      curLen += 1;
-      if (curLen > bestRunLen) {
-        bestRunLen = curLen;
-        bestRunStart = curStart;
+  // Vote for persistent horizontal whitespace between aligned runs. A long
+  // line spanning the gutter separates sections instead of invalidating it.
+  const votes = new Uint32Array(120);
+  for (const row of rows) {
+    let right = min;
+    for (const a of row) {
+      if (
+        right > min &&
+        a.x - right >= Math.max(a.fontSize * 1.35, span * 0.026)
+      ) {
+        for (
+          let i = Math.ceil(((right - min) / span) * 120);
+          i < ((a.x - min) / span) * 120;
+          i++
+        )
+          votes[i]++;
       }
-    } else {
-      curStart = -1;
-      curLen = 0;
+      right = Math.max(right, a.x + a.width);
     }
   }
-
-  // Require a clear vertical gutter >= 3.5% of span width
-  if (bestRunLen < 4 || bestRunStart < 0) {
-    return [atoms];
+  let best = 0;
+  for (let i = 25; i < 96; i++) {
+    if (
+      votes[i] > votes[best] ||
+      (votes[i] === votes[best] && Math.abs(i - 60) < Math.abs(best - 60))
+    )
+      best = i;
   }
-
-  const gutterCenterX = minX + ((bestRunStart + bestRunLen * 0.5) / bins) * spanW;
-  const fullWidthTop: ProjectedAtom[] = [];
-  const leftCol: ProjectedAtom[] = [];
-  const rightCol: ProjectedAtom[] = [];
-  const fullWidthBottom: ProjectedAtom[] = [];
-
-  // Separate spanning full-width titles/captions from column body items
-  const colYs = atoms
-    .filter((a) => a.width <= spanW * 0.52)
-    .map((a) => a.y);
-  const colMidY =
-    colYs.length > 0
-      ? (Math.min(...colYs) + Math.max(...colYs)) * 0.5
-      : Number.POSITIVE_INFINITY;
-
-  for (const a of atoms) {
-    const spansGutter = a.x < gutterCenterX - 6 && a.x + a.width > gutterCenterX + 6;
-    if (spansGutter) {
-      if (a.y <= colMidY) fullWidthTop.push(a);
-      else fullWidthBottom.push(a);
-    } else if (a.x + a.width * 0.5 < gutterCenterX) {
-      leftCol.push(a);
-    } else {
-      rightCol.push(a);
+  if (votes[best] < 2) {
+    // Staggered baselines may never share a row. Look for an empty vertical
+    // strip with overlapping text blocks on both sides.
+    const occupied = new Uint8Array(120);
+    for (const a of atoms) {
+      if (a.width > span * 0.55) continue;
+      occupied.fill(
+        1,
+        Math.floor(((a.x - min) / span) * 120),
+        Math.ceil(((a.x + a.width - min) / span) * 120),
+      );
     }
+    let longest = 3;
+    best = 0;
+    for (let i = 25; i < 96; i++) {
+      if (occupied[i]) continue;
+      const start = i;
+      while (i < 96 && !occupied[i]) i++;
+      if (i - start > longest) {
+        longest = i - start;
+        best = (i + start) / 2;
+      }
+    }
+    if (!best) return [atoms];
   }
-
-  if (leftCol.length < 6 || rightCol.length < 6) {
-    return [atoms];
-  }
-
+  const cut = min + (span * best) / 120;
   const result: ProjectedAtom[][] = [];
-  if (fullWidthTop.length > 0) result.push(fullWidthTop);
-  result.push(...splitColumnsXY(leftCol, gutterCenterX - minX, depth + 1));
-  result.push(...splitColumnsXY(rightCol, maxX - gutterCenterX, depth + 1));
-  if (fullWidthBottom.length > 0) result.push(fullWidthBottom);
-  return result;
+  let left: ProjectedAtom[] = [],
+    right: ProjectedAtom[] = [],
+    spanning: ProjectedAtom[] = [];
+  let split = false;
+  const flush = () => {
+    if (!left.length && !right.length) return;
+    if (
+      left.length >= 2 &&
+      right.length >= 2 &&
+      Math.min(left.at(-1)!.y, right.at(-1)!.y) >
+        Math.max(left[0].y, right[0].y)
+    ) {
+      const rtl =
+        [...left, ...right].filter((a) => a.rtl).length >
+        (left.length + right.length) / 2;
+      const a = splitColumnsXY(left, cut - min, depth + 1);
+      const b = splitColumnsXY(right, max - cut, depth + 1);
+      result.push(...(rtl ? b : a), ...(rtl ? a : b));
+      split = true;
+    } else result.push([...left, ...right]);
+    left = [];
+    right = [];
+  };
+  for (const row of rows) {
+    const l = row.filter((a) => a.x < cut);
+    const r = row.slice(l.length);
+    const last = l.at(-1);
+    if (
+      last &&
+      (last.x + last.width > cut ||
+        (r.length && r[0].x - last.x - last.width < last.height))
+    ) {
+      flush();
+      for (const atom of row) spanning.push(atom);
+    } else {
+      if (spanning.length) {
+        result.push(spanning);
+        spanning = [];
+      }
+      for (const atom of l) left.push(atom);
+      for (const atom of r) right.push(atom);
+    }
+  }
+  flush();
+  if (spanning.length) result.push(spanning);
+  return split ? result : [atoms];
 }
 
 /**
@@ -349,28 +423,20 @@ function splitColumnsXY(
  */
 function buildColumnLines(atoms: ProjectedAtom[]): TextLine[] {
   if (atoms.length === 0) return [];
-  const sorted = [...atoms].sort((a, b) => a.y - b.y || a.x - b.x);
-
-  const rawRows: ProjectedAtom[][] = [];
-  for (const atom of sorted) {
-    const prevRow = rawRows[rawRows.length - 1];
-    if (prevRow) {
-      const refY = prevRow[0].y;
-      const tol = Math.max(prevRow[0].height, atom.height) * 0.48;
-      if (Math.abs(atom.y - refY) <= tol) {
-        prevRow.push(atom);
-        continue;
-      }
-    }
-    rawRows.push([atom]);
+  const rawRows = visualRows(atoms);
+  let colLeft = Infinity,
+    colRight = -Infinity;
+  for (const a of atoms) {
+    colLeft = Math.min(colLeft, a.x);
+    colRight = Math.max(colRight, a.x + a.width);
   }
-
-  const colLeft = Math.min(...atoms.map((a) => a.x));
-  const colRight = Math.max(...atoms.map((a) => a.x + a.width));
   const lines: TextLine[] = [];
 
   for (const row of rawRows) {
-    row.sort((a, b) => a.x - b.x);
+    const x = row[0].x;
+    const right = row.reduce((max, a) => Math.max(max, a.x + a.width), x);
+    const rtl = row.filter((a) => a.rtl).length > row.length / 2;
+    if (rtl) row.reverse();
     let plain = "";
     let html = "";
     let weightedFont = 0;
@@ -384,14 +450,16 @@ function buildColumnLines(atoms: ProjectedAtom[]): TextLine[] {
       const a = row[i];
       const text = a.str;
       if (i > 0) {
-        const gap = a.x - prevEnd;
+        const gap = rtl ? prevEnd - a.x - a.width : a.x - prevEnd;
         const avgCharW = a.fontSize * 0.45;
         const firstCh = text.trimStart().charAt(0);
         const bothCjk = isCjkChar(prevChar) && isCjkChar(firstCh);
         const needsSpace =
           !plain.endsWith(" ") &&
           !text.startsWith(" ") &&
-          ((!bothCjk && gap > avgCharW * 0.32) || (bothCjk && gap > a.fontSize * 0.9));
+          (row[i - 1].spaceAfter ||
+            (!bothCjk && gap > avgCharW * 0.32) ||
+            (bothCjk && gap > a.fontSize * 0.9));
         if (needsSpace) {
           plain += " ";
           html += " ";
@@ -412,7 +480,7 @@ function buildColumnLines(atoms: ProjectedAtom[]): TextLine[] {
 
       plain += text;
       html += piece;
-      prevEnd = Math.max(prevEnd, a.x + a.width);
+      prevEnd = rtl ? a.x : Math.max(prevEnd, a.x + a.width);
       const lastNonWs = text.trimEnd();
       if (lastNonWs.length > 0) {
         prevChar = lastNonWs.charAt(lastNonWs.length - 1);
@@ -422,12 +490,13 @@ function buildColumnLines(atoms: ProjectedAtom[]): TextLine[] {
     const cleanPlain = plain.replace(/[ \t]+/g, " ").trim();
     if (!cleanPlain) continue;
 
-    const avgFont = totalChars > 0 ? weightedFont / totalChars : row[0].fontSize;
+    const avgFont =
+      totalChars > 0 ? weightedFont / totalChars : row[0].fontSize;
     lines.push({
-      x: row[0].x,
-      right: Math.max(...row.map((a) => a.x + a.width)),
+      x,
+      right,
       y: row[0].y,
-      height: Math.max(...row.map((a) => a.height)),
+      height: row.reduce((max, a) => Math.max(max, a.height), 0),
       fontSize: avgFont,
       boldRatio: totalChars > 0 ? boldChars / totalChars : 0,
       italicRatio: totalChars > 0 ? italicChars / totalChars : 0,
@@ -459,7 +528,9 @@ function classifyHeadingLevel(
   return null;
 }
 
-function detectListPrefix(text: string): { kind: "ul" | "ol"; restOffset: number } | null {
+function detectListPrefix(
+  text: string,
+): { kind: "ul" | "ol"; restOffset: number } | null {
   const ulMatch = text.match(/^([•●▪◦‣–—*-])\s+/);
   if (ulMatch) {
     return { kind: "ul", restOffset: ulMatch[0].length };
@@ -471,11 +542,19 @@ function detectListPrefix(text: string): { kind: "ul" | "ol"; restOffset: number
   return null;
 }
 
-function joinWithDeHyphenation(prevHtml: string, prevPlain: string, nextHtml: string, nextPlain: string): { html: string; plain: string } {
+function joinWithDeHyphenation(
+  prevHtml: string,
+  prevPlain: string,
+  nextHtml: string,
+  nextPlain: string,
+): { html: string; plain: string } {
   const endsSoftHyphen =
-    /[a-zA-Z]-$/.test(prevPlain) && /^[a-z]/.test(nextPlain);
+    /\p{L}[-\u00ad]$/u.test(prevPlain) && /^\p{Ll}/u.test(nextPlain);
   if (endsSoftHyphen) {
-    const trimmedPrevHtml = prevHtml.replace(/-(<\/(?:strong|em)>)*$/, "$1");
+    const trimmedPrevHtml = prevHtml.replace(
+      /[-\u00ad]((?:<\/(?:strong|em)>)*)$/,
+      "$1",
+    );
     return {
       html: `${trimmedPrevHtml}${nextHtml}`,
       plain: `${prevPlain.slice(0, -1)}${nextPlain}`,
@@ -507,7 +586,10 @@ function synthesizeLinesToHtml(
   }
   gaps.sort((a, b) => a - b);
   const medianGap = gaps.length > 0 ? gaps[Math.floor(gaps.length / 2)] : 4;
-  const paraGapThreshold = Math.max(medianGap * 1.45, profile.bodyFontSize * 0.65);
+  const paraGapThreshold = Math.max(
+    medianGap * 1.45,
+    profile.bodyFontSize * 0.65,
+  );
 
   const blocks: string[] = [];
   const plainParts: string[] = [];
@@ -558,7 +640,12 @@ function synthesizeLinesToHtml(
       if (curPlain && curKind === hTag && i > 0) {
         const gap = line.y - (lines[i - 1].y + lines[i - 1].height);
         if (gap <= line.height * 0.9) {
-          const joined = joinWithDeHyphenation(curHtml, curPlain, line.html, line.text);
+          const joined = joinWithDeHyphenation(
+            curHtml,
+            curPlain,
+            line.html,
+            line.text,
+          );
           curHtml = joined.html;
           curPlain = joined.plain;
           continue;
@@ -594,7 +681,12 @@ function synthesizeLinesToHtml(
         curKind === "h2" ||
         curKind === "h3" ||
         gap > paraGapThreshold ||
-        firstLineIndent > line.fontSize * 1.15 ||
+        (curKind === "p" &&
+          firstLineIndent > line.fontSize * 1.15 &&
+          line.x - prev.x > line.fontSize * 0.8) ||
+        ((curKind === "ul" || curKind === "ol") &&
+          firstLineIndent < line.fontSize * 0.5 &&
+          prevTerminal) ||
         (prevFillRatio < 0.8 && prevTerminal);
 
       if (shouldBreak) {
@@ -603,7 +695,12 @@ function synthesizeLinesToHtml(
         curHtml = line.html;
         curPlain = line.text;
       } else {
-        const joined = joinWithDeHyphenation(curHtml, curPlain, line.html, line.text);
+        const joined = joinWithDeHyphenation(
+          curHtml,
+          curPlain,
+          line.html,
+          line.text,
+        );
         curHtml = joined.html;
         curPlain = joined.plain;
       }
@@ -623,14 +720,136 @@ function synthesizeLinesToHtml(
   };
 }
 
+// Preserve numeric tables row by row. A normal newspaper column must not
+// become a table merely because adjacent lines happen to share a baseline.
+function tableCells(row: ProjectedAtom[]) {
+  const cells: ProjectedAtom[][] = [];
+  for (const atom of row) {
+    const last = cells.at(-1)?.at(-1);
+    if (!last || atom.x - last.x - last.width > atom.fontSize * 1.5)
+      cells.push([]);
+    cells[cells.length - 1].push(atom);
+  }
+  return cells;
+}
+function reconstruct(
+  atoms: ProjectedAtom[],
+  width: number,
+  profile: PdfReflowDocumentProfile,
+) {
+  const blocks: { html: string; plain: string }[] = [];
+  const rows = visualRows(atoms);
+  const cells = rows.map(tableCells);
+  let start = 0;
+  const proseUntil = (end: number) => {
+    if (end <= start) return;
+    for (const col of splitColumnsXY(rows.slice(start, end).flat(), width)) {
+      blocks.push(synthesizeLinesToHtml(buildColumnLines(col), profile));
+    }
+  };
+  for (let i = 0; i < cells.length; ) {
+    const header = cells[i];
+    if (header.length < 3 || header.length > 8) {
+      i++;
+      continue;
+    }
+    let end = i + 1;
+    let numericRows = 0;
+    while (
+      end < cells.length &&
+      cells[end].length === header.length &&
+      rows[end][0].y - rows[end - 1][0].y < rows[end][0].height * 3 &&
+      cells[end].every(
+        ([first], k) => Math.abs(first.x - header[k][0].x) < first.height * 2.5,
+      )
+    ) {
+      if (
+        cells[end].filter((cell) => cell.some((a) => /\d/.test(a.str)))
+          .length >= 2
+      )
+        numericRows++;
+      end++;
+    }
+    if (numericRows < 2 || numericRows < (end - i - 1) * 0.7) {
+      i = end;
+      continue;
+    }
+    proseUntil(i);
+    const table = cells
+      .slice(i, end)
+      .map((row) => row.map((cell) => cell.map((a) => a.str).join(" ")));
+    blocks.push({
+      html:
+        "<table><tbody>" +
+        table
+          .map(
+            (row) =>
+              "<tr>" +
+              row
+                .map((value) => "<td>" + escapeHtml(value) + "</td>")
+                .join("") +
+              "</tr>",
+          )
+          .join("") +
+        "</tbody></table>",
+      plain: table.map((row) => row.join("\t")).join("\n"),
+    });
+    i = end;
+    start = end;
+  }
+  proseUntil(rows.length);
+  return {
+    html: blocks
+      .map((b) => b.html)
+      .filter(Boolean)
+      .join("\n"),
+    plain: blocks
+      .map((b) => b.plain)
+      .filter(Boolean)
+      .join("\n\n"),
+  };
+}
+
 /** Converts a cached offline `OcrPageResult` into clean reflowable HTML paragraphs. */
 export function buildReflowHtmlFromOcr(ocr: OcrPageResult): {
   html: string;
   plain: string;
 } {
   const raw = ocr.plainText.trim();
+  const valid = (ocr.lines ?? []).filter(
+    (l) => l.text.trim() && l.w > 0 && l.h > 0,
+  );
+  if (
+    valid.length >= 2 &&
+    valid.length === ocr.lines.length &&
+    ocr.width > 0 &&
+    ocr.height > 0
+  ) {
+    const atoms = valid.map((l) => ({
+      str: l.text.trim(),
+      x: l.x * ocr.width,
+      y: l.y * ocr.height,
+      width: l.w * ocr.width,
+      height: l.h * ocr.height,
+      fontSize: l.h * ocr.height,
+      bold: false,
+      italic: false,
+      rtl: false,
+    }));
+    const heights = atoms.map((a) => a.height).sort((a, b) => a - b);
+    const bodyFontSize = heights[Math.floor(heights.length / 2)];
+    return reconstruct(atoms, ocr.width, {
+      bodyFontSize,
+      h1Threshold: bodyFontSize * 1.75,
+      h2Threshold: bodyFontSize * 1.45,
+      h3Threshold: bodyFontSize * 1.2,
+      repeatedEdgeSignatures: new Set(),
+    });
+  }
   if (!raw) return { html: "", plain: "" };
   const paragraphs = raw
+    .replace(/\r\n?/g, "\n")
+    .replace(/(\p{L})[-\u00ad]\n(?=\p{Ll})/gu, "$1")
     .split(/\n{2,}/)
     .map((p) => p.replace(/\n/g, " ").replace(/\s+/g, " ").trim())
     .filter(Boolean);
@@ -651,68 +870,81 @@ export async function reflowPdfPage(
   pageIndex: number,
   profile: PdfReflowDocumentProfile,
   cachedOcr?: OcrPageResult | null,
+  source: "auto" | "image" | "digital" = "auto",
 ): Promise<PdfReflowPageResult> {
-  const page = await doc.getPage(pageIndex + 1);
-  const viewport = page.getViewport({ scale: 1 });
-  const textContent = await page.getTextContent();
-
-  const allAtoms = extractPageAtoms(
-    textContent.items as RawTextItem[],
-    (textContent.styles ?? {}) as Record<string, RawTextStyle>,
-    viewport,
-  );
-
-  // Strip running headers/footers & standalone page numbers in top/bottom 9% margin
-  const filteredAtoms = allAtoms.filter((atom) => {
-    const trimmed = atom.str.trim();
-    if (!trimmed) return false;
-    const relY = atom.y / Math.max(viewport.height, 1);
-    if (relY < 0.09 || relY > 0.91) {
-      if (isStandalonePageNumber(trimmed)) return false;
-      const sig = normalizeEdgeSignature(trimmed);
-      if (profile.repeatedEdgeSignatures.has(sig)) return false;
+  const atoms: ProjectedAtom[] = [];
+  let width = 1;
+  try {
+    const page = await doc.getPage(pageIndex + 1);
+    const viewport = page.getViewport({ scale: 1 });
+    const content = await page.getTextContent();
+    const projected = extractPageAtoms(
+      content.items as RawTextItem[],
+      content.styles,
+      viewport,
+    );
+    width = projected.width;
+    for (const row of visualRows(projected.atoms)) {
+      const sig = edgeKey(row, projected.height);
+      if (
+        sig &&
+        (profile.repeatedEdgeSignatures.has(sig) ||
+          isStandalonePageNumber(row.map((a) => a.str).join(" ")))
+      )
+        continue;
+      for (const atom of row) atoms.push(atom);
     }
-    return true;
-  });
-
-  const nonWsChars = filteredAtoms.reduce(
-    (sum, a) => sum + a.str.replace(/\s+/g, "").length,
-    0,
-  );
-  const isScannedLikely = nonWsChars < 24;
-
-  if (isScannedLikely && cachedOcr && cachedOcr.plainText.trim().length > 0) {
-    const fromOcr = buildReflowHtmlFromOcr(cachedOcr);
-    return {
-      pageIndex,
-      html: fromOcr.html,
-      plainText: fromOcr.plain,
-      charCount: fromOcr.plain.length,
-      isScannedLikely: true,
-      usedOcr: true,
-    };
+  } catch {
+    // A broken text stream can still render to an image or have a saved scan.
   }
-
-  const columns = splitColumnsXY(filteredAtoms, viewport.width);
-  const htmlChunks: string[] = [];
-  const plainChunks: string[] = [];
-
-  for (const colAtoms of columns) {
-    const lines = buildColumnLines(colAtoms);
-    const { html, plain } = synthesizeLinesToHtml(lines, profile);
-    if (html) htmlChunks.push(html);
-    if (plain) plainChunks.push(plain);
-  }
-
-  const combinedHtml = htmlChunks.join("\n");
-  const combinedPlain = plainChunks.join("\n\n");
-
-  return {
+  const text = atoms
+    .map((a) => a.str)
+    .join("")
+    .replace(/\s/g, "");
+  const bad = text.match(/[\uFFFD\p{Co}]|\(cid:\d+\)/gu)?.length ?? 0;
+  const broken =
+    bad >= Math.max(2, text.length * 0.06) ||
+    (text.length > 12 && !/[\p{L}\p{N}]/u.test(text));
+  const isScannedLikely =
+    broken ||
+    text.length === 0 ||
+    (text.length < 24 &&
+      (atoms.length === 0 ||
+        atoms.every((a) => a.fontSize < profile.h2Threshold)));
+  const { html, plain } = reconstruct(atoms, width, profile);
+  const digital = {
     pageIndex,
-    html: combinedHtml,
-    plainText: combinedPlain,
-    charCount: combinedPlain.replace(/\s+/g, "").length,
+    html,
+    plainText: plain,
+    charCount: plain.replace(/\s/g, "").length,
     isScannedLikely,
     usedOcr: false,
+    needsRecognition: broken || !plain.trim(),
+  };
+  return cachedOcr ? selectPdfText(digital, cachedOcr, source) : digital;
+}
+
+/** Keep native text unless the scan recovers substantially more content or the reader chooses it. */
+export function selectPdfText(
+  digital: PdfReflowPageResult,
+  scan: OcrPageResult,
+  source: "auto" | "digital" | "image",
+) {
+  if (source === "digital" || !scan.plainText.trim()) return digital;
+  const count = scan.plainText.replace(/\s/g, "").length;
+  if (
+    source === "auto" &&
+    !digital.needsRecognition &&
+    count <= digital.charCount * (digital.isScannedLikely ? 1 : 1.75)
+  )
+    return digital;
+  const { html, plain } = buildReflowHtmlFromOcr(scan);
+  return {
+    ...digital,
+    html,
+    plainText: plain,
+    charCount: plain.replace(/\s/g, "").length,
+    usedOcr: true,
+    needsRecognition: false,
   };
 }

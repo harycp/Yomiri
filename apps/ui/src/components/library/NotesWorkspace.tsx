@@ -1,3 +1,4 @@
+import { tr } from "../../lib/i18n";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   BookOpen,
@@ -79,7 +80,7 @@ function formatNoteAsMarkdown(note: Note, book?: Book): string {
     lines.push("");
   }
   const meta = [
-    book?.title ?? "Buku",
+    book?.title ?? tr("Buku"),
     note.chapter_title || undefined,
     `${note.percentage.toFixed(1)}%`,
   ].filter(Boolean);
@@ -211,19 +212,19 @@ export function NotesWorkspace({
 
   const handleSaveNote = async (updated: Note) => {
     await upsertNote(updated);
-    onStatus("Catatan berhasil diperbarui.");
+    onStatus(tr("Catatan berhasil diperbarui."));
     await loadData();
   };
 
   const handleDeleteNote = async (noteId: string) => {
     await deleteNote(noteId);
-    onStatus("Catatan dihapus.");
+    onStatus(tr("Catatan dihapus."));
     await loadData();
   };
 
   const handleDeleteBookmark = async (bookmarkId: string) => {
     await deleteBookmark(bookmarkId);
-    onStatus("Bookmark dihapus.");
+    onStatus(tr("Bookmark dihapus."));
     await loadData();
   };
 
@@ -236,7 +237,11 @@ export function NotesWorkspace({
     setExportOpen(false);
     if (count !== null) {
       onStatus(
-        `${count} catatan diekspor sebagai ${bundleZip ? "ZIP" : exportFormat.toUpperCase()}.`,
+        tr(
+          "{0} catatan diekspor sebagai {1}.",
+          count,
+          bundleZip ? "ZIP" : exportFormat.toUpperCase(),
+        ),
       );
     }
   };
@@ -245,7 +250,11 @@ export function NotesWorkspace({
     const report = await pickAndImportAnnotations();
     if (!report) return;
     onStatus(
-      `Impor selesai: ${report.imported_notes} catatan masuk, ${report.skipped_duplicates} duplikat dilewati.`,
+      tr(
+        "Impor selesai: {0} catatan masuk, {1} duplikat dilewati.",
+        report.imported_notes,
+        report.skipped_duplicates,
+      ),
     );
     await loadData();
   };
@@ -258,7 +267,7 @@ export function NotesWorkspace({
 
   return (
     <div className="flex h-full min-h-0 flex-1 overflow-hidden">
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+      <div className="hr-list-workspace flex min-w-0 flex-1 flex-col overflow-hidden">
         {/* Clean Top Header */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 px-4 pt-3 pb-2.5 sm:gap-3 sm:px-7 sm:pt-5 sm:pb-3">
           <div className="hr-segment flex-wrap">
@@ -266,22 +275,22 @@ export function NotesWorkspace({
               [
                 {
                   id: "all",
-                  label: `Semua (${allMatchingNotes.length})`,
+                  label: tr("Semua ({0})", allMatchingNotes.length),
                   icon: <Highlighter className="h-3.5 w-3.5" />,
                 },
                 {
                   id: "notes",
-                  label: `Catatan (${notesWithContent.length})`,
+                  label: tr("Catatan ({0})", notesWithContent.length),
                   icon: <MessageSquare className="h-3.5 w-3.5" />,
                 },
                 {
                   id: "highlights",
-                  label: `Sorotan (${highlightsOnly.length})`,
+                  label: tr("Sorotan ({0})", highlightsOnly.length),
                   icon: <Highlighter className="h-3.5 w-3.5" />,
                 },
                 {
                   id: "bookmarks",
-                  label: `Bookmark (${filteredBookmarks.length})`,
+                  label: tr("Bookmark ({0})", filteredBookmarks.length),
                   icon: <BookmarkIcon className="h-3.5 w-3.5" />,
                 },
               ] as { id: HubTab; label: string; icon: React.ReactNode }[]
@@ -306,13 +315,17 @@ export function NotesWorkspace({
                 void syncObsidianNow(selectedBookId || null)
                   .then((rep) =>
                     onStatus(
-                      `Disimpan ke folder catatan: ${rep.files_written} berkas (${rep.notes_exported} catatan).`,
+                      tr(
+                        "Disimpan ke folder catatan: {0} berkas ({1} catatan).",
+                        rep.files_written,
+                        rep.notes_exported,
+                      ),
                     ),
                   )
                   .catch((err) => onStatus(String(err)));
               }}
               className="hr-pill-btn"
-              title="Simpan catatan ke folder catatan lokal (Obsidian)"
+              title={tr("Simpan catatan ke folder catatan lokal (Obsidian)")}
             >
               <FolderSync className="h-3.5 w-3.5" />
               <span>Obsidian</span>
@@ -323,16 +336,21 @@ export function NotesWorkspace({
                 void exportNotesToAnki(selectedBookId || null, null)
                   .then((rep) =>
                     onStatus(
-                      `Terkirim ke Anki (${rep.deck_name}): ${rep.added} kartu baru, ${rep.skipped_duplicates} sudah ada.`,
+                      tr(
+                        "Terkirim ke Anki ({0}): {1} kartu baru, {2} sudah ada.",
+                        rep.deck_name,
+                        rep.added,
+                        rep.skipped_duplicates,
+                      ),
                     ),
                   )
                   .catch((err) => onStatus(String(err)));
               }}
               className="hr-pill-btn"
-              title="Kirim catatan ke aplikasi Anki lokal"
+              title={tr("Kirim catatan ke aplikasi Anki lokal")}
             >
               <Layers className="h-3.5 w-3.5" />
-              <span>Anki</span>
+              <span>{tr("Anki")}</span>
             </button>
             <button
               type="button"
@@ -341,7 +359,7 @@ export function NotesWorkspace({
               style={{ color: "var(--hr-text)" }}
             >
               <Upload className="h-3.5 w-3.5" />
-              <span>Impor</span>
+              <span>{tr("Impor catatan")}</span>
             </button>
             <button
               type="button"
@@ -349,7 +367,7 @@ export function NotesWorkspace({
               className="hr-btn-primary-sm"
             >
               <Download className="h-3.5 w-3.5" />
-              <span>Ekspor</span>
+              <span>{tr("Ekspor")}</span>
             </button>
           </div>
         </div>
@@ -362,7 +380,7 @@ export function NotesWorkspace({
                 className="text-xs font-medium"
                 style={{ color: "var(--hr-text-muted)" }}
               >
-                Format ekspor
+                {tr("Format ekspor")}
               </span>
               <div className="hr-segment">
                 {(["md", "pdf", "html", "json", "csv", "txt"] as const).map(
@@ -385,14 +403,14 @@ export function NotesWorkspace({
                     type="button"
                     role="switch"
                     aria-checked={bundleZip}
-                    aria-label="Satukan ZIP per buku"
+                    aria-label={tr("Satukan ZIP per buku")}
                     onClick={() => setBundleZip((v) => !v)}
                     className="hr-switch"
                   >
                     <span className="hr-switch-thumb" />
                   </button>
                   <span style={{ color: "var(--hr-text-muted)" }}>
-                    Satukan ZIP per buku
+                    {tr("Satukan ZIP per buku")}
                   </span>
                 </div>
               )}
@@ -402,7 +420,7 @@ export function NotesWorkspace({
               onClick={() => void handleExport()}
               className="hr-btn-primary-sm"
             >
-              Simpan Sekarang
+              {tr("Simpan Sekarang")}
             </button>
           </div>
         )}
@@ -420,7 +438,7 @@ export function NotesWorkspace({
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Cari kutipan, catatan, atau bab…"
+              placeholder={tr("Cari kutipan, catatan, atau bab…")}
               className="w-full bg-transparent text-[13px] outline-none placeholder:text-[var(--hr-text-faint)]"
               style={{ color: "var(--hr-text)" }}
             />
@@ -431,7 +449,7 @@ export function NotesWorkspace({
             onChange={(e) => setSelectedBookId(e.target.value)}
             className="hr-select h-9 max-w-56 rounded-full px-3.5 text-xs"
           >
-            <option value="">Semua Buku ({books.length})</option>
+            <option value="">{tr("Semua Buku ({0})", books.length)}</option>
             {books.map((b) => (
               <option key={b.id} value={b.id}>
                 {b.title}
@@ -448,11 +466,11 @@ export function NotesWorkspace({
                 }
                 className="hr-select h-9 rounded-full px-3.5 text-xs"
               >
-                <option value="">Semua Gaya</option>
-                <option value="background">Sorotan</option>
-                <option value="underline">Garis Bawah</option>
-                <option value="wavy">Gelombang</option>
-                <option value="strikethrough">Coret</option>
+                <option value="">{tr("Semua Gaya")}</option>
+                <option value="background">{tr("Sorotan")}</option>
+                <option value="underline">{tr("Garis Bawah")}</option>
+                <option value="wavy">{tr("Gelombang")}</option>
+                <option value="strikethrough">{tr("Coret")}</option>
               </select>
 
               <select
@@ -464,10 +482,12 @@ export function NotesWorkspace({
                 }
                 className="hr-select h-9 rounded-full px-3.5 text-xs"
               >
-                <option value="date_desc">Terbaru</option>
-                <option value="date_asc">Terlama</option>
-                <option value="progress_asc">Bab (Awal → Akhir)</option>
-                <option value="progress_desc">Bab (Akhir → Awal)</option>
+                <option value="date_desc">{tr("Terbaru")}</option>
+                <option value="date_asc">{tr("Terlama")}</option>
+                <option value="progress_asc">{tr("Bab (Awal → Akhir)")}</option>
+                <option value="progress_desc">
+                  {tr("Bab (Akhir → Awal)")}
+                </option>
               </select>
             </>
           )}
@@ -489,7 +509,7 @@ export function NotesWorkspace({
                     <button
                       key={hex}
                       type="button"
-                      title={`Filter warna ${hex}`}
+                      title={tr("Filter warna {0}", hex)}
                       onClick={() => setSelectedColor(active ? "" : hex)}
                       className="h-4 w-4 rounded-full transition-transform hover:scale-110"
                       style={{
@@ -550,13 +570,13 @@ export function NotesWorkspace({
         )}
 
         {/* Content List / Grid */}
-        <div className="flex-1 overflow-y-auto px-4 pt-1 pb-6 sm:px-7 sm:pb-8">
+        <div className="hr-list-content flex-1 overflow-y-auto px-4 pt-1 pb-6 sm:px-7 sm:pb-8">
           {loading ? (
             <div
               className="py-14 text-center text-xs"
               style={{ color: "var(--hr-text-muted)" }}
             >
-              Memuat catatan…
+              {tr("Memuat catatan…")}
             </div>
           ) : tab === "bookmarks" ? (
             filteredBookmarks.length === 0 ? (
@@ -564,7 +584,7 @@ export function NotesWorkspace({
                 className="py-16 text-center text-sm"
                 style={{ color: "var(--hr-text-faint)" }}
               >
-                Belum ada bookmark yang tersimpan.
+                {tr("Belum ada bookmark yang tersimpan.")}
               </div>
             ) : (
               <div className="mx-auto flex max-w-4xl flex-col gap-2.5">
@@ -589,7 +609,7 @@ export function NotesWorkspace({
                           className="mt-1 truncate text-xs tabular-nums"
                           style={{ color: "var(--hr-text-muted)" }}
                         >
-                          {book?.title ?? "Buku"} • {bm.chapter_title} •{" "}
+                          {book?.title ?? tr("Buku")} • {bm.chapter_title} •{" "}
                           {bm.percentage.toFixed(1)}%
                         </div>
                       </div>
@@ -610,12 +630,12 @@ export function NotesWorkspace({
                           }}
                         >
                           <ExternalLink className="h-3.5 w-3.5" />
-                          <span>Buka</span>
+                          <span>{tr("Buka")}</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => void handleDeleteBookmark(bm.id)}
-                          title="Hapus bookmark"
+                          title={tr("Hapus bookmark")}
                           className="hr-icon-btn"
                           style={{ color: "var(--hr-red)" }}
                         >
@@ -632,7 +652,9 @@ export function NotesWorkspace({
               className="py-16 text-center text-sm"
               style={{ color: "var(--hr-text-faint)" }}
             >
-              Belum ada sorotan atau catatan yang cocok dengan filter ini.
+              {tr(
+                "Belum ada sorotan atau catatan yang cocok dengan filter ini.",
+              )}
             </div>
           ) : (
             <div className="mx-auto grid max-w-5xl grid-cols-1 gap-4 md:grid-cols-2">
@@ -660,7 +682,7 @@ export function NotesWorkspace({
                             style={{ color: "var(--hr-text-muted)" }}
                           />
                           <span className="truncate">
-                            {book?.title ?? "Buku"}
+                            {book?.title ?? tr("Buku")}
                           </span>
                         </span>
                         <span
@@ -725,9 +747,9 @@ export function NotesWorkspace({
                             void navigator.clipboard.writeText(
                               formatNoteAsMarkdown(note, book),
                             );
-                            onStatus("Catatan disalin.");
+                            onStatus(tr("Catatan disalin."));
                           }}
-                          title="Salin catatan"
+                          title={tr("Salin catatan")}
                           className="hr-icon-btn"
                           style={{ width: 28, height: 28 }}
                         >
@@ -747,14 +769,14 @@ export function NotesWorkspace({
                             setQuoteCard({
                               quote: note.quote_text,
                               noteContent: note.note_content,
-                              bookTitle: book?.title ?? "Buku",
+                              bookTitle: book?.title ?? tr("Buku"),
                               bookAuthor: book?.author ?? "",
                               chapterTitle: note.chapter_title,
                               percentage: note.percentage,
                               coverUrl: resolveCoverUrl(book),
                             })
                           }
-                          title="Kartu Kutipan"
+                          title={tr("Kartu Kutipan")}
                           className="hr-icon-btn"
                           style={{ width: 28, height: 28 }}
                         >
@@ -768,7 +790,7 @@ export function NotesWorkspace({
                               noteId: note.id,
                             })
                           }
-                          title="Buka di Buku"
+                          title={tr("Buka di Buku")}
                           className="hr-pill-btn h-7 px-2.5 text-[11px]"
                           style={{
                             backgroundColor: "var(--hr-bg)",
@@ -776,7 +798,7 @@ export function NotesWorkspace({
                           }}
                         >
                           <ExternalLink className="h-3 w-3" />
-                          <span>Buka</span>
+                          <span>{tr("Buka")}</span>
                         </button>
                       </div>
                     </div>
@@ -801,7 +823,7 @@ export function NotesWorkspace({
             setQuoteCard({
               quote: n.quote_text,
               noteContent: n.note_content,
-              bookTitle: book?.title ?? "Buku",
+              bookTitle: book?.title ?? tr("Buku"),
               bookAuthor: book?.author ?? "",
               chapterTitle: n.chapter_title,
               percentage: n.percentage,

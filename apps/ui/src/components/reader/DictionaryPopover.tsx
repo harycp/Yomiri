@@ -1,3 +1,4 @@
+import { tr } from "../../lib/i18n";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   BookMarked,
@@ -99,9 +100,9 @@ export function DictionaryPopover({
         chapterTitle: chapterTitle || null,
       });
       setSaved(true);
-      onStatus?.(`"${query.trim()}" disimpan ke Kosakata.`);
+      onStatus?.(tr('"{0}" disimpan ke Kosakata.', query.trim()));
     } catch {
-      onStatus?.("Gagal menyimpan kata ke Kosakata.");
+      onStatus?.(tr("Gagal menyimpan kata ke Kosakata."));
     } finally {
       setSaving(false);
     }
@@ -153,7 +154,7 @@ export function DictionaryPopover({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Cari arti kata…"
+            placeholder={tr("Cari arti kata…")}
             className="w-full bg-transparent text-[13px] font-semibold outline-none"
             style={{ color: "var(--hr-text)" }}
           />
@@ -161,7 +162,7 @@ export function DictionaryPopover({
             type="submit"
             className="hr-icon-btn"
             style={{ width: 26, height: 26 }}
-            title="Cari"
+            title={tr("Cari")}
           >
             <Search className="h-3.5 w-3.5" />
           </button>
@@ -171,7 +172,7 @@ export function DictionaryPopover({
           onClick={onClose}
           className="hr-icon-btn"
           style={{ width: 26, height: 26 }}
-          title="Tutup"
+          title={tr("Tutup")}
         >
           <X className="h-3.5 w-3.5" />
         </button>
@@ -200,7 +201,7 @@ export function DictionaryPopover({
             style={{ color: "var(--hr-text-muted)" }}
           >
             <Loader2 className="h-4 w-4 animate-spin" />
-            <span>Mencari di kamus lokal…</span>
+            <span>{tr("Mencari di kamus lokal…")}</span>
           </div>
         ) : error ? (
           <div className="py-3 text-[12px]" style={{ color: "var(--hr-red)" }}>
@@ -238,8 +239,8 @@ export function DictionaryPopover({
               className="text-[12px] leading-relaxed"
               style={{ color: "var(--hr-text-muted)" }}
             >
-              Arti untuk <strong>{query}</strong> tidak ditemukan di kamus lokal
-              Anda.
+              {tr("Arti untuk")} <strong>{query}</strong>{" "}
+              {tr("tidak ditemukan di kamus lokal Anda.")}
             </p>
             {result && result.suggestions.length > 0 && (
               <div className="space-y-1.5">
@@ -247,7 +248,7 @@ export function DictionaryPopover({
                   className="text-[11px]"
                   style={{ color: "var(--hr-text-faint)" }}
                 >
-                  Kata serupa:
+                  {tr("Kata serupa:")}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {result.suggestions.map((sug) => (
@@ -276,7 +277,7 @@ export function DictionaryPopover({
                 className="hr-btn-ghost px-2"
               >
                 <Settings className="h-3.5 w-3.5" />
-                <span>Kelola atau tambah kamus lokal</span>
+                <span>{tr("Kelola atau tambah kamus lokal")}</span>
               </button>
             )}
           </div>
@@ -296,8 +297,8 @@ export function DictionaryPopover({
           style={{ color: "var(--hr-text-muted)" }}
         >
           {result && result.entries.length > 0
-            ? `${result.entries.length} entri ditemukan`
-            : "Simpan sebagai pengingat kata"}
+            ? tr("{0} entri ditemukan", result.entries.length)
+            : tr("Simpan sebagai pengingat kata")}
         </span>
         <button
           type="button"
@@ -308,12 +309,14 @@ export function DictionaryPopover({
           {saved ? (
             <>
               <Check className="h-3.5 w-3.5" />
-              <span>Tersimpan</span>
+              <span>{tr("Tersimpan")}</span>
             </>
           ) : (
             <>
               <Plus className="h-3.5 w-3.5" />
-              <span>{saving ? "Menyimpan…" : "Simpan ke Kosakata"}</span>
+              <span>
+                {saving ? tr("Menyimpan…") : tr("Simpan ke Kosakata")}
+              </span>
             </>
           )}
         </button>

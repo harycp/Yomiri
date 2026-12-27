@@ -111,6 +111,7 @@ jobs:
           node-version: '24'
       - run: npm install --global pnpm@12.9.1
       - run: pnpm --dir apps/ui install --frozen-lockfile
+      - run: node --test apps/ui/tests/*.test.mjs
       - run: pnpm --dir apps/ui build
 
   gate:

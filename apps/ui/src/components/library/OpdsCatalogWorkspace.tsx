@@ -1,8 +1,8 @@
+import { countLabel, tr, appLocale, builtinLabel } from "../../lib/i18n";
 import { CoverPreview } from "./CoverPreview";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
-  BookOpen,
   ChevronRight,
   Download,
   FolderOpen,
@@ -18,7 +18,6 @@ import {
   type CatalogDownload,
   catalogDownloadHistory,
   clearCatalogDownloadHistory,
-  allowCatalogSearch,
   type OpdsEntry,
   type OpdsFeed,
   browseOpdsFeed,
@@ -109,12 +108,18 @@ export function OpdsCatalogWorkspace({
   );
 
   const [filter, setFilter] = useState("");
-  const visible = presets.filter((p) =>
-    [p.name, p.desc, p.category]
-      .join(" ")
-      .toLowerCase()
-      .includes(filter.trim().toLowerCase()),
-  );
+  const visible = presets
+    .map((p) => ({
+      ...p,
+      desc: builtinLabel(p.desc),
+      category: builtinLabel(p.category),
+    }))
+    .filter((p) =>
+      [p.name, p.desc, p.category]
+        .join(" ")
+        .toLowerCase()
+        .includes(filter.trim().toLowerCase()),
+    );
   useEffect(() => {
     void loadCatalogs().catch((e) => status.current(String(e)));
   }, [loadCatalogs]);
@@ -126,6 +131,7 @@ export function OpdsCatalogWorkspace({
     setWithinPage("");
     setLimit(36);
     results.current?.scrollTo(0, 0);
+    results.current?.parentElement?.scrollTo(0, 0);
   }, [currentFeed]);
   const needle = withinPage.trim().toLocaleLowerCase();
   const matches = (currentFeed?.entries ?? []).filter(
@@ -158,7 +164,7 @@ export function OpdsCatalogWorkspace({
       setFormLocal(false);
       setActiveCatalogId(saved.id);
       void openFeed(saved.id, null, false);
-      onStatus(`Katalog "${saved.name}" ditambahkan.`);
+      onStatus(tr('Katalog "{0}" ditambahkan.', saved.name));
     } catch (err) {
       onStatus(String(err));
     } finally {
@@ -178,7 +184,7 @@ export function OpdsCatalogWorkspace({
       await loadCatalogs();
       setActiveCatalogId(saved.id);
       void openFeed(saved.id, null, false);
-      onStatus(`Katalog "${name}" siap dijelajahi.`);
+      onStatus(tr('Katalog "{0}" siap dijelajahi.', name));
     } catch (err) {
       onStatus(String(err));
     }
@@ -198,7 +204,7 @@ export function OpdsCatalogWorkspace({
       setActiveCatalogId(null);
       setFeedError(null);
     }
-    onStatus(`Katalog "${cat.name}" dihapus.`);
+    onStatus(tr('Katalog "{0}" dihapus.', cat.name));
   };
 
   const handleSearch = async (e: React.FormEvent) => {
@@ -232,18 +238,16 @@ export function OpdsCatalogWorkspace({
     setSearching(true);
     setGroups([]);
     try {
-      await allowCatalogSearch();
-      if (current !== searchRun.current) return;
       const sources = catalogs.filter((c) => selected.includes(c.id));
       const found = await Promise.all(
         sources.map(async (cat) => {
           const info = { id: cat.id, name: cat.name };
           try {
-            const root = await browseOpdsFeed(cat.id, null, false);
+            const root = await browseOpdsFeed(cat.id);
             if (current !== searchRun.current)
-              return { ...info, message: "Dibatalkan" };
+              return { ...info, message: tr("Dibatalkan") };
             const feed = root.search_url
-              ? await searchOpdsCatalog(cat.id, root.search_url, term, false)
+              ? await searchOpdsCatalog(cat.id, root.search_url, term)
               : {
                   ...root,
                   entries: root.entries.filter((entry) =>
@@ -258,8 +262,8 @@ export function OpdsCatalogWorkspace({
               ...info,
               feed,
               message:
-                (count ? count + " hasil" : "Tidak ditemukan") +
-                (root.search_url ? "" : " · halaman awal"),
+                (count ? countLabel("hasil", count) : tr("Tidak ditemukan")) +
+                (root.search_url ? "" : tr(" · halaman awal")),
             };
           } catch (error) {
             return { ...info, message: String(error) };
@@ -297,37 +301,41 @@ export function OpdsCatalogWorkspace({
         .catch(() => {});
       onStatus(
         duplicate
-          ? book.title + " sudah ada di pustaka."
-          : book.title + " ditambahkan ke pustaka.",
+          ? book.title + tr(" sudah ada di pustaka.")
+          : book.title + tr(" ditambahkan ke pustaka."),
       );
     } catch (err) {
-      onStatus(`Gagal mengunduh buku: ${String(err)}`);
+      onStatus(tr("Gagal mengunduh buku: {0}", String(err)));
     } finally {
       setDownloadingHref(null);
     }
   };
 
   return (
-    <div className="mx-auto flex h-full w-full max-w-5xl flex-col px-4 py-4 sm:px-6 sm:py-6">
+    <div className="hr-list-workspace mx-auto flex h-full min-h-0 w-full max-w-5xl flex-col px-4 py-4 sm:px-6 sm:py-6">
       {/* Header */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-[20px] font-semibold">Katalog Buku</h1>
+          <h1 className="text-[20px] font-semibold">{tr("Katalog Buku")}</h1>
           <p
-            className="mt-0.5 text-[13px]"
+            className="mt-0.5 hidden text-[13px] md:block"
             style={{ color: "var(--hr-text-muted)" }}
           >
-            Koleksi publik dan katalog pribadi Anda
+            {tr("Koleksi publik dan katalog pribadi Anda")}
           </p>
         </div>
 
         <button
           type="button"
+          aria-label={tr("Tambah Katalog")}
           onClick={() => setAddOpen(true)}
           className="hr-btn-primary-sm"
         >
           <Plus className="h-3.5 w-3.5" />
-          <span>Tambah Katalog</span>
+          <span>
+            {tr("Tambah")}
+            <span className="hidden sm:inline"> {tr("Katalog")}</span>
+          </span>
         </button>
       </div>
 
@@ -346,14 +354,14 @@ export function OpdsCatalogWorkspace({
               setFeedError(null);
             }}
           >
-            Semua koleksi
+            {tr("Semua koleksi")}
           </button>
           {catalogs.map((cat) => {
             const active = cat.id === activeCatalogId;
             return (
               <div
                 key={cat.id}
-                className="flex items-center overflow-hidden rounded-full"
+                className="flex shrink-0 items-center overflow-hidden rounded-full"
                 style={{
                   backgroundColor: active
                     ? "var(--hr-selected)"
@@ -380,7 +388,7 @@ export function OpdsCatalogWorkspace({
                   onClick={() => void handleDeleteCatalog(cat)}
                   className="mr-1 flex h-6 w-6 items-center justify-center rounded-full hover:bg-[var(--hr-hover)]"
                   style={{ color: "var(--hr-text-faint)" }}
-                  title="Hapus katalog"
+                  title={tr("Hapus katalog")}
                 >
                   <Trash2 className="h-3 w-3" />
                 </button>
@@ -406,10 +414,10 @@ export function OpdsCatalogWorkspace({
                 className="hr-btn-ghost"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
-                <span>Kembali</span>
+                <span>{tr("Kembali")}</span>
               </button>
             )}
-            <span className="text-[14px] font-semibold">
+            <span className="line-clamp-2 text-[14px] font-semibold [overflow-wrap:anywhere]">
               {currentFeed.title}
             </span>
           </div>
@@ -428,7 +436,7 @@ export function OpdsCatalogWorkspace({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari di katalog ini…"
+                placeholder={tr("Cari di katalog ini…")}
                 maxLength={200}
                 className="w-full bg-transparent text-[12.5px] outline-none"
                 style={{ color: "var(--hr-text)" }}
@@ -452,7 +460,7 @@ export function OpdsCatalogWorkspace({
                   (progress[1]
                     ? " / " + (progress[1] / 1048576).toFixed(1) + " MB"
                     : "")
-                : "Menyiapkan…"}
+                : tr("Menyiapkan…")}
             </span>
           </div>
           <progress
@@ -463,23 +471,28 @@ export function OpdsCatalogWorkspace({
         </div>
       )}
       {/* Content */}
-      <div ref={results} className="flex-1 overflow-y-auto pr-1">
+      <div
+        ref={results}
+        className="hr-list-content flex-1 overflow-y-auto pr-1"
+      >
         {!activeCatalogId ? (
           <section className="space-y-4 pb-10">
             <details className="hr-card rounded-2xl p-4 text-[13px]">
               <summary className="cursor-pointer font-medium">
-                Cari judul di beberapa koleksi
+                {tr("Cari judul di beberapa koleksi")}
               </summary>
               {catalogs.length < 1 ? (
                 <p className="mt-2 text-[var(--hr-text-muted)]">
-                  Tambahkan koleksi dari daftar di bawah untuk mulai mencari.
+                  {tr(
+                    "Tambahkan koleksi dari daftar di bawah untuk mulai mencari.",
+                  )}
                 </p>
               ) : (
                 <form onSubmit={across} className="mt-3 space-y-3">
                   <p className="text-xs leading-relaxed text-[var(--hr-text-muted)]">
-                    Pilih hingga tiga koleksi tersimpan. Kata kunci hanya
-                    dikirim ke penyedia pilihan yang mendukung pencarian. Untuk
-                    koleksi lainnya, pencarian terbatas pada halaman awal.
+                    {tr(
+                      "Pilih hingga tiga koleksi tersimpan. Kata kunci hanya dikirim ke penyedia pilihan yang mendukung pencarian. Untuk koleksi lainnya, pencarian terbatas pada halaman awal.",
+                    )}
                   </p>
                   <div className="flex flex-wrap gap-2">
                     {catalogs.map((cat) => {
@@ -520,9 +533,9 @@ export function OpdsCatalogWorkspace({
                       type="search"
                       maxLength={200}
                       disabled={searching}
-                      className="hr-input min-w-0 flex-1"
-                      aria-label="Judul lintas koleksi"
-                      placeholder="Judul atau kata kunci…"
+                      className="hr-input h-10 min-w-0 flex-1 px-3"
+                      aria-label={tr("Judul lintas koleksi")}
+                      placeholder={tr("Judul atau kata kunci…")}
                       value={query}
                       onChange={(e) => {
                         setGroups([]);
@@ -533,7 +546,7 @@ export function OpdsCatalogWorkspace({
                       className="hr-btn-primary-sm disabled:opacity-50"
                       disabled={searching || !query.trim() || !selected.length}
                     >
-                      {searching ? "Mencari…" : "Cari"}
+                      {searching ? tr("Mencari…") : tr("Cari")}
                     </button>
                   </div>
                   <div aria-live="polite" className="space-y-1">
@@ -568,7 +581,7 @@ export function OpdsCatalogWorkspace({
             {history.length > 0 && (
               <details className="hr-card rounded-2xl p-4 text-[13px]">
                 <summary className="cursor-pointer font-medium">
-                  Riwayat unduhan · {history.length}
+                  {tr("Riwayat unduhan ·")} {history.length}
                 </summary>
                 <div className="mt-3 max-h-64 space-y-3 overflow-auto">
                   {history.map((item) => (
@@ -577,7 +590,7 @@ export function OpdsCatalogWorkspace({
                       <span className="text-xs text-[var(--hr-text-muted)]">
                         {item.source} ·{" "}
                         {new Date(item.downloaded_at).toLocaleDateString(
-                          "id-ID",
+                          appLocale,
                         )}
                       </span>
                     </div>
@@ -591,26 +604,26 @@ export function OpdsCatalogWorkspace({
                       .catch((e) => onStatus(String(e)))
                   }
                 >
-                  Hapus riwayat saja
+                  {tr("Hapus riwayat saja")}
                 </button>
               </details>
             )}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-base font-semibold">
-                Jelajahi {presets.length} koleksi
+                {tr("Jelajahi")} {presets.length} {tr("koleksi")}
               </h2>
               <input
-                className="hr-input rounded-full"
-                aria-label="Cari koleksi"
-                placeholder="Nama, topik, atau bahasa…"
+                className="hr-input h-10 w-full min-w-0 px-3 text-[13px] sm:w-64"
+                aria-label={tr("Cari koleksi")}
+                placeholder={tr("Nama, topik, atau bahasa…")}
                 value={filter}
                 onChange={(e) => setFilter(e.target.value)}
               />
             </div>
             <p className="text-xs leading-relaxed text-[var(--hr-text-muted)]">
-              Pilih koleksi untuk terhubung. Buku yang sudah diimpor bisa dibaca
-              tanpa internet. Ketersediaan, persyaratan akun, dan lisensi
-              mengikuti penyedia masing-masing.
+              {tr(
+                "Pilih koleksi untuk terhubung. Buku yang sudah diimpor bisa dibaca tanpa internet. Ketersediaan, persyaratan akun, dan lisensi mengikuti penyedia masing-masing.",
+              )}
             </p>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {visible.map((p) => {
@@ -618,7 +631,7 @@ export function OpdsCatalogWorkspace({
                 return (
                   <button
                     type="button"
-                    className="hr-card flex min-h-44 flex-col items-start gap-2 rounded-2xl p-5 text-left transition-colors hover:bg-[var(--hr-hover)]"
+                    className="hr-card flex flex-col items-start gap-2 rounded-2xl p-4 sm:min-h-44 sm:p-5 text-left transition-colors hover:bg-[var(--hr-hover)]"
                     key={p.url}
                     onClick={() => {
                       if (existing) {
@@ -638,14 +651,18 @@ export function OpdsCatalogWorkspace({
                       {p.desc}
                     </span>
                     <span className="text-xs font-medium">
-                      {existing ? "Buka koleksi" : "Tambahkan & buka"}
+                      {existing ? tr("Buka koleksi") : tr("Tambahkan & buka")}
                     </span>
                   </button>
                 );
               })}
             </div>
             {!visible.length && (
-              <p>Tidak ada koleksi yang cocok. Coba bahasa atau topik lain.</p>
+              <p>
+                {tr(
+                  "Tidak ada koleksi yang cocok. Coba bahasa atau topik lain.",
+                )}
+              </p>
             )}
           </section>
         ) : loadingFeed ? (
@@ -654,7 +671,7 @@ export function OpdsCatalogWorkspace({
             style={{ color: "var(--hr-text-muted)" }}
           >
             <Loader2 className="h-4 w-4 animate-spin" />
-            <span>Memuat katalog…</span>
+            <span>{tr("Memuat katalog…")}</span>
           </div>
         ) : feedError ? (
           <div
@@ -670,7 +687,7 @@ export function OpdsCatalogWorkspace({
                 if (!currentFeed) void openFeed(activeCatalogId);
               }}
             >
-              {currentFeed ? "Kembali ke daftar" : "Coba lagi"}
+              {currentFeed ? tr("Kembali ke daftar") : tr("Coba lagi")}
             </button>
           </div>
         ) : currentFeed ? (
@@ -679,9 +696,9 @@ export function OpdsCatalogWorkspace({
               <div className="flex flex-wrap items-center gap-3 text-[13px]">
                 <input
                   type="search"
-                  aria-label="Cari di halaman ini"
-                  placeholder="Judul atau penulis di halaman ini…"
-                  className="hr-input min-w-0 flex-1"
+                  aria-label={tr("Cari di halaman ini")}
+                  placeholder={tr("Judul atau penulis di halaman ini…")}
+                  className="hr-input h-10 min-w-0 flex-1 px-3"
                   value={withinPage}
                   onChange={(e) => {
                     setWithinPage(e.target.value);
@@ -689,13 +706,13 @@ export function OpdsCatalogWorkspace({
                   }}
                 />
                 <span role="status" className="text-[var(--hr-text-muted)]">
-                  {matches.length} hasil
+                  {countLabel("hasil", matches.length)}
                 </span>
               </div>
             )}
             {!matches.length && (
               <p className="py-8 text-center text-[13px] text-[var(--hr-text-muted)]">
-                Tidak ada hasil di halaman ini.
+                {tr("Tidak ada hasil di halaman ini.")}
               </p>
             )}
             {matches.slice(0, limit).map((entry, idx) =>
@@ -715,12 +732,23 @@ export function OpdsCatalogWorkspace({
                   className="hr-card flex w-full items-center justify-between gap-3 rounded-2xl px-4 py-3 text-left transition-colors hover:bg-[var(--hr-hover)]"
                 >
                   <div className="flex min-w-0 items-center gap-3">
-                    <FolderOpen
-                      className="h-4 w-4 shrink-0"
-                      style={{ color: "var(--hr-text-muted)" }}
-                    />
+                    {entry.thumbnail_url?.startsWith("https://") ||
+                    entry.cover_url?.startsWith("https://") ? (
+                      <div className="hr-cover h-24 w-16 shrink-0">
+                        <CoverPreview
+                          url={entry.thumbnail_url}
+                          fallbackUrl={entry.cover_url}
+                          title={entry.title}
+                        />
+                      </div>
+                    ) : (
+                      <FolderOpen
+                        className="h-4 w-4 shrink-0"
+                        style={{ color: "var(--hr-text-muted)" }}
+                      />
+                    )}
                     <div className="min-w-0">
-                      <div className="truncate text-[13.5px] font-medium">
+                      <div className="line-clamp-2 text-[13.5px] font-medium [overflow-wrap:anywhere]">
                         {entry.title}
                       </div>
                       {entry.summary && (
@@ -741,22 +769,17 @@ export function OpdsCatalogWorkspace({
               ) : (
                 <div
                   key={`${entry.id}-${idx}`}
-                  className="hr-card flex gap-4 rounded-2xl p-4"
+                  className="hr-card flex gap-4 rounded-2xl p-4 [overflow-wrap:anywhere]"
                 >
                   <div
-                    className="flex h-24 w-16 shrink-0 items-center justify-center overflow-hidden rounded-md"
+                    className="hr-cover h-30 w-20 shrink-0"
                     style={{ backgroundColor: "var(--hr-bg)" }}
                   >
-                    {entry.thumbnail_url?.startsWith("https://") ? (
-                      <CoverPreview
-                        key={entry.thumbnail_url}
-                        url={entry.thumbnail_url}
-                        title={entry.title}
-                        onError={onStatus}
-                      />
-                    ) : (
-                      <BookOpen className="h-5 w-5 text-[var(--hr-text-faint)]" />
-                    )}
+                    <CoverPreview
+                      url={entry.thumbnail_url}
+                      fallbackUrl={entry.cover_url}
+                      title={entry.title}
+                    />
                   </div>
                   <div className="flex min-w-0 flex-1 flex-col justify-between gap-2">
                     <div>
@@ -784,7 +807,7 @@ export function OpdsCatalogWorkspace({
                     <div className="flex flex-wrap items-center gap-2">
                       {!entry.acquisitions.length && (
                         <span className="text-xs text-[var(--hr-text-muted)]">
-                          Unduhan belum tersedia dari penyedia.
+                          {tr("Unduhan belum tersedia dari penyedia.")}
                         </span>
                       )}
                       {entry.acquisitions.slice(0, 4).map((acq) => {
@@ -810,8 +833,11 @@ export function OpdsCatalogWorkspace({
                             )}
                             <span>
                               {busy
-                                ? "Mengunduh…"
-                                : `Unduh ${(acq.format_ext ?? "EPUB").toUpperCase()}`}
+                                ? tr("Mengunduh…")
+                                : tr(
+                                    "Unduh {0}",
+                                    (acq.format_ext ?? "EPUB").toUpperCase(),
+                                  )}
                             </span>
                           </button>
                         );
@@ -828,7 +854,8 @@ export function OpdsCatalogWorkspace({
                 className="hr-btn-ghost mx-auto"
                 onClick={() => setLimit((n) => n + 36)}
               >
-                Tampilkan {Math.min(matches.length - limit, 36)} lagi
+                {tr("Tampilkan")} {Math.min(matches.length - limit, 36)}{" "}
+                {tr("lagi")}
               </button>
             )}
             {/* Pagination */}
@@ -848,7 +875,7 @@ export function OpdsCatalogWorkspace({
                   }}
                   className="hr-pill-btn disabled:opacity-35"
                 >
-                  Sebelumnya
+                  {tr("Sebelumnya")}
                 </button>
                 <button
                   type="button"
@@ -864,7 +891,7 @@ export function OpdsCatalogWorkspace({
                   }}
                   className="hr-pill-btn disabled:opacity-35"
                 >
-                  Halaman Berikutnya
+                  {tr("Halaman Berikutnya")}
                 </button>
               </div>
             )}
@@ -885,7 +912,9 @@ export function OpdsCatalogWorkspace({
             className="hr-popover max-h-[90vh] w-full max-w-md space-y-3.5 overflow-y-auto p-5"
           >
             <div className="flex items-center justify-between">
-              <h2 className="text-[15px] font-semibold">Tambah Katalog Buku</h2>
+              <h2 className="text-[15px] font-semibold">
+                {tr("Tambah Katalog Buku")}
+              </h2>
               <button
                 type="button"
                 onClick={() => setAddOpen(false)}
@@ -901,14 +930,14 @@ export function OpdsCatalogWorkspace({
                 className="text-[12px]"
                 style={{ color: "var(--hr-text-muted)" }}
               >
-                Nama katalog
+                {tr("Nama katalog")}
               </span>
               <input
                 type="text"
                 required
                 value={formName}
                 onChange={(e) => setFormName(e.target.value)}
-                placeholder="Mis. Perpustakaan Calibre Saya"
+                placeholder={tr("Mis. Perpustakaan Calibre Saya")}
                 className="hr-input h-9 w-full px-3 text-[13px]"
               />
             </label>
@@ -918,7 +947,7 @@ export function OpdsCatalogWorkspace({
                 className="text-[12px]"
                 style={{ color: "var(--hr-text-muted)" }}
               >
-                Alamat katalog
+                {tr("Alamat katalog")}
               </span>
               <input
                 type="url"
@@ -936,7 +965,7 @@ export function OpdsCatalogWorkspace({
                   className="text-[12px]"
                   style={{ color: "var(--hr-text-muted)" }}
                 >
-                  Nama pengguna (opsional)
+                  {tr("Nama pengguna (opsional)")}
                 </span>
                 <input
                   type="text"
@@ -950,7 +979,7 @@ export function OpdsCatalogWorkspace({
                   className="text-[12px]"
                   style={{ color: "var(--hr-text-muted)" }}
                 >
-                  Kata sandi (opsional)
+                  {tr("Kata sandi (opsional)")}
                 </span>
                 <input
                   type="password"
@@ -963,13 +992,13 @@ export function OpdsCatalogWorkspace({
 
             <div className="flex items-center justify-between gap-3 text-[12px]">
               <span style={{ color: "var(--hr-text-muted)" }}>
-                Izinkan jaringan lokal (untuk server Calibre / NAS)
+                {tr("Izinkan jaringan lokal (untuk server Calibre / NAS)")}
               </span>
               <button
                 type="button"
                 role="switch"
                 aria-checked={formLocal}
-                aria-label="Izinkan jaringan lokal"
+                aria-label={tr("Izinkan jaringan lokal")}
                 onClick={() => setFormLocal((v) => !v)}
                 className="hr-switch"
               >
@@ -983,14 +1012,14 @@ export function OpdsCatalogWorkspace({
                 onClick={() => setAddOpen(false)}
                 className="hr-pill-btn"
               >
-                Batal
+                {tr("Batal")}
               </button>
               <button
                 type="submit"
                 disabled={savingCat}
                 className="hr-btn-primary-sm disabled:opacity-50"
               >
-                {savingCat ? "Menyimpan…" : "Simpan Katalog"}
+                {savingCat ? tr("Menyimpan…") : tr("Simpan Katalog")}
               </button>
             </div>
           </form>

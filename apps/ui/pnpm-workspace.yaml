@@ -1,3 +1,4 @@
 allowBuilds:
   esbuild: true
   "@tailwindcss/oxide": true
+  tesseract.js: false
