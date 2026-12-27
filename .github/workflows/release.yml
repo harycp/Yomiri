@@ -109,7 +109,7 @@ jobs:
           set -euo pipefail
           export JAVA_HOME="$JAVA_HOME_21_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
-          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
           export NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
           rustup target add aarch64-linux-android
           cargo fetch --locked --target aarch64-linux-android
@@ -118,7 +118,7 @@ jobs:
           sed -i 's/^crate-type = \["rlib"\]$/crate-type = ["cdylib", "rlib"]/' Cargo.toml
           ../ui/node_modules/.bin/tauri android init --ci --skip-targets-install
           # Install our inset-aware activity before Gradle schedules Kotlin compilation.
-          install -m 644 android/MainActivity.kt gen/android/app/src/main/java/app/yomiri/reader/MainActivity.kt
+          install -D -m 644 android/MainActivity.kt gen/android/app/src/main/java/app/yomiri/reader/MainActivity.kt
           node ../ui/scripts/generate-icons.mjs
           ../ui/node_modules/.bin/tauri android build --ci --apk --split-per-abi --target aarch64
           git diff --exit-code -- ../../Cargo.lock
@@ -144,7 +144,7 @@ jobs:
       - name: Inspect release metadata
         run: |
           set -euo pipefail
-          sdkmanager "build-tools;36.0.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"
           echo "$ANDROID_HOME/build-tools/36.0.0" >> "$GITHUB_PATH"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging unsigned.apk > manifest.txt
           grep -F "package: name='app.yomiri.reader'" manifest.txt
