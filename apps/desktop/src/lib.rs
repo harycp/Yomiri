@@ -2238,21 +2238,14 @@ fn disable_app_lock(
 }
 
 #[tauri::command]
-async fn open_web_search(
-    policy: State<'_, Permissions>,
-    app: AppHandle,
-    url: String,
-) -> Result<(), String> {
-    use tauri_plugin_opener::OpenerExt;
+async fn open_web_search(policy: State<'_, Permissions>, url: String) -> Result<(), String> {
     policy
         .run(Feature::Web, async {
             let parsed = tauri::Url::parse(&url).map_err(|_| "Alamat pencarian tidak valid")?;
             if parsed.scheme() != "https" || parsed.host().is_none() {
                 return Err("Pencarian memerlukan alamat HTTPS.".into());
             }
-            app.opener()
-                .open_url(parsed.as_str(), None::<&str>)
-                .map_err(|e| e.to_string())
+            webbrowser::open(parsed.as_str()).map_err(|_| "Gagal membuka peramban.".to_string())
         })
         .await
 }
@@ -2398,7 +2391,6 @@ pub fn run() {
         .manage(Permissions::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
-        .plugin(tauri_plugin_opener::init())
         .register_uri_scheme_protocol("yomiri", move |_ctx, request| {
             let Some(state) = protocol_state_ref.get() else {
                 return tauri::http::Response::builder()
