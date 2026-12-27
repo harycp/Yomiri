@@ -1,3 +1,4 @@
+import { tr } from "../../lib/i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { FastForward, Pause, Play, Rewind, RotateCcw, X } from "lucide-react";
 import type { RsvpToken } from "../../lib/readingAids";
@@ -126,7 +127,9 @@ export function RsvpOverlay({
         {/* Top Bar */}
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <span className="text-[15px] font-semibold">Baca Cepat</span>
+            <span className="text-[15px] font-semibold">
+              {tr("Baca Cepat")}
+            </span>
             <span
               className="rounded-full px-2.5 py-0.5 text-xs font-medium tabular-nums"
               style={{
@@ -134,7 +137,7 @@ export function RsvpOverlay({
                 color: "var(--hr-text)",
               }}
             >
-              {wpm} KPM
+              {wpm} {tr("KPM")}
             </span>
           </div>
           <button
@@ -143,7 +146,7 @@ export function RsvpOverlay({
             className="hr-pill-btn"
           >
             <X className="h-3.5 w-3.5" />
-            <span>Tutup &amp; sinkronkan</span>
+            <span>{tr("Tutup & sinkronkan")}</span>
           </button>
         </div>
 
@@ -163,7 +166,7 @@ export function RsvpOverlay({
 
           {tokens.length === 0 ? (
             <span className="text-sm" style={{ color: "var(--hr-text-muted)" }}>
-              Tidak ada teks pada bab ini.
+              {tr("Tidak ada teks pada bab ini.")}
             </span>
           ) : (
             <div className="flex w-full items-baseline font-serif text-4xl tracking-wide select-none">
@@ -201,12 +204,13 @@ export function RsvpOverlay({
             style={{ color: "var(--hr-text-muted)" }}
           >
             <span>
-              Kata {Math.min(index + 1, tokens.length)} / {tokens.length}
+              {tr("Kata")} {Math.min(index + 1, tokens.length)} /{" "}
+              {tokens.length}
             </span>
             <span>
               {remainingMin < 1
-                ? "Kurang dari 1 menit tersisa"
-                : `Sekitar ${remainingMin.toFixed(1)} menit tersisa`}
+                ? tr("Kurang dari 1 menit tersisa")
+                : tr("Sekitar {0} menit tersisa", remainingMin.toFixed(1))}
             </span>
           </div>
         </div>
@@ -217,7 +221,7 @@ export function RsvpOverlay({
             <button
               type="button"
               onClick={() => setIndex(0)}
-              title="Ulang bab"
+              title={tr("Ulang bab")}
               className="hr-icon-btn"
               style={{ width: 36, height: 36 }}
             >
@@ -226,7 +230,7 @@ export function RsvpOverlay({
             <button
               type="button"
               onClick={jumpPrevSentence}
-              title="Kalimat sebelumnya"
+              title={tr("Kalimat sebelumnya")}
               className="hr-icon-btn"
               style={{ width: 36, height: 36 }}
             >
@@ -241,19 +245,19 @@ export function RsvpOverlay({
               {playing ? (
                 <>
                   <Pause className="h-4 w-4" />
-                  <span>Jeda</span>
+                  <span>{tr("Jeda")}</span>
                 </>
               ) : (
                 <>
                   <Play className="h-4 w-4" />
-                  <span>Mulai</span>
+                  <span>{tr("Mulai")}</span>
                 </>
               )}
             </button>
             <button
               type="button"
               onClick={jumpNextSentence}
-              title="Kalimat berikutnya"
+              title={tr("Kalimat berikutnya")}
               className="hr-icon-btn"
               style={{ width: 36, height: 36 }}
             >
@@ -262,7 +266,9 @@ export function RsvpOverlay({
           </div>
 
           <div className="flex items-center gap-2.5 text-xs">
-            <span style={{ color: "var(--hr-text-muted)" }}>Kecepatan</span>
+            <span style={{ color: "var(--hr-text-muted)" }}>
+              {tr("Kecepatan")}
+            </span>
             <input
               type="range"
               min={100}
@@ -276,7 +282,9 @@ export function RsvpOverlay({
               }}
               className="w-36"
             />
-            <span className="w-16 text-right tabular-nums">{wpm} KPM</span>
+            <span className="w-16 text-right tabular-nums">
+              {wpm} {tr("KPM")}
+            </span>
           </div>
         </div>
       </div>

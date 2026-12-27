@@ -1,3 +1,4 @@
+import { countLabel, tr } from "../../lib/i18n";
 import { useCallback, useEffect, useState } from "react";
 import {
   BookMarked,
@@ -48,7 +49,7 @@ export function VocabWorkspace({
       });
       setItems(list);
     } catch {
-      onStatus("Gagal memuat daftar kosakata.");
+      onStatus(tr("Gagal memuat daftar kosakata."));
     } finally {
       setLoading(false);
     }
@@ -70,10 +71,10 @@ export function VocabWorkspace({
         chapterTitle: item.chapter_title,
       });
       setEditingId(null);
-      onStatus(`Arti kata "${item.word}" diperbarui.`);
+      onStatus(tr('Arti kata "{0}" diperbarui.', item.word));
       void load();
     } catch {
-      onStatus("Gagal menyimpan perubahan arti kata.");
+      onStatus(tr("Gagal menyimpan perubahan arti kata."));
     }
   };
 
@@ -81,9 +82,9 @@ export function VocabWorkspace({
     try {
       await deleteVocabWord(item.id);
       setItems((prev) => prev.filter((x) => x.id !== item.id));
-      onStatus(`"${item.word}" dihapus dari Kosakata.`);
+      onStatus(tr('"{0}" dihapus dari Kosakata.', item.word));
     } catch {
-      onStatus("Gagal menghapus kata.");
+      onStatus(tr("Gagal menghapus kata."));
     }
   };
 
@@ -93,7 +94,12 @@ export function VocabWorkspace({
     try {
       const rep = await exportVocabToAnki(bookFilter || null);
       onStatus(
-        `Terkirim ke Anki (${rep.deck_name}): ${rep.added} baru, ${rep.skipped_duplicates} sudah ada.`,
+        tr(
+          "Terkirim ke Anki ({0}): {1} baru, {2} sudah ada.",
+          rep.deck_name,
+          rep.added,
+          rep.skipped_duplicates,
+        ),
       );
     } catch (err) {
       onStatus(String(err));
@@ -103,35 +109,35 @@ export function VocabWorkspace({
   };
 
   return (
-    <div className="mx-auto flex h-full w-full max-w-5xl flex-col px-4 py-4 sm:px-6 sm:py-6">
+    <div className="hr-list-workspace mx-auto flex h-full min-h-0 w-full max-w-5xl flex-col px-4 py-4 sm:px-6 sm:py-6">
       {/* Header */}
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-[20px] font-semibold">Kosakata</h1>
+          <h1 className="text-[20px] font-semibold">{tr("Kosakata")}</h1>
           <p
-            className="mt-0.5 text-[13px]"
+            className="mt-0.5 hidden text-[13px] md:block"
             style={{ color: "var(--hr-text-muted)" }}
           >
-            Kata dan istilah yang Anda simpan saat membaca buku
+            {tr("Kata dan istilah yang Anda simpan saat membaca buku")}
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        {items.length > 0 && (
           <button
             type="button"
             disabled={exportingAnki || items.length === 0}
             onClick={() => void handleSendToAnki()}
             className="hr-pill-btn disabled:opacity-45"
-            title="Kirim daftar kosakata ini ke aplikasi Anki"
+            title={tr("Kirim daftar kosakata ini ke aplikasi Anki")}
           >
             {exportingAnki ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
               <Layers className="h-3.5 w-3.5" />
             )}
-            <span>Kirim ke Anki</span>
+            <span>{tr("Kirim ke Anki")}</span>
           </button>
-        </div>
+        )}
       </div>
 
       {/* Filter bar */}
@@ -148,7 +154,7 @@ export function VocabWorkspace({
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Cari kata, kalimat, atau arti…"
+            placeholder={tr("Cari kata, kalimat, atau arti…")}
             className="w-full bg-transparent text-[13px] outline-none"
             style={{ color: "var(--hr-text)" }}
           />
@@ -169,7 +175,7 @@ export function VocabWorkspace({
           onChange={(e) => setBookFilter(e.target.value)}
           className="hr-select h-9 w-full max-w-full px-3 text-[13px] sm:w-auto sm:max-w-[240px]"
         >
-          <option value="">Semua buku</option>
+          <option value="">{tr("Semua buku")}</option>
           {books.map((b) => (
             <option key={b.id} value={b.id}>
               {b.title}
@@ -181,19 +187,19 @@ export function VocabWorkspace({
           className="text-[12px] tabular-nums"
           style={{ color: "var(--hr-text-muted)" }}
         >
-          {items.length} kata
+          {countLabel("kata", items.length)}
         </span>
       </div>
 
       {/* List */}
-      <div className="flex-1 overflow-y-auto pr-1">
+      <div className="hr-list-content flex-1 overflow-y-auto pr-1">
         {loading ? (
           <div
             className="flex items-center justify-center gap-2 py-16 text-[13px]"
             style={{ color: "var(--hr-text-muted)" }}
           >
             <Loader2 className="h-4 w-4 animate-spin" />
-            <span>Memuat kosakata…</span>
+            <span>{tr("Memuat kosakata…")}</span>
           </div>
         ) : items.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-20 text-center">
@@ -202,15 +208,17 @@ export function VocabWorkspace({
               style={{ color: "var(--hr-text-faint)" }}
             />
             <div className="text-[15px] font-semibold">
-              Belum ada kosakata tersimpan
+              {tr("Belum ada kosakata tersimpan")}
             </div>
             <p
               className="mt-1 max-w-sm text-[13px]"
               style={{ color: "var(--hr-text-muted)" }}
             >
-              Sorot kata saat membaca buku, lalu pilih{" "}
-              <strong>Cari arti</strong> untuk melihat definisi kamus lokal dan
-              menyimpannya di sini.
+              {tr("Sorot kata saat membaca buku, lalu pilih")}{" "}
+              <strong>{tr("Cari arti")}</strong>{" "}
+              {tr(
+                "untuk melihat definisi kamus lokal dan menyimpannya di sini.",
+              )}
             </p>
           </div>
         ) : (
@@ -250,11 +258,11 @@ export function VocabWorkspace({
                           void navigator.clipboard.writeText(
                             `${item.word}${item.definition ? ` — ${item.definition}` : ""}`,
                           );
-                          onStatus("Kata disalin.");
+                          onStatus(tr("Kata disalin."));
                         }}
                         className="hr-icon-btn"
                         style={{ width: 30, height: 30 }}
-                        title="Salin"
+                        title={tr("Salin")}
                       >
                         <Copy className="h-3.5 w-3.5" />
                       </button>
@@ -266,7 +274,7 @@ export function VocabWorkspace({
                         }}
                         className="hr-icon-btn"
                         style={{ width: 30, height: 30 }}
-                        title="Ubah arti"
+                        title={tr("Ubah arti")}
                       >
                         <Edit3 className="h-3.5 w-3.5" />
                       </button>
@@ -274,8 +282,12 @@ export function VocabWorkspace({
                         type="button"
                         onClick={() => void handleDelete(item)}
                         className="hr-icon-btn"
-                        style={{ width: 30, height: 30, color: "var(--hr-red)" }}
-                        title="Hapus"
+                        style={{
+                          width: 30,
+                          height: 30,
+                          color: "var(--hr-red)",
+                        }}
+                        title={tr("Hapus")}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -288,7 +300,7 @@ export function VocabWorkspace({
                         rows={3}
                         value={editDef}
                         onChange={(e) => setEditDef(e.target.value)}
-                        placeholder="Tulis arti atau catatan kata…"
+                        placeholder={tr("Tulis arti atau catatan kata…")}
                         className="hr-input w-full p-2.5 text-[13px]"
                       />
                       <div className="flex justify-end gap-2">
@@ -297,14 +309,14 @@ export function VocabWorkspace({
                           onClick={() => setEditingId(null)}
                           className="hr-pill-btn"
                         >
-                          Batal
+                          {tr("Batal")}
                         </button>
                         <button
                           type="button"
                           onClick={() => void handleSaveEdit(item)}
                           className="hr-btn-primary-sm"
                         >
-                          Simpan
+                          {tr("Simpan")}
                         </button>
                       </div>
                     </div>

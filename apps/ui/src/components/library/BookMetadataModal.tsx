@@ -1,5 +1,5 @@
+import { tr } from "../../lib/i18n";
 import { CoverPreview } from "./CoverPreview";
-import { useYomiriStore } from "../../store/useYomiriStore";
 import { useState } from "react";
 import { BookOpenCheck, Check, Globe, Search, Sparkles, X } from "lucide-react";
 import {
@@ -52,12 +52,14 @@ export function BookMetadataModal({
   const localCoverPreview = book.cover_hash
     ? buildYomiriUrl(protocolOrigin, `cover/${book.id}?v=${book.cover_hash}`)
     : null;
-  const activePreviewUrl = coverUrl.trim() || localCoverPreview;
+  // Use the local image for saved books. Only preview a new address once
+  // the user finishes editing it or picks a metadata result.
+  const [previewUrl, setPreviewUrl] = useState("");
 
   const handleLookup = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!queryIsbn.trim() && !queryTitle.trim() && !queryAuthor.trim()) {
-      setSearchError("Masukkan minimal ISBN, judul, atau nama penulis.");
+      setSearchError(tr("Masukkan minimal ISBN, judul, atau nama penulis."));
       return;
     }
     setSearching(true);
@@ -71,7 +73,7 @@ export function BookMetadataModal({
       });
       setCandidates(list);
       if (list.length === 0) {
-        setSearchError("Tidak ditemukan hasil yang cocok.");
+        setSearchError(tr("Tidak ditemukan hasil yang cocok."));
       }
     } catch (err) {
       setSearchError(String(err));
@@ -89,7 +91,10 @@ export function BookMetadataModal({
     if (cand.language) setLanguage(cand.language);
     if (cand.subject) setSubject(cand.subject);
     if (cand.description) setDescription(cand.description);
-    if (cand.cover_url) setCoverUrl(cand.cover_url);
+    if (cand.cover_url) {
+      setCoverUrl(cand.cover_url);
+      setPreviewUrl(cand.cover_url);
+    }
   };
 
   const buildPatch = (overrideCand?: MetadataCandidate): BookDetailsPatch => ({
@@ -113,7 +118,7 @@ export function BookMetadataModal({
   const handleSave = async (overrideCand?: MetadataCandidate) => {
     const patch = buildPatch(overrideCand);
     if (!patch.title) {
-      onStatus("Judul buku tidak boleh kosong.");
+      onStatus(tr("Judul buku tidak boleh kosong."));
       return;
     }
     setSaving(true);
@@ -126,12 +131,12 @@ export function BookMetadataModal({
       onSaved(updated);
       onStatus(
         shouldDownloadCover
-          ? "Metadata dan sampul baru berhasil diterapkan."
-          : "Detail buku berhasil diperbarui.",
+          ? tr("Metadata dan sampul baru berhasil diterapkan.")
+          : tr("Detail buku berhasil diperbarui."),
       );
       onClose();
     } catch (err) {
-      onStatus(`Gagal menyimpan detail buku: ${String(err)}`);
+      onStatus(tr("Gagal menyimpan detail buku: {0}", String(err)));
     } finally {
       setSaving(false);
     }
@@ -158,7 +163,7 @@ export function BookMetadataModal({
               className="h-4 w-4"
               style={{ color: "var(--hr-text-muted)" }}
             />
-            <span>Edit Metadata &amp; Sampul Buku</span>
+            <span>{tr("Edit Metadata & Sampul Buku")}</span>
           </div>
           <button
             type="button"
@@ -180,9 +185,11 @@ export function BookMetadataModal({
           >
             <div className="flex items-start gap-4">
               <div className="hr-cover aspect-[2/3.05] w-20 shrink-0">
-                {activePreviewUrl ? (
+                {previewUrl && previewUrl !== book.cover_url ? (
+                  <CoverPreview url={previewUrl} title={title} />
+                ) : localCoverPreview ? (
                   <img
-                    src={activePreviewUrl}
+                    src={localCoverPreview}
                     alt={title}
                     className="h-full w-full object-cover"
                   />
@@ -196,7 +203,9 @@ export function BookMetadataModal({
               </div>
               <div className="min-w-0 flex-1 space-y-2.5">
                 <label className="block space-y-1 text-xs">
-                  <span style={{ color: "var(--hr-text-muted)" }}>Judul *</span>
+                  <span style={{ color: "var(--hr-text-muted)" }}>
+                    {tr("Judul *")}
+                  </span>
                   <input
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
@@ -204,7 +213,9 @@ export function BookMetadataModal({
                   />
                 </label>
                 <label className="block space-y-1 text-xs">
-                  <span style={{ color: "var(--hr-text-muted)" }}>Penulis</span>
+                  <span style={{ color: "var(--hr-text-muted)" }}>
+                    {tr("Penulis")}
+                  </span>
                   <input
                     value={author}
                     onChange={(e) => setAuthor(e.target.value)}
@@ -216,7 +227,9 @@ export function BookMetadataModal({
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="space-y-1 text-xs">
-                <span style={{ color: "var(--hr-text-muted)" }}>Penerbit</span>
+                <span style={{ color: "var(--hr-text-muted)" }}>
+                  {tr("Penerbit")}
+                </span>
                 <input
                   value={publisher}
                   onChange={(e) => setPublisher(e.target.value)}
@@ -225,12 +238,12 @@ export function BookMetadataModal({
               </label>
               <label className="space-y-1 text-xs">
                 <span style={{ color: "var(--hr-text-muted)" }}>
-                  Tahun / Tanggal Terbit
+                  {tr("Tahun / Tanggal Terbit")}
                 </span>
                 <input
                   value={publishedAt}
                   onChange={(e) => setPublishedAt(e.target.value)}
-                  placeholder="mis. 2024"
+                  placeholder={tr("mis. 2024")}
                   className="hr-input h-9 w-full px-3 text-xs tabular-nums"
                 />
               </label>
@@ -244,7 +257,9 @@ export function BookMetadataModal({
                 />
               </label>
               <label className="space-y-1 text-xs">
-                <span style={{ color: "var(--hr-text-muted)" }}>Bahasa</span>
+                <span style={{ color: "var(--hr-text-muted)" }}>
+                  {tr("Bahasa")}
+                </span>
                 <input
                   value={language}
                   onChange={(e) => setLanguage(e.target.value)}
@@ -256,23 +271,24 @@ export function BookMetadataModal({
 
             <label className="block space-y-1 text-xs">
               <span style={{ color: "var(--hr-text-muted)" }}>
-                Kategori / Subjek
+                {tr("Kategori / Subjek")}
               </span>
               <input
                 value={subject}
                 onChange={(e) => setSubject(e.target.value)}
-                placeholder="Fiksi, Sejarah, Teknologi…"
+                placeholder={tr("Fiksi, Sejarah, Teknologi…")}
                 className="hr-input h-9 w-full px-3 text-xs"
               />
             </label>
 
             <label className="block space-y-1 text-xs">
               <span style={{ color: "var(--hr-text-muted)" }}>
-                Tautan Gambar Sampul (opsional)
+                {tr("Tautan Gambar Sampul (opsional)")}
               </span>
               <input
                 value={coverUrl}
                 onChange={(e) => setCoverUrl(e.target.value)}
+                onBlur={() => setPreviewUrl(coverUrl.trim())}
                 placeholder="https://…"
                 className="hr-input h-9 w-full px-3 text-xs"
               />
@@ -280,7 +296,7 @@ export function BookMetadataModal({
 
             <label className="block space-y-1 text-xs">
               <span style={{ color: "var(--hr-text-muted)" }}>
-                Ringkasan / Deskripsi
+                {tr("Ringkasan / Deskripsi")}
               </span>
               <textarea
                 rows={4}
@@ -298,7 +314,7 @@ export function BookMetadataModal({
                 className="h-4 w-4"
                 style={{ color: "var(--hr-text-muted)" }}
               />
-              <span>Cari Metadata &amp; Sampul Online</span>
+              <span>{tr("Cari Metadata & Sampul Online")}</span>
             </div>
 
             <form
@@ -309,13 +325,13 @@ export function BookMetadataModal({
                 <input
                   value={queryIsbn}
                   onChange={(e) => setQueryIsbn(e.target.value)}
-                  placeholder="ISBN (paling akurat)"
+                  placeholder={tr("ISBN (paling akurat)")}
                   className="hr-input h-8 px-2.5 text-xs tabular-nums"
                 />
                 <input
                   value={queryAuthor}
                   onChange={(e) => setQueryAuthor(e.target.value)}
-                  placeholder="Nama penulis"
+                  placeholder={tr("Nama penulis")}
                   className="hr-input h-8 px-2.5 text-xs"
                 />
               </div>
@@ -323,7 +339,7 @@ export function BookMetadataModal({
                 <input
                   value={queryTitle}
                   onChange={(e) => setQueryTitle(e.target.value)}
-                  placeholder="Judul buku…"
+                  placeholder={tr("Judul buku…")}
                   className="hr-input h-8 min-w-0 flex-1 px-2.5 text-xs"
                 />
                 <button
@@ -332,7 +348,7 @@ export function BookMetadataModal({
                   className="hr-btn-primary-sm h-8 shrink-0 disabled:opacity-50"
                 >
                   <Search className="h-3.5 w-3.5" />
-                  <span>{searching ? "Mencari…" : "Cari"}</span>
+                  <span>{searching ? tr("Mencari…") : tr("Cari")}</span>
                 </button>
               </div>
             </form>
@@ -354,8 +370,9 @@ export function BookMetadataModal({
                 >
                   <Sparkles className="mb-2 h-5 w-5 opacity-70" />
                   <p className="max-w-xs leading-relaxed">
-                    Telusuri katalog Open Library &amp; Google Books untuk
-                    mengisi detail dan sampul resolusi tinggi secara otomatis.
+                    {tr(
+                      "Telusuri katalog Open Library & Google Books untuk mengisi detail dan sampul resolusi tinggi secara otomatis.",
+                    )}
                   </p>
                 </div>
               ) : (
@@ -370,9 +387,6 @@ export function BookMetadataModal({
                           key={cand.cover_url}
                           url={cand.cover_url}
                           title={cand.title}
-                          onError={(message) =>
-                            useYomiriStore.getState().setStatusMessage(message)
-                          }
                         />
                       ) : (
                         <EmptyCover
@@ -423,7 +437,7 @@ export function BookMetadataModal({
                             color: "var(--hr-text)",
                           }}
                         >
-                          Isi Formulir
+                          {tr("Isi Formulir")}
                         </button>
                         <button
                           type="button"
@@ -432,7 +446,7 @@ export function BookMetadataModal({
                           className="hr-btn-primary-sm !h-7 !px-2.5 text-[11px] disabled:opacity-50"
                         >
                           <Check className="h-3 w-3" />
-                          <span>Terapkan</span>
+                          <span>{tr("Terapkan")}</span>
                         </button>
                       </div>
                     </div>
@@ -454,7 +468,7 @@ export function BookMetadataModal({
             onClick={onClose}
             className="hr-btn-ghost"
           >
-            Batal
+            {tr("Batal")}
           </button>
           <button
             type="button"
@@ -462,7 +476,7 @@ export function BookMetadataModal({
             onClick={() => void handleSave()}
             className="hr-btn-primary-sm disabled:opacity-50"
           >
-            {saving ? "Menyimpan…" : "Simpan Perubahan"}
+            {saving ? tr("Menyimpan…") : tr("Simpan Perubahan")}
           </button>
         </div>
       </div>

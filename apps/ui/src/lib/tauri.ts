@@ -1,3 +1,4 @@
+import { tr } from "./i18n";
 import { version as appVersion } from "../../package.json";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
@@ -866,6 +867,11 @@ export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
+function requireNativeService() {
+  if (!isTauriRuntime())
+    throw new Error(tr("Buka aplikasi Yomiri untuk mengakses layanan ini."));
+}
+
 export function buildYomiriUrl(protocolOrigin: string, path: string): string {
   const origin = protocolOrigin.replace(/\/+$/, "");
   const cleanPath = path.replace(/^\/+/, "");
@@ -1392,7 +1398,9 @@ export async function testSyncConnection(): Promise<ConnectionTestResult> {
       ok: false,
       provider: "none",
       latency_ms: 0,
-      message: "Mode pratinjau peramban tidak menjalankan uji koneksi native.",
+      message: tr(
+        "Mode pratinjau peramban tidak menjalankan uji koneksi native.",
+      ),
     };
   }
   if (["web_dav", "s3_r2"].includes((await getSyncConfig()).config.provider))
@@ -1409,7 +1417,7 @@ export async function syncNow(): Promise<SyncReport> {
       uploaded_files: 0,
       downloaded_files: 0,
       synced_at: null,
-      status_message: "Sinkronisasi tidak tersedia di pratinjau peramban.",
+      status_message: tr("Sinkronisasi tidak tersedia di pratinjau peramban."),
     };
   }
   if (["web_dav", "s3_r2"].includes((await getSyncConfig()).config.provider))
@@ -1431,14 +1439,13 @@ export async function lookupBookMetadata(
   query: MetadataSearchQuery,
 ): Promise<MetadataCandidate[]> {
   if (!isTauriRuntime()) return [];
-  await requestAccess("metadata");
   return invoke<MetadataCandidate[]>("lookup_book_metadata", { query });
 }
 
 export async function applyBookMetadata(
   patch: BookDetailsPatch,
 ): Promise<Book> {
-  await requestAccess("cover");
+  requireNativeService();
   return invoke<Book>("apply_book_metadata", { patch });
 }
 
@@ -1489,6 +1496,27 @@ export async function getOcrCapabilities(): Promise<OcrCapabilities> {
   return invoke<OcrCapabilities>("get_ocr_capabilities");
 }
 
+export async function getPdfOcrCapabilities(): Promise<OcrCapabilities> {
+  const caps = await getOcrCapabilities();
+  return {
+    ...caps,
+    defaultEngine: caps.defaultEngine || "local-pdf",
+    engines: [
+      ...caps.engines,
+      {
+        id: "local-pdf",
+        label: "Indonesia + English",
+        available: true,
+        offline: true,
+        languages: [
+          { code: "ind", label: "Bahasa Indonesia" },
+          { code: "eng", label: "English" },
+        ],
+      },
+    ],
+  };
+}
+
 export async function getOcrPage(
   bookId: string,
   pageIndex: number,
@@ -1509,13 +1537,36 @@ export async function ocrPdfPageBytes(
   engine?: string | null,
   lang?: string | null,
 ): Promise<OcrPageResult> {
+  const useBundled = async () => {
+    const { recognizePdfImage } = await import("./pdfOcr");
+    const language = lang === "ind" || lang === "eng" ? lang : "ind+eng";
+    const tsv = await recognizePdfImage(pngBytes, language);
+    if (!isTauriRuntime()) throw new Error(tr("Dokumen PDF belum siap."));
+    return invoke<OcrPageResult>("save_pdf_recognition", {
+      bookId,
+      pageIndex,
+      lang: language,
+      tsv,
+    });
+  };
+  const source = engine || (await getPdfOcrCapabilities()).defaultEngine;
+  if (source === "local-pdf") return useBundled();
   const headers: Record<string, string> = {
     "x-book-id": bookId,
     "x-page-index": String(pageIndex),
   };
   if (engine) headers["x-ocr-engine"] = engine;
   if (lang) headers["x-ocr-lang"] = lang;
-  return invoke<OcrPageResult>("ocr_pdf_page_bytes", pngBytes, { headers });
+  try {
+    const result = await invoke<OcrPageResult>("ocr_pdf_page_bytes", pngBytes, {
+      headers,
+    });
+    if (!engine && !result.plainText.trim()) return useBundled();
+    return result;
+  } catch (error) {
+    if (engine) throw error;
+    return useBundled();
+  }
 }
 
 export async function ocrBookPage(
@@ -1637,9 +1688,8 @@ export async function deleteOpdsCatalog(catalogId: string): Promise<void> {
 export async function browseOpdsFeed(
   catalogId: string,
   feedUrl?: string | null,
-  prompt = true,
 ): Promise<OpdsFeed> {
-  if (prompt) await requestAccess("catalog");
+  requireNativeService();
   return invoke<OpdsFeed>("browse_opds_feed", {
     catalogId,
     feedUrl: feedUrl ?? null,
@@ -1650,9 +1700,8 @@ export async function searchOpdsCatalog(
   catalogId: string,
   searchUrl: string,
   query: string,
-  prompt = true,
 ): Promise<OpdsFeed> {
-  if (prompt) await requestAccess("catalog");
+  requireNativeService();
   return invoke<OpdsFeed>("search_opds_catalog", {
     catalogId,
     searchUrl,
@@ -1680,7 +1729,7 @@ export async function downloadOpdsBook(
   formatExt: string | null,
   onProgress: (value: [number, number | null]) => void,
 ): Promise<[Book, boolean]> {
-  await requestAccess("catalog");
+  requireNativeService();
   const progress = new Channel<[number, number | null]>();
   progress.onmessage = onProgress;
   return invoke<[Book, boolean]>("download_opds_book", {
@@ -1690,10 +1739,6 @@ export async function downloadOpdsBook(
     formatExt,
     progress,
   });
-}
-
-export async function allowCatalogSearch() {
-  await requestAccess("catalog");
 }
 
 export async function getKoreaderConfig(): Promise<KoreaderConfigView> {
@@ -1855,7 +1900,7 @@ export async function disableAppLock(
 export async function checkAppUpdates(
   includePrerelease?: boolean | null,
 ): Promise<UpdateCheckResult> {
-  await requestAccess("updates");
+  requireNativeService();
   return invoke<UpdateCheckResult>("check_app_updates", {
     includePrerelease: includePrerelease ?? null,
   });
@@ -1870,7 +1915,10 @@ export const networkLabels = {
     "Metadata",
     "Kirim judul, penulis atau ISBN ke Open Library dan Google Books.",
   ],
-  cover: ["Sampul", "Unduh gambar dari penyedia sampul yang dipilih."],
+  cover: [
+    "Sampul",
+    "Muat sampul otomatis saat menelusuri katalog dan hasil pencarian metadata.",
+  ],
   sync: [
     "Sinkronisasi pribadi",
     "Kirim data pustaka dan berkas pilihan ke WebDAV atau S3 Anda.",
@@ -1910,26 +1958,27 @@ export async function setNetworkPermission(
   window.dispatchEvent(new Event("yomiri-network"));
   return result;
 }
-async function requestAccess(feature: NetworkFeature) {
-  if (!isTauriRuntime())
-    throw new Error("Buka aplikasi Yomiri untuk mengakses layanan ini.");
+async function requestAccess(feature: "sync" | "mail" | "progress" | "anki") {
+  requireNativeService();
   if ((await networkPermissions()).includes(feature)) return;
-  const [title, text] = networkLabels[feature];
+  const [title, text] = networkLabels[feature].map((key) => tr(key));
   const answer = await invoke<string>("plugin:dialog|message", {
     title,
     message:
       text +
-      "\n\nIzinkan selama sesi ini? Anda dapat mencabut izin melalui Pengaturan.",
+      tr(
+        "\n\nIzinkan selama sesi ini? Anda dapat mencabut izin melalui Pengaturan.",
+      ),
     buttons: "OkCancel",
   });
   if (answer !== "Ok") {
-    throw new Error("Akses dibatalkan.");
+    throw new Error(tr("Akses dibatalkan."));
   }
   await setNetworkPermission(feature, true);
 }
 
 export async function openWebSearch(url: string) {
-  await requestAccess("web");
+  requireNativeService();
   await invoke<void>("open_web_search", { url });
 }
 
@@ -1939,7 +1988,7 @@ export async function downloadUpdate(
   includePrerelease: boolean,
   onProgress: (value: number) => void,
 ) {
-  await requestAccess("updates");
+  requireNativeService();
   const stop = await listen<number>("yomiri://download-progress", (e) =>
     onProgress(e.payload),
   );
@@ -1996,6 +2045,6 @@ export async function storageReport(): Promise<StorageReport> {
 }
 
 export async function previewCover(url: string) {
-  await requestAccess("cover");
+  requireNativeService();
   return invoke<string>("preview_cover", { url });
 }

@@ -490,6 +490,34 @@ body,
     margin: 1.5em 0;
 }
 
+/* Keep horizontal drags in the reader. Android retains vertical panning and pinch zoom. */
+[data-page-swipe], [data-page-swipe] .hr-paginated-viewport {
+    touch-action: pan-y pinch-zoom;
+    overscroll-behavior-x: contain;
+}
+[data-page-swipe] {
+    position: relative;
+}
+[data-page-swipe][data-turn]::after {
+    content: "";
+    pointer-events: none;
+    position: absolute;
+    inset: var(--hr-fold-top) 0 auto;
+    height: 100%;
+    z-index: 20;
+    background: linear-gradient(to left,
+        var(--hr-sheet, var(--hr-bg)) 0,
+        var(--hr-sheet, var(--hr-bg)) max(0%, calc(var(--hr-fold) - 7%)),
+        color-mix(in srgb, var(--hr-sheet, var(--hr-bg)) 79%, black) var(--hr-fold),
+        var(--hr-sheet, var(--hr-bg)) var(--hr-fold),
+        color-mix(in srgb, var(--hr-sheet, var(--hr-bg)) 90%, white) calc(var(--hr-fold) + var(--hr-fold-width) * .65),
+        color-mix(in srgb, var(--hr-sheet, var(--hr-bg)) 75%, black) calc(var(--hr-fold) + var(--hr-fold-width)),
+        transparent calc(var(--hr-fold) + var(--hr-fold-width) * 1.12));
+}
+[data-page-swipe][data-turn="right"]::after {
+    transform: scaleX(-1);
+}
+
 /* Paginated horizontal multi-column container hides scrollbars cleanly */
 .hr-paginated-viewport {
     scrollbar-width: none;
@@ -883,6 +911,33 @@ input[type="checkbox"]:checked::after {
     transition:
         background-color 120ms ease,
         color 120ms ease;
+}
+
+@media (max-width: 767px), (pointer: coarse) and (max-height: 500px) {
+    .hr-segment-full > .hr-segment-btn {
+        min-height: 36px;
+    }
+    .hr-stats-range {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        width: 100%;
+    }
+    .hr-stats-range > .hr-segment-btn {
+        min-height: 36px;
+        padding-inline: 2px;
+    }
+}
+
+/* Keep filters and results reachable together in landscape and above the keyboard. */
+@media (max-height: 520px) {
+    .hr-list-workspace {
+        display: block;
+        overflow-y: auto;
+    }
+
+    .hr-list-workspace > .hr-list-content {
+        overflow: visible;
+    }
 }
 
 .hr-segment-btn:hover {

@@ -362,7 +362,7 @@ pub async fn download_verified_cover_bytes(url: &str) -> YomiriResult<(String, V
     let trimmed = url.trim();
     if !trimmed.starts_with("https://") {
         return Err(YomiriError::ValidationError(
-            "URL sampul harus menggunakan http:// atau https://".to_string(),
+            "URL sampul harus menggunakan HTTPS".to_string(),
         ));
     }
 

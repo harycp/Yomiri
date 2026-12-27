@@ -1,3 +1,4 @@
+import { tr, type Message } from "./i18n";
 /**
  * Canonical cross-platform Keyboard Shortcut registry, matcher, conflict detector & recorder.
  * Uses normalized strings (`Mod+K`, `ArrowRight`, `Shift+Space`) where `Mod` maps to `Ctrl`
@@ -19,7 +20,7 @@ export type ShortcutActionId =
 
 export interface ShortcutActionMeta {
   id: ShortcutActionId;
-  label: string;
+  label: Message;
   group: "Umum" | "Ruang Baca";
   defaults: string[];
 }
@@ -173,7 +174,7 @@ export function formatBindingLabel(binding: string): string {
       if (p === "ArrowLeft") return "←";
       if (p === "ArrowUp") return "↑";
       if (p === "ArrowDown") return "↓";
-      if (p === "Space") return "Spasi";
+      if (p === "Space") return tr("Spasi");
       if (p === "Escape") return "Esc";
       return p;
     })

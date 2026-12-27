@@ -1,3 +1,4 @@
+import { tr } from "../lib/i18n";
 import { create } from "zustand";
 import {
   type AppInfo,
@@ -260,7 +261,7 @@ export const useYomiriStore = create<YomiriState>((set, get) => ({
       await Promise.all([get().refreshStorageState(), get().refreshLibrary()]);
       return report;
     } catch (err) {
-      set({ statusMessage: `Sinkronisasi gagal: ${String(err)}` });
+      set({ statusMessage: tr("Sinkronisasi gagal: {0}", String(err)) });
       await get().refreshStorageState();
       return null;
     } finally {
@@ -482,12 +483,15 @@ export const useYomiriStore = create<YomiriState>((set, get) => ({
       if (imported.length > 0) {
         await get().refreshLibrary();
         set({
-          statusMessage: `${imported.length} buku berhasil diimpor ke perpustakaan.`,
+          statusMessage: tr(
+            "{0} buku berhasil diimpor ke perpustakaan.",
+            imported.length,
+          ),
           activeTabId: "library",
         });
       }
     } catch (err) {
-      set({ statusMessage: `Gagal mengimpor buku: ${String(err)}` });
+      set({ statusMessage: tr("Gagal mengimpor buku: {0}", String(err)) });
     } finally {
       set({ importing: false });
     }
@@ -501,11 +505,14 @@ export const useYomiriStore = create<YomiriState>((set, get) => ({
       if (imported.length > 0) {
         await get().refreshLibrary();
         set({
-          statusMessage: `${imported.length} buku berhasil diimpor ke perpustakaan.`,
+          statusMessage: tr(
+            "{0} buku berhasil diimpor ke perpustakaan.",
+            imported.length,
+          ),
         });
       }
     } catch (err) {
-      set({ statusMessage: `Gagal mengimpor buku: ${String(err)}` });
+      set({ statusMessage: tr("Gagal mengimpor buku: {0}", String(err)) });
     } finally {
       set({ importing: false });
     }
@@ -541,7 +548,7 @@ export const useYomiriStore = create<YomiriState>((set, get) => ({
       }));
       void get().refreshLibrary();
     } catch (err) {
-      set({ statusMessage: `Gagal membuka buku: ${String(err)}` });
+      set({ statusMessage: tr("Gagal membuka buku: {0}", String(err)) });
     }
   },
 
@@ -619,8 +626,8 @@ export const useYomiriStore = create<YomiriState>((set, get) => ({
     set({
       statusMessage:
         status === "finished"
-          ? "Buku ditandai selesai (100%)."
-          : "Status buku direset ke belum dibaca.",
+          ? tr("Buku ditandai selesai (100%).")
+          : tr("Status buku direset ke belum dibaca."),
     });
   },
 
@@ -628,10 +635,12 @@ export const useYomiriStore = create<YomiriState>((set, get) => ({
     try {
       const saved = await exportBookHdz(bookId);
       if (saved) {
-        set({ statusMessage: "Paket buku portabel .hdz berhasil diekspor." });
+        set({
+          statusMessage: tr("Paket buku portabel .hdz berhasil diekspor."),
+        });
       }
     } catch (err) {
-      set({ statusMessage: `Gagal ekspor .hdz: ${String(err)}` });
+      set({ statusMessage: tr("Gagal ekspor .hdz: {0}", String(err)) });
     }
   },
 
@@ -639,20 +648,20 @@ export const useYomiriStore = create<YomiriState>((set, get) => ({
     await get().closeBookTab(bookId);
     await deleteBook(bookId, false);
     await get().refreshLibrary();
-    set({ statusMessage: "Buku dipindahkan ke Sampah." });
+    set({ statusMessage: tr("Buku dipindahkan ke Sampah.") });
   },
 
   restoreFromTrash: async (bookId) => {
     await restoreBook(bookId);
     await get().refreshLibrary();
-    set({ statusMessage: "Buku berhasil dipulihkan dari Sampah." });
+    set({ statusMessage: tr("Buku berhasil dipulihkan dari Sampah.") });
   },
 
   deletePermanently: async (bookId) => {
     await get().closeBookTab(bookId);
     await deleteBook(bookId, true);
     await get().refreshLibrary();
-    set({ statusMessage: "Buku dihapus permanen dari perpustakaan." });
+    set({ statusMessage: tr("Buku dihapus permanen dari perpustakaan.") });
   },
 
   addShelf: async (name) => {
@@ -679,7 +688,7 @@ export const useYomiriStore = create<YomiriState>((set, get) => ({
       const shelfBooks = await listShelfBooks(shelfId);
       set({ shelfBooks });
     }
-    set({ statusMessage: "Buku ditambahkan ke rak." });
+    set({ statusMessage: tr("Buku ditambahkan ke rak.") });
   },
 
   removeBookFromActiveShelf: async (bookId) => {

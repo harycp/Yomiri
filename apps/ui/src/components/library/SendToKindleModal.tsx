@@ -1,3 +1,4 @@
+import { displayAuthor, tr } from "../../lib/i18n";
 import { useState } from "react";
 import { AlertTriangle, CheckCircle2, Mail, Send, X } from "lucide-react";
 import { type Book, buildYomiriUrl, sendToKindle } from "../../lib/tauri";
@@ -62,7 +63,7 @@ export function SendToKindleModal({
     if (!/^[^@\s]+@(?:free\.)?kindle\.com$/i.test(cleanEmail)) {
       setFeedback({
         ok: false,
-        message: "Gunakan alamat @kindle.com atau @free.kindle.com.",
+        message: tr("Gunakan alamat @kindle.com atau @free.kindle.com."),
       });
       return;
     }
@@ -110,7 +111,7 @@ export function SendToKindleModal({
               className="h-4 w-4"
               style={{ color: "var(--hr-text-muted)" }}
             />
-            <span>Kirim ke Kindle</span>
+            <span>{tr("Kirim ke Kindle")}</span>
           </div>
           <button
             type="button"
@@ -136,7 +137,7 @@ export function SendToKindleModal({
               ) : (
                 <EmptyCover
                   title={book.title}
-                  author={book.author}
+                  author={displayAuthor(book.author)}
                   format={book.format}
                 />
               )}
@@ -147,7 +148,7 @@ export function SendToKindleModal({
                 className="mt-0.5 truncate text-[11px]"
                 style={{ color: "var(--hr-text-muted)" }}
               >
-                {book.author}
+                {displayAuthor(book.author)}
               </div>
               <div
                 className="mt-1 text-[11px] tabular-nums uppercase"
@@ -168,7 +169,9 @@ export function SendToKindleModal({
                 style={{ color: "var(--hr-amber)" }}
               />
               <span style={{ color: "var(--hr-amber)" }}>
-                Ukuran buku melebihi batas lampiran 50 MB Amazon Send-to-Kindle.
+                {tr(
+                  "Ukuran buku melebihi batas lampiran 50 MB Amazon Send-to-Kindle.",
+                )}
               </span>
             </div>
           )}
@@ -176,25 +179,25 @@ export function SendToKindleModal({
           {/* Recipient */}
           <label className="block space-y-1 text-xs">
             <span style={{ color: "var(--hr-text-muted)" }}>
-              Alamat Email Kindle Tujuan
+              {tr("Alamat Email Kindle Tujuan")}
             </span>
             <input
               type="email"
               required
               value={recipientEmail}
               onChange={(e) => setRecipientEmail(e.target.value)}
-              placeholder="nama_anda@kindle.com"
+              placeholder={tr("nama_anda@kindle.com")}
               className="hr-input h-9 w-full px-3 text-xs"
             />
           </label>
 
           <div className="flex items-center justify-between gap-3 text-xs">
-            <span>Simpan sebagai alamat Kindle bawaan</span>
+            <span>{tr("Simpan sebagai alamat Kindle bawaan")}</span>
             <button
               type="button"
               role="switch"
               aria-checked={saveDefault}
-              aria-label="Simpan sebagai alamat Kindle bawaan"
+              aria-label={tr("Simpan sebagai alamat Kindle bawaan")}
               onClick={() => setSaveDefault((v) => !v)}
               className="hr-switch"
             >
@@ -208,21 +211,21 @@ export function SendToKindleModal({
               className="text-xs font-medium"
               style={{ color: "var(--hr-text-muted)" }}
             >
-              Email pribadi
+              {tr("Email pribadi")}
             </div>
             {!hasPersonalSmtp && (
               <div
                 className="hr-card-inset flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-[11px]"
                 style={{ color: "var(--hr-text-muted)" }}
               >
-                <span>Email pengirim pribadi belum diatur.</span>
+                <span>{tr("Email pengirim pribadi belum diatur.")}</span>
                 <button
                   type="button"
                   onClick={handleOpenSyncSetup}
                   className="shrink-0 font-semibold hover:underline"
                   style={{ color: "var(--hr-text)" }}
                 >
-                  Atur Email
+                  {tr("Atur Email")}
                 </button>
               </div>
             )}
@@ -252,7 +255,7 @@ export function SendToKindleModal({
               onClick={onClose}
               className="hr-btn-ghost"
             >
-              Tutup
+              {tr("Tutup")}
             </button>
             <button
               type="submit"
@@ -260,7 +263,7 @@ export function SendToKindleModal({
               className="hr-btn-primary-sm disabled:opacity-50"
             >
               <Send className="h-3.5 w-3.5" />
-              <span>{sending ? "Mengirim…" : "Kirim ke Kindle"}</span>
+              <span>{sending ? tr("Mengirim…") : tr("Kirim ke Kindle")}</span>
             </button>
           </div>
         </form>

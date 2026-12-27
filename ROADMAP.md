@@ -25,7 +25,7 @@ See the [offline checklist](docs/OFFLINE_GUIDE.md) and
 
 - [x] Retire the shared account and server workflow from the active workspace.
 - [x] Add a searchable public catalog directory and manual in-app installer downloads.
-- [x] Require session grants for optional network actions.
+- [x] Enable public lookups by default and require session grants for private transfers.
 - [ ] Complete real-device offline traffic, permission revocation and installer upgrade checks.
 - [ ] Test archive recovery after disk exhaustion and interruption across Windows and Android.
 - [x] Publish a [signed Android package](https://github.com/harycp/Yomiri/releases/tag/v0.2.0).

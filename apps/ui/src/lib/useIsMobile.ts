@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 
-const MOBILE_QUERY = "(max-width: 767px)";
+const MOBILE_QUERY =
+  "(max-width: 767px), (pointer: coarse) and (max-height: 500px)";
 
 /**
- * Reactive viewport check matching compact mobile phone widths (<= 767px).
+ * Compact screens and phones rotated to landscape.
  * Used to switch drawers/bottom-sheets/navigation cleanly without breaking desktop layout.
  */
 export function useIsMobile(): boolean {

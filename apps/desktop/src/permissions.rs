@@ -19,7 +19,18 @@ pub enum Feature {
 
 impl Default for Permissions {
     fn default() -> Self {
-        Self(watch::channel(vec![]).0)
+        // Public lookups run only from a user action. Uploads of library data
+        // still require an explicit grant for the current session.
+        Self(
+            watch::channel(vec![
+                Feature::Catalog,
+                Feature::Metadata,
+                Feature::Cover,
+                Feature::Web,
+                Feature::Updates,
+            ])
+            .0,
+        )
     }
 }
 pub struct Permissions(watch::Sender<Vec<Feature>>);
@@ -80,14 +91,28 @@ mod tests {
     async fn grants_are_scoped_and_revocable() {
         let policy = Permissions::default();
         let job = || async { Ok(42) };
-        assert!(policy.run(Feature::Catalog, job()).await.is_err());
-        policy.0.send_replace(vec![Feature::Catalog]);
-        assert_eq!(policy.run(Feature::Catalog, job()).await, Ok(42));
-        assert!(policy.run(Feature::Mail, job()).await.is_err());
+        for feature in [
+            Feature::Catalog,
+            Feature::Metadata,
+            Feature::Cover,
+            Feature::Web,
+            Feature::Updates,
+        ] {
+            assert_eq!(policy.run(feature, job()).await, Ok(42));
+        }
+        for feature in [
+            Feature::Sync,
+            Feature::Mail,
+            Feature::Progress,
+            Feature::Anki,
+        ] {
+            assert!(policy.run(feature, job()).await.is_err());
+        }
         let task = policy.run::<()>(Feature::Catalog, std::future::pending());
         tokio::pin!(task);
         tokio::select! {biased; _ = &mut task => panic!(), _ = tokio::task::yield_now()=>{}}
-        policy.0.send_replace(vec![]);
+        policy.clear();
         assert!(task.await.is_err());
+        assert!(policy.run(Feature::Cover, job()).await.is_err());
     }
 }

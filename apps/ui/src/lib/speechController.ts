@@ -11,6 +11,7 @@
  *    and stall watchdog.
  */
 
+import { tr } from "./i18n";
 import { listSystemSpeechVoices, synthesizeSystemSpeech } from "./tauri";
 
 export interface FriendlyVoiceOption {
@@ -28,23 +29,23 @@ const NATIVE_PREFIX = "native:";
 
 export function formatFriendlyLang(lang: string): string {
   const norm = (lang || "").trim().toLowerCase().replace("_", "-");
-  if (norm.startsWith("id")) return "Bahasa Indonesia";
-  if (norm.startsWith("ms")) return "Bahasa Melayu";
-  if (norm === "en-us") return "Inggris (AS)";
-  if (norm === "en-gb") return "Inggris (UK)";
-  if (norm === "en-au") return "Inggris (AU)";
-  if (norm.startsWith("en")) return "Bahasa Inggris";
+  if (norm.startsWith("id")) return tr("Bahasa Indonesia");
+  if (norm.startsWith("ms")) return tr("Bahasa Melayu");
+  if (norm === "en-us") return tr("Inggris (AS)");
+  if (norm === "en-gb") return tr("Inggris (UK)");
+  if (norm === "en-au") return tr("Inggris (AU)");
+  if (norm.startsWith("en")) return tr("Bahasa Inggris");
   if (norm.startsWith("zh-tw") || norm.startsWith("zh-hk"))
-    return "Mandarin (Tradisional)";
-  if (norm.startsWith("zh")) return "Mandarin";
-  if (norm.startsWith("ja")) return "Bahasa Jepang";
-  if (norm.startsWith("ko")) return "Bahasa Korea";
-  if (norm.startsWith("ar")) return "Bahasa Arab";
-  if (norm.startsWith("fr")) return "Bahasa Prancis";
-  if (norm.startsWith("de")) return "Bahasa Jerman";
-  if (norm.startsWith("es")) return "Bahasa Spanyol";
-  if (norm.startsWith("nl")) return "Bahasa Belanda";
-  return lang || "Lainnya";
+    return tr("Mandarin (Tradisional)");
+  if (norm.startsWith("zh")) return tr("Mandarin");
+  if (norm.startsWith("ja")) return tr("Bahasa Jepang");
+  if (norm.startsWith("ko")) return tr("Bahasa Korea");
+  if (norm.startsWith("ar")) return tr("Bahasa Arab");
+  if (norm.startsWith("fr")) return tr("Bahasa Prancis");
+  if (norm.startsWith("de")) return tr("Bahasa Jerman");
+  if (norm.startsWith("es")) return tr("Bahasa Spanyol");
+  if (norm.startsWith("nl")) return tr("Bahasa Belanda");
+  return lang || tr("Lainnya");
 }
 
 function langSortRank(lang: string): number {
@@ -261,12 +262,12 @@ export class OfflineSpeechController {
         this.clearTimers();
         this.cleanupAudio();
         if (ok) params.onFinished();
-        else params.onError(errMsg ?? "Pembacaan suara terhenti.");
+        else params.onError(errMsg ?? tr("Pembacaan suara terhenti."));
       };
 
       audio.onended = () => settle(true);
       audio.onerror = () =>
-        settle(false, "Suara tidak dapat diputar pada kalimat ini.");
+        settle(false, tr("Suara tidak dapat diputar pada kalimat ini."));
 
       this.activeObjectUrl = url;
       this.activeAudio = audio;
@@ -280,7 +281,7 @@ export class OfflineSpeechController {
           ? err
           : err instanceof Error
             ? err.message
-            : "Gagal memulai pembacaan suara.",
+            : tr("Gagal memulai pembacaan suara."),
       );
     }
   }
@@ -295,7 +296,7 @@ export class OfflineSpeechController {
     onError: (reason: string) => void;
   }): void {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-      params.onError("Perangkat ini belum mendukung fitur baca suara.");
+      params.onError(tr("Perangkat ini belum mendukung fitur baca suara."));
       return;
     }
 
@@ -320,7 +321,7 @@ export class OfflineSpeechController {
           voices.find((v) => v.localService) ??
           voices[0]);
       if (!matched) {
-        params.onError("Suara lokal tidak tersedia di perangkat ini.");
+        params.onError(tr("Suara lokal tidak tersedia di perangkat ini."));
         return;
       }
       if (matched) {
@@ -333,13 +334,13 @@ export class OfflineSpeechController {
         this.clearTimers();
         this.activeUtterance = null;
         if (ok) params.onFinished();
-        else params.onError(errMsg ?? "Pembacaan suara terhenti.");
+        else params.onError(errMsg ?? tr("Pembacaan suara terhenti."));
       };
 
       utt.onend = () => settle(true);
       utt.onerror = (ev) => {
         if (ev.error === "canceled" || ev.error === "interrupted") return;
-        settle(false, "Suara tidak dapat diputar pada kalimat ini.");
+        settle(false, tr("Suara tidak dapat diputar pada kalimat ini."));
       };
 
       this.activeUtterance = utt;
@@ -362,7 +363,7 @@ export class OfflineSpeechController {
       try {
         synth.speak(utt);
       } catch {
-        settle(false, "Gagal memulai pembacaan suara.");
+        settle(false, tr("Gagal memulai pembacaan suara."));
       }
     }, 40);
   }

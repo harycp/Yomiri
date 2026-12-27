@@ -289,10 +289,25 @@ fn materialize_picked_file(
     })
 }
 
+// Resolve native dialog labels from the same saved preference as the WebView.
+fn dialog_text<T>(app: &AppHandle, indonesian: T, english: T) -> T {
+    let use_english = app
+        .state::<AppState>()
+        .storage
+        .get_settings()
+        .is_ok_and(|settings| {
+            settings
+                .locale
+                .split(['-', '_'])
+                .next()
+                .is_some_and(|lang| lang.eq_ignore_ascii_case("en"))
+        });
+    if use_english { english } else { indonesian }
+}
+
 async fn pick_files_async(
     app: &AppHandle,
-    title: &str,
-    filter_name: &str,
+    (title, filter_name): (&str, &str),
     extensions: &[&str],
 ) -> Option<Vec<FilePath>> {
     let (tx, rx) = tokio::sync::oneshot::channel();
@@ -313,8 +328,7 @@ async fn pick_files_async(
 
 async fn pick_file_async(
     app: &AppHandle,
-    title: &str,
-    filter_name: &str,
+    (title, filter_name): (&str, &str),
     extensions: &[&str],
 ) -> Option<FilePath> {
     let (tx, rx) = tokio::sync::oneshot::channel();
@@ -335,9 +349,8 @@ async fn pick_file_async(
 
 async fn save_file_async(
     app: &AppHandle,
-    title: &str,
+    (title, filter_name): (&str, &str),
     default_name: &str,
-    filter_name: &str,
     extensions: &[&str],
 ) -> Option<FilePath> {
     let (tx, rx) = tokio::sync::oneshot::channel();
@@ -413,8 +426,11 @@ async fn pick_and_import_books(
 ) -> Result<Vec<Book>, String> {
     let picked = pick_files_async(
         &app,
-        "Import Buku ke Yomiri",
-        "E-Books, Dokumen & Komik",
+        dialog_text(
+            &app,
+            ("Impor buku ke Yomiri", "Buku, dokumen & komik"),
+            ("Import books into Yomiri", "Books, documents & comics"),
+        ),
         &[
             "epub", "pdf", "mobi", "prc", "azw", "azw3", "kf8", "docx", "doc", "rtf", "umd", "chm",
             "xps", "oxps", "djvu", "djv", "ofd", "pptx", "ppt", "cbz", "cbr", "cbt", "cb7", "txt",
@@ -832,8 +848,14 @@ async fn pick_and_import_font(
 ) -> Result<Option<CustomFont>, String> {
     let picked = pick_file_async(
         &app,
-        "Import Font Kustom (.ttf, .otf, .woff, .woff2)",
-        "Font Files",
+        dialog_text(
+            &app,
+            (
+                "Impor font kustom (.ttf, .otf, .woff, .woff2)",
+                "Berkas font",
+            ),
+            ("Import custom font (.ttf, .otf, .woff, .woff2)", "Fonts"),
+        ),
         &["ttf", "otf", "woff", "woff2"],
     )
     .await;
@@ -924,9 +946,12 @@ async fn export_annotations(
 
     let dest = save_file_async(
         &app,
-        "Ekspor Catatan & Sorotan",
+        dialog_text(
+            &app,
+            ("Ekspor catatan & sorotan", "Berkas ekspor"),
+            ("Export notes & highlights", "Export file"),
+        ),
         &default_name,
-        "Export File",
         &[ext.as_str()],
     )
     .await;
@@ -951,8 +976,11 @@ async fn pick_and_import_annotations(
 ) -> Result<Option<ImportReport>, String> {
     let picked = pick_file_async(
         &app,
-        "Impor Catatan & Sorotan (.json / .csv)",
-        "Annotations",
+        dialog_text(
+            &app,
+            ("Impor catatan & sorotan (.json / .csv)", "Anotasi"),
+            ("Import notes & highlights (.json / .csv)", "Annotations"),
+        ),
         &["json", "csv"],
     )
     .await;
@@ -979,9 +1007,12 @@ async fn save_binary_export(
 ) -> Result<bool, String> {
     let dest = save_file_async(
         &app,
-        "Simpan Kartu Kutipan",
+        dialog_text(
+            &app,
+            ("Simpan kartu kutipan", "Gambar"),
+            ("Save quote card", "Image"),
+        ),
         &default_name,
-        "Image",
         &[extension.as_str()],
     )
     .await;
@@ -1031,9 +1062,12 @@ async fn export_book_hdz(
 
     let dest = save_file_async(
         &app,
-        "Ekspor Paket Portabel .hdz",
+        dialog_text(
+            &app,
+            ("Ekspor paket portabel .hdz", "Paket buku Yomiri"),
+            ("Export portable .hdz package", "Yomiri book package"),
+        ),
         &default_name,
-        "Yomiri Book Archive",
         &["hdz"],
     )
     .await;
@@ -1058,8 +1092,11 @@ async fn pick_and_inspect_hdz(
 ) -> Result<Option<HdzInspectReport>, String> {
     let picked = pick_file_async(
         &app,
-        "Impor Paket Portabel .hdz",
-        "Yomiri Book Archive",
+        dialog_text(
+            &app,
+            ("Impor paket portabel .hdz", "Paket buku Yomiri"),
+            ("Import portable .hdz package", "Yomiri book package"),
+        ),
         &["hdz"],
     )
     .await;
@@ -1111,8 +1148,11 @@ async fn pick_and_import_hdz(
 ) -> Result<Option<ImportReport>, String> {
     let picked = pick_file_async(
         &app,
-        "Impor Paket Portabel .hdz",
-        "Yomiri Book Archive",
+        dialog_text(
+            &app,
+            ("Impor paket portabel .hdz", "Paket buku Yomiri"),
+            ("Import portable .hdz package", "Yomiri book package"),
+        ),
         &["hdz"],
     )
     .await;
@@ -1185,9 +1225,12 @@ async fn export_full_backup(
     let stamp = Utc::now().format("%Y%m%d");
     let dest = save_file_async(
         &app,
-        "Ekspor Backup Lengkap Vault Yomiri",
+        dialog_text(
+            &app,
+            ("Cadangkan perpustakaan Yomiri", "Arsip cadangan"),
+            ("Back up Yomiri library", "Backup archive"),
+        ),
         &format!("yomiri-backup-{stamp}.zip"),
-        "Backup Archive",
         &["zip"],
     )
     .await;
@@ -1213,8 +1256,11 @@ async fn pick_and_restore_full_backup(
 ) -> Result<bool, String> {
     let picked = pick_file_async(
         &app,
-        "Pulihkan Backup Lengkap Vault Yomiri",
-        "Backup Archive",
+        dialog_text(
+            &app,
+            ("Pulihkan perpustakaan Yomiri", "Arsip cadangan"),
+            ("Restore Yomiri library", "Backup archive"),
+        ),
         &["zip"],
     )
     .await;
@@ -1341,7 +1387,11 @@ async fn pick_sync_folder(app: AppHandle) -> Result<Option<String>, String> {
         let picked = app
             .dialog()
             .file()
-            .set_title("Pilih Folder Sinkronisasi Lokal / Cloud Drive")
+            .set_title(dialog_text(
+                &app,
+                "Pilih folder sinkronisasi",
+                "Choose a sync folder",
+            ))
             .blocking_pick_folder();
         Ok(picked.and_then(|fp| fp.as_path().map(|p| p.to_string_lossy().to_string())))
     }
@@ -1483,9 +1533,16 @@ async fn lookup_book_metadata(
 async fn preview_cover(policy: State<'_, Permissions>, url: String) -> Result<String, String> {
     policy
         .run(Feature::Cover, async {
-            let (ext, bytes) = download_verified_cover_bytes(&url)
-                .await
-                .map_err(|_| "Sampul tidak dapat dimuat.".to_string())?;
+            // A long catalog can expose many thumbnails at once on a tablet.
+            static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+            let _slot = SLOTS.acquire().await.map_err(|_| "Pratinjau dihentikan.")?;
+            let (ext, bytes) = tokio::time::timeout(
+                std::time::Duration::from_secs(12),
+                download_verified_cover_bytes(&url),
+            )
+            .await
+            .map_err(|_| "Sampul tidak merespons.".to_string())?
+            .map_err(|_| "Sampul tidak dapat dimuat.".to_string())?;
             let mime = if ext == "jpg" { "jpeg" } else { &ext };
             Ok(format!(
                 "data:image/{mime};base64,{}",
@@ -1590,6 +1647,57 @@ fn list_ocr_book_pages(state: State<'_, AppState>, book_id: String) -> Result<Ve
         .storage
         .list_ocr_page_indices(&book_id)
         .map_err(|e| e.to_string())
+}
+
+/// The host owns book identity, geometry normalization, timestamps and the search index.
+#[tauri::command]
+async fn save_pdf_recognition(
+    state: State<'_, AppState>,
+    book_id: String,
+    page_index: u32,
+    lang: String,
+    tsv: String,
+) -> Result<OcrPageResult, String> {
+    if Uuid::parse_str(&book_id).is_err()
+        || !matches!(lang.as_str(), "ind" | "eng" | "ind+eng")
+        || tsv.len() > 2 * 1024 * 1024
+        || tsv.lines().count() > 24000
+    {
+        return Err("Data pengenalan teks tidak valid".into());
+    }
+    let book = state
+        .storage
+        .get_book(&book_id)
+        .map_err(|e| e.to_string())?
+        .ok_or("Buku tidak ditemukan")?;
+    if book.format != yomiri_models::BookFormat::Pdf
+        || book.deleted_at.is_some()
+        || page_index >= book.page_count.max(0) as u32
+    {
+        return Err("Halaman PDF tidak valid".into());
+    }
+    let (width, height, lines) = local_ocr::parse_tesseract_tsv(&tsv);
+    if !(1..=2400).contains(&width) || !(1..=2400).contains(&height) {
+        return Err("Ukuran halaman tidak valid".into());
+    }
+    let result = OcrPageResult {
+        book_id,
+        page_index,
+        engine: "local-pdf".into(),
+        lang,
+        width,
+        height,
+        plain_text: local_ocr::build_plain_text_from_lines(&lines),
+        lines,
+        updated_at: Utc::now(),
+    };
+    if !result.plain_text.is_empty() {
+        state
+            .storage
+            .upsert_ocr_page(&result)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(result)
 }
 
 #[tauri::command]
@@ -1706,8 +1814,14 @@ async fn pick_and_import_dictionary(
 ) -> Result<Option<LocalDictionary>, String> {
     let picked = pick_file_async(
         &app,
-        "Pilih Berkas Kamus (.mdx atau .ifo)",
-        "Kamus Lokal",
+        dialog_text(
+            &app,
+            ("Pilih berkas kamus (.mdx atau .ifo)", "Kamus lokal"),
+            (
+                "Choose a dictionary file (.mdx or .ifo)",
+                "Local dictionary",
+            ),
+        ),
         &["mdx", "ifo"],
     )
     .await;
@@ -2006,7 +2120,11 @@ async fn pick_obsidian_folder(app: AppHandle) -> Result<Option<String>, String> 
         let picked = tauri::async_runtime::spawn_blocking(move || {
             app.dialog()
                 .file()
-                .set_title("Pilih Folder Catatan Markdown / Obsidian")
+                .set_title(dialog_text(
+                    &app,
+                    "Pilih folder catatan Markdown / Obsidian",
+                    "Choose a Markdown / Obsidian notes folder",
+                ))
                 .blocking_pick_folder()
         })
         .await
@@ -2154,9 +2272,12 @@ async fn download_update(
             let name = updater::installer_name(&version, &extension)?;
             let Some(dest) = save_file_async(
                 &app,
-                "Simpan pembaruan Yomiri",
+                dialog_text(
+                    &app,
+                    ("Simpan pembaruan Yomiri", "Pemasang"),
+                    ("Save Yomiri update", "Installer"),
+                ),
                 &name,
-                "Installer",
                 &[&extension],
             )
             .await
@@ -2426,6 +2547,7 @@ pub fn run() {
             get_ocr_page,
             list_ocr_book_pages,
             ocr_pdf_page_bytes,
+            save_pdf_recognition,
             ocr_book_page,
             clear_book_ocr_cache,
             // Phase 5 IPC Commands (34 commands -> 126 total)

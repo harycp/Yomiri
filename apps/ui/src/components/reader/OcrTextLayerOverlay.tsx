@@ -1,3 +1,4 @@
+import { tr } from "../../lib/i18n";
 import { useMemo } from "react";
 import type { FixedTextSpan, OcrPageResult } from "../../lib/tauri";
 
@@ -91,7 +92,7 @@ export function OcrTextLayerOverlay({
     <div
       className={`hr-pdf-text-layer absolute inset-0 overflow-hidden select-text ${className}`}
       style={{ zIndex: 3, pointerEvents: "auto" }}
-      aria-label="Lapisan teks"
+      aria-label={tr("Lapisan teks")}
     >
       {spans.map((span) => {
         const boxH = Math.max(8, span.h * heightPx);

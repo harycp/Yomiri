@@ -1,3 +1,4 @@
+import { tr, type Message } from "../../lib/i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   BookMarked,
@@ -40,7 +41,7 @@ interface SelectionPopoverProps {
 
 const STYLE_OPTIONS: {
   id: HighlightStyle;
-  label: string;
+  label: Message;
   icon: React.ReactNode;
 }[] = [
   {
@@ -149,7 +150,7 @@ export function SelectionPopover({
                 key={opt.id}
                 type="button"
                 disabled={submitting}
-                title={opt.label}
+                title={tr(opt.label)}
                 onClick={() => {
                   setStyle(opt.id);
                   setCustomHex(HIGHLIGHT_PALETTES[opt.id][0]);
@@ -172,7 +173,7 @@ export function SelectionPopover({
                 key={hex}
                 type="button"
                 disabled={submitting}
-                title={`Sorot (${hex})`}
+                title={tr("Sorot ({0})", hex)}
                 onClick={() => {
                   setCustomHex(hex);
                   void runOnce(() => onHighlight(style, hex));
@@ -188,7 +189,7 @@ export function SelectionPopover({
             );
           })}
           <label
-            title="Pilih warna kustom"
+            title={tr("Pilih warna kustom")}
             className="flex h-4.5 w-4.5 cursor-pointer items-center justify-center overflow-hidden rounded-full"
             style={{
               background:
@@ -221,41 +222,41 @@ export function SelectionPopover({
           style={{ height: 30, padding: "0 12px", fontSize: 12 }}
         >
           <MessageSquarePlus className="h-3.5 w-3.5" />
-          <span>{submitting ? "Menyimpan…" : "Catatan"}</span>
+          <span>{submitting ? tr("Menyimpan…") : tr("Catatan")}</span>
         </button>
 
         <button
           type="button"
           onClick={() => onCopy(anchor.text)}
-          title="Salin teks"
+          title={tr("Salin teks")}
           className="hr-btn-ghost"
           style={{ color: "var(--hr-text)" }}
         >
           <Copy className="h-3.5 w-3.5" />
-          <span>Salin</span>
+          <span>{tr("Salin")}</span>
         </button>
 
         <button
           type="button"
           onClick={() => onQuoteCard(anchor.text)}
-          title="Buat kartu kutipan"
+          title={tr("Buat kartu kutipan")}
           className="hr-btn-ghost"
           style={{ color: "var(--hr-text)" }}
         >
           <ImageIcon className="h-3.5 w-3.5" />
-          <span>Kartu</span>
+          <span>{tr("Kartu")}</span>
         </button>
 
         {onLookupDictionary && (
           <button
             type="button"
             onClick={() => onLookupDictionary(anchor.text)}
-            title="Cari arti di kamus lokal"
+            title={tr("Cari arti di kamus lokal")}
             className="hr-btn-ghost"
             style={{ color: "var(--hr-text)" }}
           >
             <BookMarked className="h-3.5 w-3.5" />
-            <span>Arti</span>
+            <span>{tr("Arti")}</span>
           </button>
         )}
 
@@ -263,7 +264,7 @@ export function SelectionPopover({
           <button
             type="button"
             onClick={() => onReadFromHere(anchor.text)}
-            title="Bacakan dari teks ini"
+            title={tr("Bacakan dari teks ini")}
             className="hr-icon-btn"
             style={{ width: 30, height: 30 }}
           >
@@ -275,7 +276,7 @@ export function SelectionPopover({
           <button
             type="button"
             onClick={() => onSearchInBook(anchor.text)}
-            title="Cari di buku"
+            title={tr("Cari di buku")}
             className="hr-icon-btn"
             style={{ width: 30, height: 30 }}
           >
@@ -286,7 +287,7 @@ export function SelectionPopover({
         <button
           type="button"
           onClick={() => onSearchWeb(anchor.text)}
-          title="Cari di web"
+          title={tr("Cari di web")}
           className="hr-icon-btn"
           style={{ width: 30, height: 30 }}
         >

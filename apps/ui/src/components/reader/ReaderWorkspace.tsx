@@ -1,3 +1,5 @@
+import { usePageSwipe } from "../../lib/usePageSwipe";
+import { tr } from "../../lib/i18n";
 import { openWebSearch as launchSearch } from "../../lib/tauri";
 import {
   useCallback,
@@ -49,11 +51,12 @@ import {
 } from "../../lib/speechController";
 import {
   acquirePdfDocument,
+  hasPageSizedImage,
   renderPdfPageToPngBytes,
 } from "../../lib/pdfDocumentCache";
 import {
-  type PdfReflowDocumentProfile,
   analyzePdfDocumentProfile,
+  selectPdfText,
   reflowPdfPage,
 } from "../../lib/pdfReflowEngine";
 import {
@@ -218,28 +221,10 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     typeof window !== "undefined" ? window.innerWidth >= 768 : true,
   );
   const [mobileChromeVisible, setMobileChromeVisible] = useState(true);
-  const touchStartRef = useRef<{ x: number; y: number; t: number } | null>(
-    null,
-  );
   const [paperTurn, setPaperTurn] = useState<PaperTurnSnapshot | null>(null);
   const paginatedHostRef = useRef<HTMLDivElement | null>(null);
   const paperTurnIdRef = useRef(0);
   const dragProgressRef = useRef(0);
-  const pointerDragRef = useRef<{
-    pointerId: number;
-    startX: number;
-    startY: number;
-    startTs: number;
-    lastX: number;
-    lastTs: number;
-    direction: "next" | "prev";
-    fromPage: number;
-    targetPage: number;
-    fromScrollLeft: number;
-    toScrollLeft: number;
-    active: boolean;
-  } | null>(null);
-  const suppressClickAfterDragRef = useRef(false);
   const [leftTab, setLeftTab] = useState<LeftPanelTab>("toc");
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [tocFilter, setTocFilter] = useState("");
@@ -251,15 +236,17 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   const [pdfPageCount, setPdfPageCount] = useState<number | null>(null);
   const [pdfOutline, setPdfOutline] = useState<TocNode[] | null>(null);
   const [pdfViewMode, setPdfViewMode] = useState<"fixed" | "reflow">("fixed");
-  const [pdfReflowMeta, setPdfReflowMeta] = useState<{
-    isScannedLikely: boolean;
-    usedOcr: boolean;
-    scanning: boolean;
-  }>({ isScannedLikely: false, usedOcr: false, scanning: false });
-  const [pdfReflowTick, setPdfReflowTick] = useState(0);
-  const pdfProfileCacheRef = useRef<Map<string, PdfReflowDocumentProfile>>(
-    new Map(),
-  );
+  const [pdfReflowMeta, setPdfReflowMeta] = useState({
+    usedOcr: false,
+    hasDigital: false,
+    hasScan: false,
+    scanning: false,
+  });
+  const [pdfSource, setPdfSource] = useState<{
+    key: string;
+    mode: "digital" | "image";
+  } | null>(null);
+  const attemptedScans = useRef(new Set<number>());
 
   // In-book search state
   const [searchInput, setSearchInput] = useState("");
@@ -388,11 +375,8 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
 
   useEffect(() => {
     setPdfViewMode("fixed");
-    setPdfReflowMeta({
-      isScannedLikely: false,
-      usedOcr: false,
-      scanning: false,
-    });
+    setPdfSource(null);
+    attemptedScans.current.clear();
   }, [bookId]);
 
   // Merge effective typography: global + per-book sparse override when enabled
@@ -414,7 +398,10 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   const isPaginated =
     isReflowable && typography.view_mode !== "scroll" && !isVerticalMode;
   const isDouble =
-    isPaginated && typography.view_mode === "double" && stageSize.width >= 700;
+    !isMobile &&
+    isPaginated &&
+    typography.view_mode === "double" &&
+    stageSize.width >= 700;
   const isRtl = typography.direction === "rtl";
 
   const totalUnits = Math.max(
@@ -535,7 +522,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
       if (advanceImmediately) {
         scroller.scrollLeft = opts.toScrollLeft;
         scroller.scrollTop = 0;
-        setCurrentPage(opts.targetPage);
+        if (!opts.dragging) setCurrentPage(opts.targetPage);
       } else if (opts.cancelBack) {
         scroller.scrollLeft = opts.fromScrollLeft;
         scroller.scrollTop = 0;
@@ -664,7 +651,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   const handleResetBookOverride = useCallback(() => {
     setBookStyleOverride(null);
     void deleteBookStyleOverride(bookId);
-    setStatusMessage("Gaya khusus buku direset ke pengaturan global.");
+    setStatusMessage(tr("Gaya khusus buku direset ke pengaturan global."));
   }, [bookId, setStatusMessage]);
 
   const reloadBookData = useCallback(async () => {
@@ -711,7 +698,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
           Math.max(16, typography.margin_vertical_px),
           Math.floor(stageSize.height * 0.18),
         );
-    const availH = Math.max(200, stageSize.height - padY * 2);
+    const availH = Math.max(1, stageSize.height - padY * 2);
 
     if (isDouble) {
       const doubleCanvas = Math.min(stageSize.width, 1360);
@@ -744,7 +731,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
           Math.floor(singleCanvas * 0.28),
         );
     const colGap = 48;
-    const colWidth = Math.max(280, singleCanvas - padX * 2);
+    const colWidth = Math.max(1, singleCanvas - padX * 2);
     const colStep = colWidth + colGap;
     return {
       padY,
@@ -816,10 +803,8 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     const el = stageRef.current;
     if (!el || !isReflowable) return;
     const update = () => {
-      setStageSize({
-        width: Math.max(320, el.clientWidth),
-        height: Math.max(240, el.clientHeight),
-      });
+      const { clientWidth: width, clientHeight: height } = el;
+      if (width && height) setStageSize({ width, height });
     };
     update();
     const ro = new ResizeObserver(update);
@@ -980,7 +965,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
       if (opts?.recordReturn) {
         const curTitle =
           session.sections[currentSection]?.title ??
-          `Bagian ${currentSection + 1}`;
+          tr("Bagian {0}", currentSection + 1);
         captureReturnPoint(curTitle);
       }
       const clamped = Math.max(0, Math.min(nextIndex, totalUnits - 1));
@@ -1120,6 +1105,9 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     totalUnits,
   ]);
 
+  const sourceKey = bookId + ":" + currentSection;
+  const sourceMode = pdfSource?.key === sourceKey ? pdfSource.mode : "auto";
+
   // Load reflowable section HTML + scoped CSS (or spatial PDF Reflow HTML when PDF is in Reflow mode)
   useEffect(() => {
     if (!isReflowable) return;
@@ -1130,6 +1118,12 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     setNeedsTailSpacer(false);
 
     if (isPdfReflow) {
+      setPdfReflowMeta({
+        usedOcr: false,
+        hasDigital: false,
+        hasScan: false,
+        scanning: false,
+      });
       void (async () => {
         try {
           const acquired = await acquirePdfDocument(bookId, protocolOrigin);
@@ -1140,41 +1134,90 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
           releasePdf = acquired.release;
           setPdfPageCount(acquired.doc.numPages);
 
-          let profile = pdfProfileCacheRef.current.get(bookId);
-          if (!profile) {
-            profile = await analyzePdfDocumentProfile(acquired.doc);
-            pdfProfileCacheRef.current.set(bookId, profile);
-          }
-
-          const cachedOcr = await getOcrPage(bookId, currentSection).catch(
-            () => null,
-          );
-          const reflowed = await reflowPdfPage(
+          const [profile, cached] = await Promise.all([
+            analyzePdfDocumentProfile(acquired.doc),
+            getOcrPage(bookId, currentSection).catch(() => null),
+          ]);
+          if (cancelled) return;
+          let scan = cached?.plainText.trim() ? cached : null;
+          const digital = await reflowPdfPage(
             acquired.doc,
             currentSection,
             profile,
-            cachedOcr,
           );
           if (cancelled) return;
-
+          const hasDigital = Boolean(digital.charCount);
+          const shouldCheck =
+            !scan &&
+            sourceMode === "auto" &&
+            !attemptedScans.current.has(currentSection);
+          const requestScan =
+            sourceMode === "image" ||
+            (shouldCheck &&
+              (digital.needsRecognition ||
+                (digital.charCount < 100 &&
+                  (await hasPageSizedImage(
+                    acquired.doc,
+                    currentSection + 1,
+                  ).catch(() => false)))));
+          if (cancelled) return;
+          if (!scan && requestScan) {
+            setPdfReflowMeta({
+              usedOcr: false,
+              hasDigital,
+              hasScan: false,
+              scanning: true,
+            });
+            try {
+              const { bytes } = await renderPdfPageToPngBytes(
+                acquired.doc,
+                currentSection + 1,
+              );
+              if (cancelled) return;
+              attemptedScans.current.add(currentSection);
+              const result = await ocrPdfPageBytes(
+                bookId,
+                currentSection,
+                bytes,
+              );
+              if (cancelled) return;
+              if (result.plainText.trim()) scan = result;
+              else
+                setStatusMessage(
+                  tr(
+                    "Halaman {0} selesai dibaca, belum ada teks terdeteksi.",
+                    currentSection + 1,
+                  ),
+                );
+            } catch {
+              if (cancelled) return;
+              setStatusMessage(
+                tr("Teks pada halaman ini belum dapat dikenali."),
+              );
+            }
+          }
+          const reflowed = scan
+            ? selectPdfText(digital, scan, sourceMode)
+            : digital;
           setPdfReflowMeta({
-            isScannedLikely: reflowed.isScannedLikely,
             usedOcr: reflowed.usedOcr,
+            hasDigital,
+            hasScan: Boolean(scan),
             scanning: false,
           });
           setSectionPayload({
             index: currentSection,
             href: `page-${currentSection + 1}`,
-            html:
-              reflowed.html ||
-              `<p style="color: var(--hr-text-muted)">Tidak ada teks digital pada halaman ${currentSection + 1}.</p>`,
+            html: reflowed.html,
             base_path: "",
             scoped_css: [],
           });
           setLoadingSection(false);
         } catch (err: unknown) {
           if (!cancelled) {
-            setSectionError(`Tampilan teks belum dapat dimuat: ${String(err)}`);
+            setSectionError(
+              tr("Tampilan teks belum dapat dimuat: {0}", String(err)),
+            );
             setLoadingSection(false);
           }
         }
@@ -1195,7 +1238,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
       })
       .catch((err: unknown) => {
         if (!cancelled) {
-          setSectionError(`Gagal memuat bab: ${String(err)}`);
+          setSectionError(tr("Gagal memuat bab: {0}", String(err)));
           setLoadingSection(false);
         }
       });
@@ -1208,48 +1251,10 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     currentSection,
     isPdfReflow,
     isReflowable,
-    pdfReflowTick,
-    protocolOrigin,
-  ]);
-
-  const handleRunOcrForReflowPage = useCallback(async () => {
-    if (!isPdfReflow || pdfReflowMeta.scanning) return;
-    setPdfReflowMeta((prev) => ({ ...prev, scanning: true }));
-    let releasePdf: (() => void) | null = null;
-    try {
-      const acquired = await acquirePdfDocument(bookId, protocolOrigin);
-      releasePdf = acquired.release;
-      const { bytes } = await renderPdfPageToPngBytes(
-        acquired.doc,
-        currentSection + 1,
-        2.2,
-      );
-      const res = await ocrPdfPageBytes(
-        bookId,
-        currentSection,
-        bytes,
-        null,
-        null,
-      );
-      setStatusMessage(
-        res.plainText.trim()
-          ? `Teks halaman ${currentSection + 1} berhasil dikenali (${res.lines.length} baris).`
-          : `Halaman ${currentSection + 1} selesai dibaca, belum ada teks terdeteksi.`,
-      );
-      setPdfReflowTick((t) => t + 1);
-    } catch {
-      setStatusMessage("Teks pada halaman ini belum dapat dikenali.");
-      setPdfReflowMeta((prev) => ({ ...prev, scanning: false }));
-    } finally {
-      releasePdf?.();
-    }
-  }, [
-    bookId,
-    currentSection,
-    isPdfReflow,
-    pdfReflowMeta.scanning,
-    protocolOrigin,
+    pdfSource,
+    sourceMode,
     setStatusMessage,
+    protocolOrigin,
   ]);
 
   const chapterNotes = useMemo(
@@ -1619,6 +1624,10 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   }, [currentPage, isPaginated, isReflowable, scrollRatio, totalPages]);
 
   const computedProgressPct = useMemo(() => {
+    if (isPdfReflow)
+      return Number(
+        (((currentSection + intraSectionRatio) / totalUnits) * 100).toFixed(1),
+      );
     if (isReflowable && session.sections.length > 0) {
       return calculateByteWeightedProgress(
         session.sections,
@@ -1631,6 +1640,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   }, [
     currentSection,
     intraSectionRatio,
+    isPdfReflow,
     isReflowable,
     session.sections,
     totalUnits,
@@ -1650,6 +1660,11 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
       window.clearTimeout(saveTimerRef.current);
     }
 
+    if (
+      isReflowable &&
+      (loadingSection || sectionError || !sectionPayload || paperTurn?.dragging)
+    )
+      return;
     const secInfo = session.sections[currentSection];
     saveTimerRef.current = window.setTimeout(() => {
       let xpath: string | null = null;
@@ -1682,7 +1697,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
         xpath,
         chapter_index: currentSection,
         chapter_href: secInfo?.href ?? null,
-        chapter_title: secInfo?.title ?? `Bagian ${currentSection + 1}`,
+        chapter_title: secInfo?.title ?? tr("Bagian {0}", currentSection + 1),
         percentage: computedProgressPct,
         page: isPaginated ? currentPage + 1 : currentSection + 1,
         snippet_text: snippet,
@@ -1703,6 +1718,10 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     currentSection,
     isPaginated,
     isReflowable,
+    loadingSection,
+    sectionError,
+    sectionPayload,
+    paperTurn,
     persistProgress,
     session.sections,
     typography.view_mode,
@@ -1733,7 +1752,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
       setBookBookmarks((prev) =>
         prev.filter((b) => b.id !== currentLocationBookmark.id),
       );
-      setStatusMessage("Bookmark dihapus.");
+      setStatusMessage(tr("Bookmark dihapus."));
       return;
     }
 
@@ -1754,7 +1773,8 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     }
 
     const chapterTitle =
-      session.sections[currentSection]?.title ?? `Bagian ${currentSection + 1}`;
+      session.sections[currentSection]?.title ??
+      tr("Bagian {0}", currentSection + 1);
     const now = new Date().toISOString();
     const created = await createBookmark({
       id: "",
@@ -1775,7 +1795,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
       const exists = prev.some((b) => b.id === created.id);
       return exists ? prev : [created, ...prev];
     });
-    setStatusMessage("Bookmark ditambahkan.");
+    setStatusMessage(tr("Bookmark ditambahkan."));
   }, [
     bookId,
     computedProgressPct,
@@ -1823,9 +1843,9 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
             : currentSection;
         const chapterTitle =
           sel.mode === "pdf"
-            ? `Halaman ${chapterIdx + 1}`
+            ? tr("Halaman {0}", chapterIdx + 1)
             : (session.sections[chapterIdx]?.title ??
-              `Bagian ${chapterIdx + 1}`);
+              tr("Bagian {0}", chapterIdx + 1));
         const rangeJson =
           sel.mode === "pdf"
             ? JSON.stringify(sel.pdfRange)
@@ -1859,7 +1879,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
           setEditingNote(saved);
           setInspectorOpen(false);
         } else {
-          setStatusMessage("Sorotan disimpan.");
+          setStatusMessage(tr("Sorotan disimpan."));
         }
       } finally {
         savingSelectionRef.current = false;
@@ -1910,7 +1930,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
 
     if (typography.select_action === "copy") {
       void navigator.clipboard.writeText(text);
-      setStatusMessage("Teks disalin ke clipboard.");
+      setStatusMessage(tr("Teks disalin ke clipboard."));
       return;
     }
     if (typography.select_action === "highlight") {
@@ -1950,7 +1970,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
       };
       if (typography.select_action === "copy") {
         void navigator.clipboard.writeText(payload.text);
-        setStatusMessage("Teks PDF disalin.");
+        setStatusMessage(tr("Teks PDF disalin."));
         return;
       }
       if (typography.select_action === "highlight") {
@@ -2102,7 +2122,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
             sleepDeadlineRef.current = null;
             setSleepMode("off");
             setReadAloudPlaying(false);
-            setStatusMessage("Waktu tidur tercapai. Baca suara dijeda.");
+            setStatusMessage(tr("Waktu tidur tercapai. Baca suara dijeda."));
             return;
           }
           if (idx + 1 < readAloudSegmentsRef.current.length) {
@@ -2113,7 +2133,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
           if (sleepModeRef.current === "chapter") {
             setSleepMode("off");
             setReadAloudPlaying(false);
-            setStatusMessage("Selesai membacakan bab ini.");
+            setStatusMessage(tr("Selesai membacakan bab ini."));
             return;
           }
           if (currentSection < totalUnits - 1) {
@@ -2122,7 +2142,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
           } else {
             clearReadAloudHighlight();
             setReadAloudPlaying(false);
-            setStatusMessage("Selesai membacakan buku.");
+            setStatusMessage(tr("Selesai membacakan buku."));
           }
         },
         onError: (msg) => {
@@ -2191,7 +2211,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
         readAloudPendingContinueRef.current = false;
         setReadAloudPlaying(false);
         setStatusMessage(
-          "Belum ada teks yang dapat dibacakan pada halaman ini.",
+          tr("Belum ada teks yang dapat dibacakan pada halaman ini."),
         );
         return;
       }
@@ -2400,10 +2420,6 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   // Handle clicking inside EPUB/HTML prose: Footnote Popover > Internal Link > Highlight Hit-Test > Edge Turn
   const handleProseClick = useCallback(
     (e: React.MouseEvent<HTMLElement>) => {
-      if (suppressClickAfterDragRef.current) {
-        suppressClickAfterDragRef.current = false;
-        return;
-      }
       setSelectionState(null);
 
       const targetEl = e.target as HTMLElement | null;
@@ -2486,11 +2502,9 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
       if (relX < edge) {
         if (isRtl) nextStep();
         else prevStep();
-        if (isMobile) setMobileChromeVisible(false);
       } else if (relX > 1 - edge) {
         if (isRtl) prevStep();
         else nextStep();
-        if (isMobile) setMobileChromeVisible(false);
       } else if (isMobile) {
         setMobileChromeVisible((v) => !v);
       }
@@ -2528,219 +2542,83 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     };
   }, [handleProseMouseUp, isMobile, isReflowable]);
 
-  const handleStageTouchStart = useCallback(
-    (e: React.TouchEvent<HTMLElement>) => {
-      if (e.touches.length !== 1) {
-        touchStartRef.current = null;
-        return;
-      }
-      const t = e.touches[0];
-      touchStartRef.current = { x: t.clientX, y: t.clientY, t: Date.now() };
-    },
-    [],
-  );
+  useLayoutEffect(() => {
+    paperTurnIdRef.current++;
+    setPaperTurn(null);
+    cancelAnimRef.current?.();
+  }, [
+    bookId,
+    currentSection,
+    isPaginated,
+    isRtl,
+    pageTurnMode,
+    stageSize.width,
+    stageSize.height,
+    sectionPayload,
+  ]);
 
-  const handleStagePointerDown = useCallback(
-    (e: React.PointerEvent<HTMLElement>) => {
-      if (
-        isMobile ||
-        !isPaginated ||
-        pageTurnMode !== "curl" ||
-        e.button !== 0
-      ) {
-        return;
-      }
-      const target = e.target as HTMLElement | null;
-      if (target?.closest("a, button, input, textarea, select")) return;
-      const scroller = scrollerRef.current;
-      const host = paginatedHostRef.current ?? scroller;
-      if (!scroller || !host) return;
-      const rect = host.getBoundingClientRect();
-      const relX = (e.clientX - rect.left) / Math.max(rect.width, 1);
-
-      // Interactive drag-to-curl zone strictly along outer left/right page edges
-      // so text selection inside the prose column is never hijacked.
-      let direction: "next" | "prev" | null = null;
-      if (relX >= 0.84) direction = isRtl ? "prev" : "next";
-      else if (relX <= 0.16) direction = isRtl ? "next" : "prev";
-      if (!direction) return;
-
-      const targetPage =
-        direction === "next" ? currentPage + 1 : currentPage - 1;
-      if (targetPage < 0 || targetPage >= totalPages) return;
-
-      const fromScrollLeft = scroller.scrollLeft;
-      const toScrollLeft = isRtl
-        ? -(targetPage * pageMetrics.stride)
-        : targetPage * pageMetrics.stride;
-
-      pointerDragRef.current = {
-        pointerId: e.pointerId,
-        startX: e.clientX,
-        startY: e.clientY,
-        startTs: performance.now(),
-        lastX: e.clientX,
-        lastTs: performance.now(),
-        direction,
-        fromPage: currentPage,
-        targetPage,
-        fromScrollLeft,
-        toScrollLeft,
-        active: false,
-      };
-    },
-    [
+  const pageSwipe = usePageSwipe({
+    enabled: isPaginated && !loadingSection && !sectionError,
+    pageKey: [
+      bookId,
+      currentSection,
       currentPage,
-      isMobile,
-      isPaginated,
-      isRtl,
-      pageMetrics.stride,
-      pageTurnMode,
-      totalPages,
-    ],
-  );
-
-  const handleStagePointerMove = useCallback(
-    (e: React.PointerEvent<HTMLElement>) => {
-      const drag = pointerDragRef.current;
-      if (!drag || e.pointerId !== drag.pointerId) return;
-
-      const dx = e.clientX - drag.startX;
-      const dy = e.clientY - drag.startY;
-      drag.lastX = e.clientX;
-      drag.lastTs = performance.now();
-
-      if (!drag.active) {
-        if (Math.abs(dy) > 14 && Math.abs(dy) > Math.abs(dx)) {
-          pointerDragRef.current = null;
-          return;
-        }
-        if (Math.abs(dx) < 10) return;
-        const sel = window.getSelection();
-        if (sel && !sel.isCollapsed) {
-          pointerDragRef.current = null;
-          return;
-        }
-        // Only activate when dragging inward from the grabbed edge
-        const expectedInward =
-          (drag.direction === "next" && !isRtl) ||
-          (drag.direction === "prev" && isRtl)
-            ? dx < 0
-            : dx > 0;
-        if (!expectedInward) return;
-
-        drag.active = true;
-        try {
-          (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-        } catch {
-          /* ignore */
-        }
-        const dragWidth = Math.max(
-          paginatedHostRef.current?.clientWidth ?? pageMetrics.viewportWidth,
-          1,
-        );
-        const initFrac = Math.max(
-          0.02,
-          Math.min(0.98, Math.abs(dx) / dragWidth),
-        );
-        dragProgressRef.current = initFrac;
-        launchPaperCurl({
-          direction: drag.direction,
-          fromPage: drag.fromPage,
-          targetPage: drag.targetPage,
-          fromScrollLeft: drag.fromScrollLeft,
-          toScrollLeft: drag.toScrollLeft,
-          initialProgress: initFrac,
-          dragging: true,
-          playAudio: true,
-          audioIntensity: 0.65,
-        });
-        return;
-      }
-
-      const dragWidth = Math.max(
-        paginatedHostRef.current?.clientWidth ?? pageMetrics.viewportWidth,
-        1,
-      );
-      const frac = Math.max(
-        0,
-        Math.min(
-          1,
-          ((drag.direction === "next" && !isRtl) ||
-          (drag.direction === "prev" && isRtl)
-            ? -dx
-            : dx) / dragWidth,
-        ),
-      );
-      dragProgressRef.current = frac;
+      stageSize.width,
+      stageSize.height,
+    ].join(":"),
+    rtl: isRtl,
+    motion: pageTurnMode,
+    canStep: (delta) =>
+      !paperTurn &&
+      (delta > 0
+        ? currentPage < totalPages - 1 || currentSection < totalUnits - 1
+        : currentPage > 0 || currentSection > 0),
+    step: (delta) => {
+      const target = currentPage + delta;
+      if (target >= 0 && target < totalPages) {
+        scrollToPageIndex(target, false);
+      } else if (delta > 0) nextStep();
+      else prevStep();
     },
-    [isRtl, launchPaperCurl, pageMetrics.viewportWidth],
-  );
-
-  const handleStagePointerUp = useCallback(
-    (e: React.PointerEvent<HTMLElement>) => {
-      const drag = pointerDragRef.current;
-      if (!drag || e.pointerId !== drag.pointerId) return;
-      pointerDragRef.current = null;
-      if (!drag.active) return;
-
-      suppressClickAfterDragRef.current = true;
-      window.setTimeout(() => {
-        suppressClickAfterDragRef.current = false;
-      }, 250);
-
-      const elapsed = Math.max(1, performance.now() - drag.startTs);
-      const dx = e.clientX - drag.startX;
-      const inwardDx =
-        (drag.direction === "next" && !isRtl) ||
-        (drag.direction === "prev" && isRtl)
-          ? -dx
-          : dx;
-      const velocity = inwardDx / elapsed; // px/ms
-      const progress = Math.max(0, Math.min(1, dragProgressRef.current));
-      const shouldCommit = progress >= 0.22 || velocity > 0.45;
-
-      launchPaperCurl({
-        direction: drag.direction,
-        fromPage: drag.fromPage,
-        targetPage: drag.targetPage,
-        fromScrollLeft: drag.fromScrollLeft,
-        toScrollLeft: drag.toScrollLeft,
+    startCurl: (delta, progress) => {
+      const target = currentPage + delta;
+      const scroller = scrollerRef.current;
+      if (!scroller || target < 0 || target >= totalPages) return false;
+      cancelAnimRef.current?.();
+      dragProgressRef.current = progress;
+      return launchPaperCurl({
+        direction: delta > 0 ? "next" : "prev",
+        fromPage: currentPage,
+        targetPage: target,
+        fromScrollLeft: scroller.scrollLeft,
+        toScrollLeft: (isRtl ? -1 : 1) * target * pageMetrics.stride,
         initialProgress: progress,
-        dragging: false,
-        cancelBack: !shouldCommit,
-        playAudio: true,
-        audioIntensity: shouldCommit ? 0.9 : 0.45,
+        dragging: true,
       });
     },
-    [isRtl, launchPaperCurl],
-  );
-
-  const handleStageTouchEnd = useCallback(
-    (e: React.TouchEvent<HTMLElement>) => {
-      const start = touchStartRef.current;
-      touchStartRef.current = null;
-      if (!start || !isPaginated || e.changedTouches.length !== 1) return;
-      const sel = window.getSelection();
-      if (sel && !sel.isCollapsed) return;
-
-      const t = e.changedTouches[0];
-      const dx = t.clientX - start.x;
-      const dy = t.clientY - start.y;
-      const dt = Date.now() - start.t;
-      if (dt < 550 && Math.abs(dx) > 44 && Math.abs(dx) > Math.abs(dy) * 1.4) {
-        if (dx < 0) {
-          if (isRtl) prevStep();
-          else nextStep();
-        } else {
-          if (isRtl) nextStep();
-          else prevStep();
-        }
-        setMobileChromeVisible(false);
-      }
+    updateCurl: (p) => {
+      dragProgressRef.current = p;
     },
-    [isPaginated, isRtl, nextStep, prevStep],
-  );
+    settleCurl: (commit, progress) => {
+      if (pageTurnSoundEnabled && commit) {
+        paperSound.playTurn({
+          direction: paperTurn?.direction === "prev" ? "backward" : "forward",
+          volume: pageTurnSoundVolume,
+          intensity: 0.9,
+        });
+      }
+      // Reuse the mounted slices and settle from the last finger position.
+      setPaperTurn(
+        (old) =>
+          old && {
+            ...old,
+            initialProgress: progress,
+            dragging: false,
+            cancelBack: !commit,
+          },
+      );
+    },
+  });
 
   // Debounced mouse wheel page turning in paginated mode
   const handlePaginatedWheel = useCallback(
@@ -2815,7 +2693,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
       } else {
         captureReturnPoint(
           session.sections[currentSection]?.title ??
-            `Bagian ${currentSection + 1}`,
+            tr("Bagian {0}", currentSection + 1),
         );
         setTabSection(bookId, match.section_index);
       }
@@ -2835,7 +2713,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     (note: Note) => {
       captureReturnPoint(
         session.sections[currentSection]?.title ??
-          `Bagian ${currentSection + 1}`,
+          tr("Bagian {0}", currentSection + 1),
       );
       if (isPdf) {
         goToSection(note.chapter_index);
@@ -2870,7 +2748,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     (bm: Bookmark) => {
       captureReturnPoint(
         session.sections[currentSection]?.title ??
-          `Bagian ${currentSection + 1}`,
+          tr("Bagian {0}", currentSection + 1),
       );
       if (bm.xpath) {
         pendingRestoreXPathRef.current = bm.xpath;
@@ -2944,7 +2822,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     async (updated: Note) => {
       const saved = await upsertNote(updated);
       setBookNotes((prev) => prev.map((n) => (n.id === saved.id ? saved : n)));
-      setStatusMessage("Catatan disimpan.");
+      setStatusMessage(tr("Catatan disimpan."));
     },
     [setStatusMessage],
   );
@@ -2953,7 +2831,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     async (noteId: string) => {
       await deleteNote(noteId);
       setBookNotes((prev) => prev.filter((n) => n.id !== noteId));
-      setStatusMessage("Catatan dihapus.");
+      setStatusMessage(tr("Catatan dihapus."));
     },
     [setStatusMessage],
   );
@@ -2978,7 +2856,9 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     if (added) {
       await refreshCustomFonts();
       handlePatchTypography({ font_family: `'${added.family_name}', serif` });
-      setStatusMessage(`Font "${added.family_name}" diimpor dan diterapkan.`);
+      setStatusMessage(
+        tr('Font "{0}" diimpor dan diterapkan.', added.family_name),
+      );
     }
   }, [handlePatchTypography, refreshCustomFonts, setStatusMessage]);
 
@@ -3083,6 +2963,11 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     const s = ".hr-book-scope.hr-reader-prose";
 
     const rules: string[] = [
+      ...(isPdfReflow
+        ? [
+            `${s} :is(h1,h2,h3) {text-align:start;text-wrap:balance;} ${s} > :is(h1,h2,h3):first-child {margin-top:0!important;} ${s} table {width:100%;table-layout:fixed;overflow-wrap:anywhere;}`,
+          ]
+        : []),
       `${s} { font-family: ${safeFamily} !important; font-size: ${fs}px !important; line-height: ${lh} !important; letter-spacing: ${ls}px !important; color: ${fg} !important; background-color: transparent !important; ${typography.direction === "verticalrl" ? "writing-mode: vertical-rl !important; text-orientation: mixed !important;" : "writing-mode: horizontal-tb !important;"} }`,
       `${s} p, ${s} div, ${s} li, ${s} dd, ${s} dt, ${s} blockquote, ${s} a, ${s} td, ${s} th, ${s} span:not(.hr-text-rule-delete):not(.hr-text-rule-replace):not(.hr-bionic-bold):not(.hr-text-color) { font-family: ${safeFamily} !important; line-height: ${lh} !important; letter-spacing: ${ls}px !important; }`,
       `${s} p, ${s} div, ${s} li, ${s} dd, ${s} dt, ${s} blockquote, ${s} a, ${s} td, ${s} th, ${s} span:not(.hr-text-rule-delete):not(.hr-text-rule-replace):not(sub):not(sup):not(small):not(rt) { font-size: ${fs}px !important; }`,
@@ -3124,6 +3009,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
 
     return rules.join("\n");
   }, [
+    isPdfReflow,
     effectivePaperColors.fg,
     typography.bold_text,
     typography.direction,
@@ -3237,9 +3123,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
       {chromeShown && (
         <div
           className={`flex shrink-0 items-center justify-between gap-2 border-b ${
-            isMobile
-              ? "hr-safe-top hr-safe-x min-h-12 px-2 pb-1"
-              : "h-12 gap-3 px-4"
+            isMobile ? "min-h-12 px-2 pb-1" : "h-12 gap-3 px-4"
           }`}
           style={{
             backgroundColor: "var(--hr-bg)",
@@ -3256,10 +3140,10 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                   ? { width: 38, height: 38, color: "var(--hr-text)" }
                   : { color: "var(--hr-text)" }
               }
-              title="Kembali ke Pustaka"
+              title={tr("Kembali ke Pustaka")}
             >
               <ArrowLeft className={isMobile ? "h-5 w-5" : "h-4 w-4"} />
-              {!isMobile && <span>Pustaka</span>}
+              {!isMobile && <span>{tr("Pustaka")}</span>}
             </button>
 
             <button
@@ -3271,7 +3155,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                   setEditingNote(null);
                 }
               }}
-              title="Panel isi buku, pencarian, bookmark & catatan"
+              title={tr("Panel isi buku, pencarian, bookmark & catatan")}
               className="hr-icon-btn shrink-0"
               data-active={tocOpen}
               style={{ width: isMobile ? 36 : 32, height: isMobile ? 36 : 32 }}
@@ -3283,7 +3167,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
               <button
                 type="button"
                 onClick={() => setKindleModalBook(session.book)}
-                title="Kirim buku ini ke Kindle"
+                title={tr("Kirim buku ini ke Kindle")}
                 className="hr-icon-btn"
                 style={{ width: 32, height: 32 }}
               >
@@ -3299,7 +3183,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                   setLeftTab("search");
                   requestAnimationFrame(() => searchInputRef.current?.focus());
                 }}
-                title="Cari teks dalam buku (Ctrl+F)"
+                title={tr("Cari teks dalam buku (Ctrl+F)")}
                 className="hr-icon-btn"
                 data-active={tocOpen && leftTab === "search"}
                 style={{ width: 32, height: 32 }}
@@ -3311,7 +3195,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
             <button
               type="button"
               onClick={() => void handleToggleBookmark()}
-              title="Tandai bookmark halaman ini"
+              title={tr("Tandai bookmark halaman ini")}
               className="hr-icon-btn shrink-0"
               data-active={Boolean(currentLocationBookmark)}
               style={{
@@ -3327,7 +3211,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
               <button
                 type="button"
                 onClick={handleToggleReadAloud}
-                title="Baca suara (dengarkan buku)"
+                title={tr("Baca suara (dengarkan buku)")}
                 className="hr-icon-btn shrink-0"
                 data-active={readAloudOpen}
                 style={{
@@ -3351,7 +3235,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                   {session.metadata.author || session.book.format.toUpperCase()}{" "}
                   •{" "}
                   {session.sections[currentSection]?.title ??
-                    `Bagian ${currentSection + 1}`}
+                    tr("Bagian {0}", currentSection + 1)}
                 </div>
               )}
             </div>
@@ -3366,7 +3250,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                   onClick={prevStep}
                   className="hr-icon-btn disabled:opacity-35"
                   style={{ width: 32, height: 32 }}
-                  title="Halaman / bab sebelumnya (←)"
+                  title={tr("Halaman / bab sebelumnya (←)")}
                 >
                   <ChevronLeft className="h-4 w-4" />
                 </button>
@@ -3375,7 +3259,13 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                   style={{ color: "var(--hr-text-muted)" }}
                 >
                   {isPaginated
-                    ? `Hal ${currentPage + 1}/${totalPages} · Bab ${currentSection + 1}/${totalUnits}`
+                    ? tr(
+                        "Hal {0}/{1} · Bab {2}/{3}",
+                        currentPage + 1,
+                        totalPages,
+                        currentSection + 1,
+                        totalUnits,
+                      )
                     : `${currentSection + 1} / ${totalUnits}`}
                 </span>
                 <button
@@ -3384,7 +3274,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                   onClick={nextStep}
                   className="hr-icon-btn disabled:opacity-35"
                   style={{ width: 32, height: 32 }}
-                  title="Halaman / bab berikutnya (→)"
+                  title={tr("Halaman / bab berikutnya (→)")}
                 >
                   <ChevronRight className="h-4 w-4" />
                 </button>
@@ -3399,7 +3289,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                   setEditingNote(null);
                   if (isMobile) setTocOpen(false);
                 }}
-                title="Tipografi, tema, bantu baca & aturan teks"
+                title={tr("Tipografi, tema, bantu baca & aturan teks")}
                 className="hr-pill-btn h-8 px-2.5 sm:px-3"
                 data-active={inspectorOpen}
               >
@@ -3439,12 +3329,12 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                   [
                     {
                       id: "toc",
-                      label: "Isi",
+                      label: tr("Isi"),
                       icon: <ListTree className="h-3 w-3" />,
                     },
                     {
                       id: "search",
-                      label: "Cari",
+                      label: tr("Cari"),
                       icon: <Search className="h-3 w-3" />,
                     },
                     {
@@ -3490,7 +3380,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                   <input
                     value={tocFilter}
                     onChange={(e) => setTocFilter(e.target.value)}
-                    placeholder="Filter daftar isi…"
+                    placeholder={tr("Filter daftar isi…")}
                     className="h-8 w-full rounded-full px-3.5 text-xs outline-none placeholder:text-[var(--hr-text-faint)]"
                     style={{
                       backgroundColor: "var(--hr-bg)",
@@ -3504,7 +3394,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                       className="px-2 py-6 text-center text-xs"
                       style={{ color: "var(--hr-text-faint)" }}
                     >
-                      Tidak ada bab yang cocok.
+                      {tr("Tidak ada bab yang cocok.")}
                     </div>
                   ) : (
                     <TocTree
@@ -3523,7 +3413,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                       ref={searchInputRef}
                       value={searchInput}
                       onChange={(e) => setSearchInput(e.target.value)}
-                      placeholder="Cari frasa di seluruh buku…"
+                      placeholder={tr("Cari frasa di seluruh buku…")}
                       className="h-8 w-full rounded-full pr-7 pl-3.5 text-xs outline-none placeholder:text-[var(--hr-text-faint)]"
                       style={{
                         backgroundColor: "var(--hr-bg)",
@@ -3541,7 +3431,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                         }}
                         className="absolute right-2 rounded-full p-0.5 transition-colors hover:bg-[var(--hr-hover)]"
                         style={{ color: "var(--hr-text-muted)" }}
-                        title="Bersihkan Pencarian"
+                        title={tr("Bersihkan Pencarian")}
                       >
                         <X className="h-3 w-3" />
                       </button>
@@ -3553,10 +3443,10 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                   >
                     <span>
                       {searching
-                        ? "Mencari…"
+                        ? tr("Mencari…")
                         : searchInput.trim().length < 2
-                          ? "Ketik min. 2 karakter"
-                          : `${searchResults.length} hasil ditemukan`}
+                          ? tr("Ketik min. 2 karakter")
+                          : tr("{0} hasil ditemukan", searchResults.length)}
                     </span>
                     <span className="tabular-nums">Ctrl+F</span>
                   </div>
@@ -3569,7 +3459,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                       className="px-2 py-8 text-center text-xs"
                       style={{ color: "var(--hr-text-faint)" }}
                     >
-                      Tidak ditemukan kecocokan.
+                      {tr("Tidak ditemukan kecocokan.")}
                     </div>
                   ) : (
                     <div className="flex flex-col gap-1.5">
@@ -3607,7 +3497,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                   <input
                     value={bookmarkFilter}
                     onChange={(e) => setBookmarkFilter(e.target.value)}
-                    placeholder="Filter bookmark…"
+                    placeholder={tr("Filter bookmark…")}
                     className="h-8 w-full rounded-full px-3.5 text-xs outline-none placeholder:text-[var(--hr-text-faint)]"
                     style={{
                       backgroundColor: "var(--hr-bg)",
@@ -3625,13 +3515,13 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                       color: "var(--hr-text-muted)",
                     }}
                   >
-                    <option value="date_desc">Urut: Terbaru</option>
-                    <option value="date_asc">Urut: Terlama</option>
+                    <option value="date_desc">{tr("Urut: Terbaru")}</option>
+                    <option value="date_asc">{tr("Urut: Terlama")}</option>
                     <option value="progress_asc">
-                      Urut: Posisi Awal → Akhir
+                      {tr("Urut: Posisi Awal → Akhir")}
                     </option>
                     <option value="progress_desc">
-                      Urut: Posisi Akhir → Awal
+                      {tr("Urut: Posisi Akhir → Awal")}
                     </option>
                   </select>
                 </div>
@@ -3642,8 +3532,10 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                       style={{ color: "var(--hr-text-faint)" }}
                     >
                       {bookBookmarks.length === 0
-                        ? "Belum ada bookmark. Tekan Ctrl+D untuk menandai posisi saat ini."
-                        : "Tidak ada bookmark yang cocok."}
+                        ? tr(
+                            "Belum ada bookmark. Tekan Ctrl+D untuk menandai posisi saat ini.",
+                          )
+                        : tr("Tidak ada bookmark yang cocok.")}
                     </div>
                   ) : (
                     <div className="flex flex-col gap-1.5">
@@ -3693,7 +3585,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                   <input
                     value={noteFilter}
                     onChange={(e) => setNoteFilter(e.target.value)}
-                    placeholder="Filter catatan & sorotan…"
+                    placeholder={tr("Filter catatan & sorotan…")}
                     className="h-8 w-full rounded-full px-3.5 text-xs outline-none placeholder:text-[var(--hr-text-faint)]"
                     style={{
                       backgroundColor: "var(--hr-bg)",
@@ -3712,13 +3604,13 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                     }}
                   >
                     <option value="progress_asc">
-                      Urut: Posisi Awal → Akhir
+                      {tr("Urut: Posisi Awal → Akhir")}
                     </option>
                     <option value="progress_desc">
-                      Urut: Posisi Akhir → Awal
+                      {tr("Urut: Posisi Akhir → Awal")}
                     </option>
-                    <option value="date_desc">Urut: Terbaru</option>
-                    <option value="date_asc">Urut: Terlama</option>
+                    <option value="date_desc">{tr("Urut: Terbaru")}</option>
+                    <option value="date_asc">{tr("Urut: Terlama")}</option>
                   </select>
                 </div>
                 <div className="flex-1 overflow-y-auto px-2.5 pb-3">
@@ -3728,8 +3620,10 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                       style={{ color: "var(--hr-text-faint)" }}
                     >
                       {visibleBookNotes.length === 0
-                        ? "Sorot teks pada halaman buku untuk membuat sorotan atau catatan."
-                        : "Tidak ada catatan yang cocok."}
+                        ? tr(
+                            "Sorot teks pada halaman buku untuk membuat sorotan atau catatan.",
+                          )
+                        : tr("Tidak ada catatan yang cocok.")}
                     </div>
                   ) : (
                     <div className="flex flex-col gap-1.5">
@@ -3791,6 +3685,8 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
         {/* Format-Specific Viewport */}
         {isPdf && !isPdfReflow ? (
           <PdfCanvasViewer
+            motion={pageTurnMode}
+            rtl={isRtl}
             bookId={bookId}
             protocolOrigin={protocolOrigin}
             currentPage={currentSection}
@@ -3810,6 +3706,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
           />
         ) : isComic ? (
           <ComicViewer
+            motion={pageTurnMode}
             bookId={bookId}
             protocolOrigin={protocolOrigin}
             totalPages={totalUnits}
@@ -3819,6 +3716,8 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
           />
         ) : isFixedDoc ? (
           <FixedDocumentViewer
+            motion={pageTurnMode}
+            rtl={isRtl}
             bookId={bookId}
             format={format}
             protocolOrigin={protocolOrigin}
@@ -3830,7 +3729,6 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
           />
         ) : (
           <div
-            ref={stageRef}
             onWheel={isPaginated ? handlePaginatedWheel : undefined}
             className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
             style={{
@@ -3844,7 +3742,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
             {/* Text Mode Secondary Bar */}
             {isPdfReflow && (
               <div
-                className="flex h-11 shrink-0 items-center justify-between gap-3 border-b px-4 text-xs"
+                className="hr-no-scrollbar flex h-11 shrink-0 items-center justify-between gap-1 overflow-x-auto border-b px-2 text-xs sm:px-4"
                 style={{
                   backgroundColor: "var(--hr-surface)",
                   borderColor: "var(--hr-border-subtle)",
@@ -3853,7 +3751,9 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                 <div className="flex items-center gap-2.5">
                   <div
                     className="hr-segment"
-                    title="Pilih tampilan halaman asli atau teks yang mengalir"
+                    title={tr(
+                      "Pilih tampilan halaman asli atau teks yang mengalir",
+                    )}
                   >
                     <button
                       type="button"
@@ -3862,7 +3762,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                       data-active={false}
                     >
                       <FileText className="h-3.5 w-3.5" />
-                      <span>Asli</span>
+                      <span>{tr("Asli")}</span>
                     </button>
                     <button
                       type="button"
@@ -3870,369 +3770,417 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                       data-active={true}
                     >
                       <AlignLeft className="h-3.5 w-3.5" />
-                      <span>Teks</span>
+                      <span>{tr("Teks")}</span>
                     </button>
                   </div>
                   <span
-                    className="text-[12px] tabular-nums"
+                    className="hidden text-[12px] tabular-nums sm:inline"
                     style={{ color: "var(--hr-text-muted)" }}
                   >
-                    Halaman {currentSection + 1} / {totalUnits}
-                    {pdfReflowMeta.usedOcr ? " · Teks dari gambar" : ""}
+                    {tr("Halaman")} {currentSection + 1} / {totalUnits}
                   </span>
                 </div>
-
-                <div className="flex items-center gap-2">
-                  {pdfReflowMeta.isScannedLikely && !pdfReflowMeta.usedOcr && (
-                    <button
-                      type="button"
-                      disabled={pdfReflowMeta.scanning}
-                      onClick={() => void handleRunOcrForReflowPage()}
-                      className="hr-btn-ghost disabled:opacity-45"
-                    >
-                      <ScanText className="h-3.5 w-3.5" />
-                      <span>
-                        {pdfReflowMeta.scanning ? "Membaca…" : "Kenali teks"}
-                      </span>
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
-            {/* Scoped book stylesheet -> User Typography Override -> Per-Book Custom CSS */}
-            {scopedCssText && (
-              <style data-yomiri-book-css="true">{scopedCssText}</style>
-            )}
-            <style data-yomiri-user-typo="true">{userTypographyCss}</style>
-            {bookStyleOverride?.custom_css && (
-              <style data-yomiri-per-book-css="true">
-                {bookStyleOverride.custom_css}
-              </style>
-            )}
-
-            {/* Corner Bookmark Ribbon Indicator */}
-            {currentLocationBookmark && (
-              <div
-                title="Halaman ini memiliki Bookmark"
-                className="pointer-events-none absolute top-0 right-5 z-20 flex h-7 w-5 items-end justify-center rounded-b pb-1 shadow-md"
-                style={{
-                  backgroundColor: "var(--hr-amber)",
-                  color: "var(--hr-accent-fg)",
-                }}
-              >
-                <BookmarkIcon className="h-3 w-3" />
-              </div>
-            )}
-
-            {/* Out-of-flow Note Icon Badges Overlay (zero DOM pollution inside book prose) */}
-            {noteBadges.length > 0 && (
-              <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
-                {noteBadges.map((pin) => (
-                  <button
-                    key={pin.note.id}
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setEditingNote(pin.note);
-                      setInspectorOpen(false);
-                    }}
-                    title={pin.note.note_content}
-                    className="pointer-events-auto absolute flex h-5 w-5 items-center justify-center rounded-full border shadow-sm transition-transform hover:scale-110"
-                    style={{
-                      left: `${pin.left}px`,
-                      top: `${pin.top}px`,
-                      backgroundColor: "var(--hr-elevated)",
-                      borderColor: pin.note.color_hex,
-                      color: "var(--hr-text)",
-                    }}
-                  >
-                    <MessageSquare className="h-2.5 w-2.5" />
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {/* Host-Layer Reading Ruler Overlay */}
-            <ReadingRulerOverlay
-              active={typography.reading_ruler}
-              mode={typography.reading_ruler_mode}
-              opacity={typography.reading_ruler_opacity}
-              writingDirection={typography.direction}
-              stageRef={stageRef}
-              proseRef={proseRef}
-              layoutKey={`${currentSection}-${currentPage}-${scrollRatio.toFixed(2)}-${stageSize.width}x${stageSize.height}-${typography.direction}`}
-            />
-
-            {/* Paragraph Focus Mode — Zen Card Portal */}
-            {typography.paragraph_focus &&
-              typography.paragraph_focus_zen_card &&
-              zenParagraphs.length > 0 && (
-                <div
-                  className="absolute inset-0 z-30 flex items-center justify-center p-6 backdrop-blur-xs"
-                  style={{ backgroundColor: "rgba(0, 0, 0, 0.58)" }}
-                  onClick={(e) => e.stopPropagation()}
+                <button
+                  type="button"
+                  className="hr-btn-ghost shrink-0 disabled:opacity-60"
+                  disabled={
+                    loadingSection ||
+                    (pdfReflowMeta.usedOcr && !pdfReflowMeta.hasDigital)
+                  }
+                  onClick={() => {
+                    setPdfSource({
+                      key: sourceKey,
+                      mode: pdfReflowMeta.usedOcr ? "digital" : "image",
+                    });
+                  }}
+                  data-active={pdfReflowMeta.usedOcr}
                 >
-                  <div
-                    className="flex max-h-[82%] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border"
-                    style={{
-                      backgroundColor: effectivePaperColors.bg,
-                      borderColor: "var(--hr-border)",
-                      color: effectivePaperColors.fg,
-                      boxShadow: "var(--hr-shadow)",
-                    }}
-                  >
-                    <div
-                      className="flex items-center justify-between border-b px-5 py-3 text-xs"
-                      style={{
-                        borderColor: "var(--hr-border-subtle)",
-                        backgroundColor: "var(--hr-surface)",
-                        color: "var(--hr-text-muted)",
-                      }}
-                    >
-                      <span className="font-medium tabular-nums">
-                        Fokus Zen · Paragraf{" "}
-                        {Math.min(zenParagraphIndex + 1, zenParagraphs.length)}{" "}
-                        / {zenParagraphs.length}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handlePatchTypography({
-                            paragraph_focus_zen_card: false,
-                          })
-                        }
-                        className="hr-btn-ghost"
-                        style={{ color: "var(--hr-text)" }}
-                      >
-                        <X className="h-3.5 w-3.5" />
-                        <span>Tutup</span>
-                      </button>
-                    </div>
-                    <div
-                      className="flex-1 overflow-y-auto px-9 py-8"
-                      style={{
-                        fontFamily: proseInlineStyle.fontFamily,
-                        fontSize: `${Math.min(typography.font_size_px + 2, 34)}px`,
-                        lineHeight: Math.max(typography.line_height, 1.65),
-                        letterSpacing: proseInlineStyle.letterSpacing,
-                        textAlign: proseInlineStyle.textAlign,
-                      }}
-                    >
-                      {
-                        zenParagraphs[
-                          Math.min(zenParagraphIndex, zenParagraphs.length - 1)
-                        ]
-                      }
-                    </div>
-                    <div
-                      className="flex items-center justify-between border-t px-5 py-3 text-xs"
-                      style={{
-                        borderColor: "var(--hr-border-subtle)",
-                        backgroundColor: "var(--hr-surface)",
-                        color: "var(--hr-text-muted)",
-                      }}
-                    >
-                      <button
-                        type="button"
-                        disabled={zenParagraphIndex <= 0}
-                        onClick={() => stepZenParagraph(-1)}
-                        className="hr-pill-btn disabled:opacity-35"
-                        style={{
-                          backgroundColor: "var(--hr-bg)",
-                          color: "var(--hr-text)",
-                        }}
-                      >
-                        <ChevronLeft className="h-3.5 w-3.5" />
-                        <span>Sebelumnya</span>
-                      </button>
-                      <span className="truncate px-3 text-[11px]">
-                        {session.sections[currentSection]?.title ??
-                          `Bagian ${currentSection + 1}`}
-                      </span>
-                      <button
-                        type="button"
-                        disabled={zenParagraphIndex >= zenParagraphs.length - 1}
-                        onClick={() => stepZenParagraph(1)}
-                        className="hr-pill-btn disabled:opacity-35"
-                        style={{
-                          backgroundColor: "var(--hr-bg)",
-                          color: "var(--hr-text)",
-                        }}
-                      >
-                        <span>Berikutnya</span>
-                        <ChevronRight className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
+                  <ScanText className="h-3.5 w-3.5" />
+                  {loadingSection && pdfReflowMeta.scanning
+                    ? tr("Membaca…")
+                    : pdfReflowMeta.usedOcr && pdfReflowMeta.hasDigital
+                      ? tr("Teks PDF")
+                      : pdfReflowMeta.hasScan
+                        ? tr("Teks dari gambar")
+                        : tr("Kenali teks")}
+                </button>
+              </div>
+            )}
+            <div
+              ref={stageRef}
+              className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
+            >
+              {/* Scoped book stylesheet -> User Typography Override -> Per-Book Custom CSS */}
+              {scopedCssText && (
+                <style data-yomiri-book-css="true">{scopedCssText}</style>
+              )}
+              <style data-yomiri-user-typo="true">{userTypographyCss}</style>
+              {bookStyleOverride?.custom_css && (
+                <style data-yomiri-per-book-css="true">
+                  {bookStyleOverride.custom_css}
+                </style>
+              )}
+
+              {/* Corner Bookmark Ribbon Indicator */}
+              {currentLocationBookmark && (
+                <div
+                  title={tr("Halaman ini memiliki Bookmark")}
+                  className="pointer-events-none absolute top-0 right-5 z-20 flex h-7 w-5 items-end justify-center rounded-b pb-1 shadow-md"
+                  style={{
+                    backgroundColor: "var(--hr-amber)",
+                    color: "var(--hr-accent-fg)",
+                  }}
+                >
+                  <BookmarkIcon className="h-3 w-3" />
                 </div>
               )}
 
-            {/* Floating Return Banner after TOC / Footnote / Cross-Link Jump */}
-            {returnBanner && (
-              <div
-                className="hr-popover absolute bottom-5 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full px-4 py-2 text-xs"
-                style={{ color: "var(--hr-text)" }}
-              >
-                <button
-                  type="button"
-                  onClick={handleReturnToPrevious}
-                  className="flex items-center gap-1.5 font-medium"
+              {/* Out-of-flow Note Icon Badges Overlay (zero DOM pollution inside book prose) */}
+              {noteBadges.length > 0 && (
+                <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
+                  {noteBadges.map((pin) => (
+                    <button
+                      key={pin.note.id}
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setEditingNote(pin.note);
+                        setInspectorOpen(false);
+                      }}
+                      title={pin.note.note_content}
+                      className="pointer-events-auto absolute flex h-5 w-5 items-center justify-center rounded-full border shadow-sm transition-transform hover:scale-110"
+                      style={{
+                        left: `${pin.left}px`,
+                        top: `${pin.top}px`,
+                        backgroundColor: "var(--hr-elevated)",
+                        borderColor: pin.note.color_hex,
+                        color: "var(--hr-text)",
+                      }}
+                    >
+                      <MessageSquare className="h-2.5 w-2.5" />
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Host-Layer Reading Ruler Overlay */}
+              <ReadingRulerOverlay
+                active={typography.reading_ruler}
+                mode={typography.reading_ruler_mode}
+                opacity={typography.reading_ruler_opacity}
+                writingDirection={typography.direction}
+                stageRef={stageRef}
+                proseRef={proseRef}
+                layoutKey={`${currentSection}-${currentPage}-${scrollRatio.toFixed(2)}-${stageSize.width}x${stageSize.height}-${typography.direction}`}
+              />
+
+              {/* Paragraph Focus Mode — Zen Card Portal */}
+              {typography.paragraph_focus &&
+                typography.paragraph_focus_zen_card &&
+                zenParagraphs.length > 0 && (
+                  <div
+                    className="absolute inset-0 z-30 flex items-center justify-center p-6 backdrop-blur-xs"
+                    style={{ backgroundColor: "rgba(0, 0, 0, 0.58)" }}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div
+                      className="flex max-h-[82%] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border"
+                      style={{
+                        backgroundColor: effectivePaperColors.bg,
+                        borderColor: "var(--hr-border)",
+                        color: effectivePaperColors.fg,
+                        boxShadow: "var(--hr-shadow)",
+                      }}
+                    >
+                      <div
+                        className="flex items-center justify-between border-b px-5 py-3 text-xs"
+                        style={{
+                          borderColor: "var(--hr-border-subtle)",
+                          backgroundColor: "var(--hr-surface)",
+                          color: "var(--hr-text-muted)",
+                        }}
+                      >
+                        <span className="font-medium tabular-nums">
+                          {tr("Fokus Zen · Paragraf")}{" "}
+                          {Math.min(
+                            zenParagraphIndex + 1,
+                            zenParagraphs.length,
+                          )}{" "}
+                          / {zenParagraphs.length}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handlePatchTypography({
+                              paragraph_focus_zen_card: false,
+                            })
+                          }
+                          className="hr-btn-ghost"
+                          style={{ color: "var(--hr-text)" }}
+                        >
+                          <X className="h-3.5 w-3.5" />
+                          <span>{tr("Tutup")}</span>
+                        </button>
+                      </div>
+                      <div
+                        className="flex-1 overflow-y-auto px-9 py-8"
+                        style={{
+                          fontFamily: proseInlineStyle.fontFamily,
+                          fontSize: `${Math.min(typography.font_size_px + 2, 34)}px`,
+                          lineHeight: Math.max(typography.line_height, 1.65),
+                          letterSpacing: proseInlineStyle.letterSpacing,
+                          textAlign: proseInlineStyle.textAlign,
+                        }}
+                      >
+                        {
+                          zenParagraphs[
+                            Math.min(
+                              zenParagraphIndex,
+                              zenParagraphs.length - 1,
+                            )
+                          ]
+                        }
+                      </div>
+                      <div
+                        className="flex items-center justify-between border-t px-5 py-3 text-xs"
+                        style={{
+                          borderColor: "var(--hr-border-subtle)",
+                          backgroundColor: "var(--hr-surface)",
+                          color: "var(--hr-text-muted)",
+                        }}
+                      >
+                        <button
+                          type="button"
+                          disabled={zenParagraphIndex <= 0}
+                          onClick={() => stepZenParagraph(-1)}
+                          className="hr-pill-btn disabled:opacity-35"
+                          style={{
+                            backgroundColor: "var(--hr-bg)",
+                            color: "var(--hr-text)",
+                          }}
+                        >
+                          <ChevronLeft className="h-3.5 w-3.5" />
+                          <span>{tr("Sebelumnya")}</span>
+                        </button>
+                        <span className="truncate px-3 text-[11px]">
+                          {session.sections[currentSection]?.title ??
+                            tr("Bagian {0}", currentSection + 1)}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={
+                            zenParagraphIndex >= zenParagraphs.length - 1
+                          }
+                          onClick={() => stepZenParagraph(1)}
+                          className="hr-pill-btn disabled:opacity-35"
+                          style={{
+                            backgroundColor: "var(--hr-bg)",
+                            color: "var(--hr-text)",
+                          }}
+                        >
+                          <span>{tr("Berikutnya")}</span>
+                          <ChevronRight className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+              {/* Floating Return Banner after TOC / Footnote / Cross-Link Jump */}
+              {returnBanner && (
+                <div
+                  className="hr-popover absolute bottom-5 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full px-4 py-2 text-xs"
                   style={{ color: "var(--hr-text)" }}
                 >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  <span>Kembali ke {returnBanner.label}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setReturnBanner(null)}
-                  className="rounded-full p-0.5 hover:bg-[var(--hr-hover)]"
-                  style={{ color: "var(--hr-text-faint)" }}
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            )}
-
-            {loadingSection ? (
-              <div
-                className="flex h-full items-center justify-center text-xs"
-                style={{ color: "var(--hr-text-muted)" }}
-              >
-                Memuat bab…
-              </div>
-            ) : sectionError ? (
-              <div className="mx-auto max-w-xl p-8 text-xs">
-                <div
-                  className="hr-card rounded-2xl p-5"
-                  style={{ color: "var(--hr-red)" }}
-                >
-                  {sectionError}
+                  <button
+                    type="button"
+                    onClick={handleReturnToPrevious}
+                    className="flex items-center gap-1.5 font-medium"
+                    style={{ color: "var(--hr-text)" }}
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>
+                      {tr("Kembali ke")} {returnBanner.label}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReturnBanner(null)}
+                    className="rounded-full p-0.5 hover:bg-[var(--hr-hover)]"
+                    style={{ color: "var(--hr-text-faint)" }}
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
                 </div>
-              </div>
-            ) : isPaginated ? (
-              /* True Horizontal Multi-Column Paginated Stage (Single / Double) — Clean Full-Bleed Paper */
-              <div
-                ref={paginatedHostRef}
-                className="relative flex flex-1 items-center justify-center overflow-hidden"
-                style={{
-                  paddingTop: `${pageMetrics.padY}px`,
-                  paddingBottom: `${pageMetrics.padY}px`,
-                }}
-                onClick={handleProseClick}
-                onMouseUp={handleProseMouseUp}
-                onPointerDown={handleStagePointerDown}
-                onPointerMove={handleStagePointerMove}
-                onPointerUp={handleStagePointerUp}
-                onPointerCancel={handleStagePointerUp}
-                onTouchStart={handleStageTouchStart}
-                onTouchEnd={handleStageTouchEnd}
-              >
+              )}
+
+              {isPdfReflow &&
+                !loadingSection &&
+                !sectionError &&
+                sectionPayload?.html === "" && (
+                  <div
+                    role="status"
+                    className="pointer-events-none absolute inset-0 flex items-center justify-center px-8 text-center text-sm"
+                    style={{ color: "var(--hr-text-muted)" }}
+                  >
+                    {tr(
+                      "Tidak ada teks yang terbaca. Pilih Asli untuk melihat halaman ini.",
+                    )}
+                  </div>
+                )}
+              {loadingSection ? (
                 <div
-                  ref={scrollerRef}
-                  className="hr-paginated-viewport overflow-hidden"
+                  className="flex h-full items-center justify-center text-xs"
+                  style={{ color: "var(--hr-text-muted)" }}
+                >
+                  {isPdfReflow
+                    ? pdfReflowMeta.scanning
+                      ? tr("Membaca…")
+                      : tr("Memuat…")
+                    : tr("Memuat bab…")}
+                </div>
+              ) : sectionError ? (
+                <div className="mx-auto max-w-xl p-8 text-xs">
+                  <div
+                    className="hr-card rounded-2xl p-5"
+                    style={{ color: "var(--hr-red)" }}
+                  >
+                    {sectionError}
+                  </div>
+                </div>
+              ) : isPaginated ? (
+                /* True Horizontal Multi-Column Paginated Stage (Single / Double) — Clean Full-Bleed Paper */
+                <div
+                  ref={paginatedHostRef}
+                  className="relative flex flex-1 items-center justify-center overflow-hidden"
                   style={{
-                    width: `${pageMetrics.viewportWidth}px`,
-                    height: `${pageMetrics.viewportHeight}px`,
-                    direction: isRtl ? "rtl" : "ltr",
+                    ["--hr-sheet" as string]: effectivePaperColors.bg,
+                    paddingTop: `${pageMetrics.padY}px`,
+                    paddingBottom: `${pageMetrics.padY}px`,
                   }}
+                  onClick={handleProseClick}
+                  onMouseUp={handleProseMouseUp}
+                  {...pageSwipe}
                 >
                   <div
+                    ref={scrollerRef}
+                    className="hr-paginated-viewport overflow-hidden"
                     style={{
                       width: `${pageMetrics.viewportWidth}px`,
                       height: `${pageMetrics.viewportHeight}px`,
-                      columnWidth: `${pageMetrics.colWidth}px`,
-                      columnGap: `${pageMetrics.colGap}px`,
-                      columnFill: "auto",
+                      direction: isRtl ? "rtl" : "ltr",
                     }}
                   >
-                    <article
-                      id="yomiri-prose-root"
-                      ref={proseRef}
-                      className={`hr-book-scope hr-reader-prose ${typography.paragraph_focus ? "hr-focus-mode" : ""}`}
-                      style={proseInlineStyle}
-                      dangerouslySetInnerHTML={{
-                        __html: sectionPayload?.html ?? "",
+                    <div
+                      style={{
+                        width: `${pageMetrics.viewportWidth}px`,
+                        height: `${pageMetrics.viewportHeight}px`,
+                        columnWidth: `${pageMetrics.colWidth}px`,
+                        columnGap: `${pageMetrics.colGap}px`,
+                        columnFill: "auto",
                       }}
-                    />
-                    {isDouble && needsTailSpacer && (
-                      <div
-                        aria-hidden="true"
-                        style={{
-                          breakBefore: "column",
-                          height: "1px",
-                          width: "1px",
+                    >
+                      <article
+                        id="yomiri-prose-root"
+                        ref={proseRef}
+                        className={`hr-book-scope hr-reader-prose ${typography.paragraph_focus ? "hr-focus-mode" : ""}`}
+                        style={proseInlineStyle}
+                        dangerouslySetInnerHTML={{
+                          __html: sectionPayload?.html ?? "",
                         }}
                       />
-                    )}
+                      {isDouble && needsTailSpacer && (
+                        <div
+                          aria-hidden="true"
+                          style={{
+                            breakBefore: "column",
+                            height: "1px",
+                            width: "1px",
+                          }}
+                        />
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Full-bleed Tactile Paper Curl / 3D Spine Flip Overlay (ONLY active during page turn) */}
+                  {paperTurn && (
+                    <PaperTurnOverlay
+                      key={paperTurn.id}
+                      snapshot={paperTurn}
+                      dragProgressRef={dragProgressRef}
+                    />
+                  )}
+                </div>
+              ) : (
+                /* Continuous Vertical Scroll (or Vertical-RL) Stage */
+                <div
+                  ref={scrollerRef}
+                  onScroll={handleScrollContainerScroll}
+                  onClick={handleProseClick}
+                  onMouseUp={handleProseMouseUp}
+                  className="flex-1 overflow-y-auto"
+                >
+                  <article
+                    id="yomiri-prose-root"
+                    ref={proseRef}
+                    className={`hr-book-scope hr-reader-prose mx-auto ${typography.paragraph_focus ? "hr-focus-mode" : ""}`}
+                    style={{
+                      maxWidth: "860px",
+                      paddingLeft: isMobile
+                        ? "22px"
+                        : `${typography.margin_horizontal_px}px`,
+                      paddingRight: isMobile
+                        ? "22px"
+                        : `${typography.margin_horizontal_px}px`,
+                      paddingTop: `${typography.margin_vertical_px}px`,
+                      paddingBottom: "84px",
+                      ...proseInlineStyle,
+                    }}
+                    dangerouslySetInnerHTML={{
+                      __html: sectionPayload?.html ?? "",
+                    }}
+                  />
+
+                  <div
+                    className="mx-auto mb-10 flex max-w-2xl items-center justify-between border-t px-6 pt-5 text-xs"
+                    style={{ borderColor: "var(--hr-border-subtle)" }}
+                  >
+                    <button
+                      type="button"
+                      disabled={currentSection <= 0}
+                      onClick={() =>
+                        goToSection(currentSection - 1, { pageGoal: "start" })
+                      }
+                      className="hr-pill-btn disabled:opacity-35"
+                      style={{ color: "var(--hr-text)" }}
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                      <span>
+                        {isPdfReflow
+                          ? tr("Halaman sebelumnya")
+                          : tr("Bab Sebelumnya")}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={currentSection >= totalUnits - 1}
+                      onClick={() =>
+                        goToSection(currentSection + 1, { pageGoal: "start" })
+                      }
+                      className="hr-pill-btn disabled:opacity-35"
+                      style={{ color: "var(--hr-text)" }}
+                    >
+                      <span>
+                        {isPdfReflow
+                          ? tr("Halaman berikutnya")
+                          : tr("Bab Berikutnya")}
+                      </span>
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
                   </div>
                 </div>
-
-                {/* Full-bleed Tactile Paper Curl / 3D Spine Flip Overlay (ONLY active during page turn) */}
-                {paperTurn && (
-                  <PaperTurnOverlay
-                    key={paperTurn.id}
-                    snapshot={paperTurn}
-                    dragProgressRef={dragProgressRef}
-                  />
-                )}
-              </div>
-            ) : (
-              /* Continuous Vertical Scroll (or Vertical-RL) Stage */
-              <div
-                ref={scrollerRef}
-                onScroll={handleScrollContainerScroll}
-                onClick={handleProseClick}
-                onMouseUp={handleProseMouseUp}
-                className="flex-1 overflow-y-auto"
-              >
-                <article
-                  id="yomiri-prose-root"
-                  ref={proseRef}
-                  className={`hr-book-scope hr-reader-prose mx-auto ${typography.paragraph_focus ? "hr-focus-mode" : ""}`}
-                  style={{
-                    maxWidth: "860px",
-                    paddingLeft: `${typography.margin_horizontal_px}px`,
-                    paddingRight: `${typography.margin_horizontal_px}px`,
-                    paddingTop: `${typography.margin_vertical_px}px`,
-                    paddingBottom: "84px",
-                    ...proseInlineStyle,
-                  }}
-                  dangerouslySetInnerHTML={{
-                    __html: sectionPayload?.html ?? "",
-                  }}
-                />
-
-                <div
-                  className="mx-auto mb-10 flex max-w-2xl items-center justify-between border-t px-6 pt-5 text-xs"
-                  style={{ borderColor: "var(--hr-border-subtle)" }}
-                >
-                  <button
-                    type="button"
-                    disabled={currentSection <= 0}
-                    onClick={() =>
-                      goToSection(currentSection - 1, { pageGoal: "start" })
-                    }
-                    className="hr-pill-btn disabled:opacity-35"
-                    style={{ color: "var(--hr-text)" }}
-                  >
-                    <ChevronLeft className="h-3.5 w-3.5" />
-                    <span>Bab Sebelumnya</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={currentSection >= totalUnits - 1}
-                    onClick={() =>
-                      goToSection(currentSection + 1, { pageGoal: "start" })
-                    }
-                    className="hr-pill-btn disabled:opacity-35"
-                    style={{ color: "var(--hr-text)" }}
-                  >
-                    <span>Bab Berikutnya</span>
-                    <ChevronRight className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
-            )}
+              )}
+            </div>
           </div>
         )}
 
@@ -4349,9 +4297,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
       {chromeShown && (
         <div
           className={`flex shrink-0 items-center gap-3 border-t text-[12px] ${
-            isMobile
-              ? "hr-safe-bottom hr-safe-x min-h-11 px-4 pt-1"
-              : "h-10 px-5"
+            isMobile ? "min-h-11 px-4 pt-1" : "h-10 px-5"
           }`}
           style={{
             backgroundColor: "var(--hr-bg)",
@@ -4381,7 +4327,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                 goToSection(val, { pageGoal: "start" });
               }
             }}
-            className="flex-1"
+            className="min-w-0 flex-1"
           />
           {etaLabel && (
             <span
@@ -4394,15 +4340,23 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
           <span
             className="hidden shrink-0 text-[11px] tabular-nums sm:inline"
             style={{ color: "var(--hr-text-faint)" }}
-            title="Durasi sesi baca aktif"
+            title={tr("Durasi sesi baca aktif")}
           >
-            Sesi {formatDurationCompact(sessionSeconds)}
+            {tr("Sesi")} {formatDurationCompact(sessionSeconds)}
           </span>
           <span className="shrink-0 tabular-nums">
             {isPaginated
               ? isMobile
-                ? `${currentPage + 1}/${totalPages}`
-                : `Hal ${currentPage + 1}/${totalPages} · ${currentSection + 1}/${totalUnits}`
+                ? isPdfReflow && totalUnits > 1
+                  ? `${currentSection + 1}/${totalUnits}${totalPages > 1 ? " · " + (currentPage + 1) + "/" + totalPages : ""}`
+                  : `${currentPage + 1}/${totalPages}`
+                : tr(
+                    "Hal {0}/{1} · {2}/{3}",
+                    currentPage + 1,
+                    totalPages,
+                    currentSection + 1,
+                    totalUnits,
+                  )
               : `${currentSection + 1}/${totalUnits}`}
           </span>
         </div>
@@ -4422,7 +4376,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
             void navigator.clipboard.writeText(text);
             window.getSelection()?.removeAllRanges();
             setSelectionState(null);
-            setStatusMessage("Teks disalin ke clipboard.");
+            setStatusMessage(tr("Teks disalin ke clipboard."));
           }}
           onQuoteCard={(text) => {
             setSelectionState(null);
@@ -4432,7 +4386,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
               bookAuthor: session.metadata.author,
               chapterTitle:
                 session.sections[currentSection]?.title ??
-                `Bagian ${currentSection + 1}`,
+                tr("Bagian {0}", currentSection + 1),
               percentage: computedProgressPct,
               coverUrl: bookCoverUrl,
             });
@@ -4499,7 +4453,9 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                 color: "var(--hr-text-muted)",
               }}
             >
-              <span>Pilih Sorotan ({overlapPicker.notes.length})</span>
+              <span>
+                {tr("Pilih Sorotan ({0})", overlapPicker.notes.length)}
+              </span>
               <button
                 type="button"
                 onClick={() => setOverlapPicker(null)}
@@ -4591,7 +4547,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
           bookId={bookId}
           chapterTitle={
             session.sections[currentSection]?.title ??
-            `Bagian ${currentSection + 1}`
+            tr("Bagian {0}", currentSection + 1)
           }
           initialWord={dictLookup.word}
           contextSentence={dictLookup.sentence}

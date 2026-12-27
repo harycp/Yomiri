@@ -1,3 +1,5 @@
+import { usePageSwipe } from "../../lib/usePageSwipe";
+import { tr } from "../../lib/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeftRight,
@@ -20,6 +22,8 @@ import { OcrPopoverControl } from "./OcrPopoverControl";
 import { OcrTextLayerOverlay } from "./OcrTextLayerOverlay";
 
 interface ComicViewerProps {
+  motion?: "slide" | "curl" | "none";
+
   bookId: string;
   protocolOrigin: string;
   totalPages: number;
@@ -125,6 +129,7 @@ function ComicImageWithOcr({
 }
 
 export function ComicViewer({
+  motion,
   bookId,
   protocolOrigin,
   totalPages,
@@ -137,7 +142,9 @@ export function ComicViewer({
   const [zoomPct, setZoomPct] = useState<number>(100);
   const [startFromEven, setStartFromEven] = useState<boolean>(true);
   const [mangaRtl, setMangaRtl] = useState<boolean>(false);
-  const [ocrByPage, setOcrByPage] = useState<Record<number, OcrPageResult | null>>({});
+  const [ocrByPage, setOcrByPage] = useState<
+    Record<number, OcrPageResult | null>
+  >({});
   const [showTextLayer, setShowTextLayer] = useState<boolean>(true);
   const [showOcrBoxes, setShowOcrBoxes] = useState<boolean>(false);
 
@@ -210,6 +217,23 @@ export function ComicViewer({
     [currentPage, layout, onChangePage, startFromEven, totalPages],
   );
 
+  const pageSwipe = usePageSwipe({
+    motion,
+    enabled: layout !== "webtoon" && fitMode !== "custom",
+    pageKey: bookId + ":" + currentPage + ":" + layout,
+    rtl: mangaRtl,
+    canStep: (delta) =>
+      delta > 0
+        ? (layout === "double"
+            ? (spreadPages.at(-1) ?? currentPage)
+            : currentPage) <
+          totalPages - 1
+        : (layout === "double"
+            ? (spreadPages[0] ?? currentPage)
+            : currentPage) > 0,
+    step: stepPage,
+  });
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -256,7 +280,7 @@ export function ComicViewer({
           };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div
         className="hr-no-scrollbar flex h-11 shrink-0 items-center justify-between gap-2 overflow-x-auto border-b px-3 text-xs sm:px-4"
         style={{
@@ -270,17 +294,17 @@ export function ComicViewer({
               [
                 {
                   id: "single",
-                  label: "Tunggal",
+                  label: tr("Tunggal"),
                   icon: <FileText className="h-3.5 w-3.5" />,
                 },
                 {
                   id: "double",
-                  label: "Dua halaman",
+                  label: tr("Dua halaman"),
                   icon: <Columns2 className="h-3.5 w-3.5" />,
                 },
                 {
                   id: "webtoon",
-                  label: "Gulir",
+                  label: tr("Gulir"),
                   icon: <ScrollText className="h-3.5 w-3.5" />,
                 },
               ] as { id: ComicLayout; label: string; icon: React.ReactNode }[]
@@ -303,12 +327,12 @@ export function ComicViewer({
             <button
               type="button"
               onClick={() => setStartFromEven((v) => !v)}
-              title="Mulai dari halaman genap (sampul tampil sendiri)"
+              title={tr("Mulai dari halaman genap (sampul tampil sendiri)")}
               className="hr-btn-ghost"
               data-active={startFromEven}
             >
               <BookOpen className="h-3.5 w-3.5" />
-              <span>Sampul solo</span>
+              <span>{tr("Sampul solo")}</span>
             </button>
           )}
 
@@ -316,17 +340,17 @@ export function ComicViewer({
             <button
               type="button"
               onClick={() => setMangaRtl((v) => !v)}
-              title="Arah baca kanan ke kiri (Manga)"
+              title={tr("Arah baca kanan ke kiri (Manga)")}
               className="hr-btn-ghost"
               data-active={mangaRtl}
             >
               <ArrowLeftRight className="h-3.5 w-3.5" />
-              <span>{mangaRtl ? "Kanan → Kiri" : "Kiri → Kanan"}</span>
+              <span>{mangaRtl ? tr("Kanan → Kiri") : tr("Kiri → Kanan")}</span>
             </button>
           )}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
           <OcrPopoverControl
             bookId={bookId}
             currentPage={currentPage}
@@ -344,23 +368,23 @@ export function ComicViewer({
           <button
             type="button"
             onClick={() => setFitMode("height")}
-            title="Sesuai tinggi layar"
+            title={tr("Sesuai tinggi layar")}
             className="hr-btn-ghost"
             data-active={fitMode === "height"}
           >
             <Maximize2 className="h-3.5 w-3.5" />
-            <span>Tinggi</span>
+            <span>{tr("Tinggi")}</span>
           </button>
 
           <button
             type="button"
             onClick={() => setFitMode("width")}
-            title="Sesuai lebar layar"
+            title={tr("Sesuai lebar layar")}
             className="hr-btn-ghost"
             data-active={fitMode === "width"}
           >
             <MoveHorizontal className="h-3.5 w-3.5" />
-            <span>Lebar</span>
+            <span>{tr("Lebar")}</span>
           </button>
 
           <button
@@ -378,8 +402,8 @@ export function ComicViewer({
             {fitMode === "custom"
               ? `${zoomPct}%`
               : fitMode === "width"
-                ? "Lebar"
-                : "Tinggi"}
+                ? tr("Lebar")
+                : tr("Tinggi")}
           </span>
           <button
             type="button"
@@ -395,14 +419,14 @@ export function ComicViewer({
         </div>
       </div>
 
-      <div className="flex-1 overflow-auto p-5">
+      <div {...pageSwipe} className="flex-1 overflow-auto p-5">
         {layout === "webtoon" ? (
           <div className="mx-auto flex max-w-4xl flex-col items-center gap-3">
             {Array.from({ length: totalPages }, (_, idx) => (
               <ComicImageWithOcr
                 key={idx}
                 src={pageUrl(idx)}
-                alt={`Halaman ${idx + 1}`}
+                alt={tr("Halaman {0}", idx + 1)}
                 loading="lazy"
                 ocrResult={ocrByPage[idx]}
                 showTextLayer={showTextLayer}
@@ -426,7 +450,7 @@ export function ComicViewer({
               <div key={pageIdx} className="max-w-[49%]">
                 <ComicImageWithOcr
                   src={pageUrl(pageIdx)}
-                  alt={`Halaman ${pageIdx + 1}`}
+                  alt={tr("Halaman {0}", pageIdx + 1)}
                   ocrResult={ocrByPage[pageIdx]}
                   showTextLayer={showTextLayer}
                   showBoxes={showOcrBoxes}
@@ -444,7 +468,7 @@ export function ComicViewer({
           <div className="flex min-h-full items-center justify-center">
             <ComicImageWithOcr
               src={pageUrl(currentPage)}
-              alt={`Halaman ${currentPage + 1}`}
+              alt={tr("Halaman {0}", currentPage + 1)}
               ocrResult={ocrByPage[currentPage]}
               showTextLayer={showTextLayer}
               showBoxes={showOcrBoxes}

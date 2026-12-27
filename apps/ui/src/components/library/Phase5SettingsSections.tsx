@@ -1,3 +1,4 @@
+import { countLabel, tr, appLocale } from "../../lib/i18n";
 import { useYomiriStore } from "../../store/useYomiriStore";
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -133,7 +134,7 @@ export function AppLockSettingsCard({
       setCurSecret("");
       setExpanded(false);
       onAppLockChanged?.(st);
-      onStatus("Kunci aplikasi berhasil diperbarui.");
+      onStatus(tr("Kunci aplikasi berhasil diperbarui."));
     } catch (err) {
       onStatus(String(err));
     } finally {
@@ -144,7 +145,7 @@ export function AppLockSettingsCard({
   const handleDisableLock = async () => {
     if (!curSecret.trim()) {
       onStatus(
-        "Masukkan PIN atau kata sandi saat ini untuk menonaktifkan kunci.",
+        tr("Masukkan PIN atau kata sandi saat ini untuk menonaktifkan kunci."),
       );
       return;
     }
@@ -156,7 +157,7 @@ export function AppLockSettingsCard({
       setNewSecret("");
       setExpanded(false);
       onAppLockChanged?.(st);
-      onStatus("Kunci aplikasi dinonaktifkan.");
+      onStatus(tr("Kunci aplikasi dinonaktifkan."));
     } catch (err) {
       onStatus(String(err));
     } finally {
@@ -173,7 +174,7 @@ export function AppLockSettingsCard({
               className="h-4 w-4"
               style={{ color: "var(--hr-text-muted)" }}
             />
-            <span>Kunci Aplikasi</span>
+            <span>{tr("Kunci Aplikasi")}</span>
             {lockStatus.enabled && (
               <span
                 className="rounded-full px-2 py-0.5 text-[10.5px] font-medium"
@@ -182,7 +183,7 @@ export function AppLockSettingsCard({
                   color: "var(--hr-text)",
                 }}
               >
-                Aktif
+                {tr("Aktif")}
               </span>
             )}
           </h2>
@@ -190,7 +191,9 @@ export function AppLockSettingsCard({
             className="mt-0.5 text-xs"
             style={{ color: "var(--hr-text-muted)" }}
           >
-            Lindungi perpustakaan dan catatan dengan PIN atau kata sandi lokal.
+            {tr(
+              "Lindungi perpustakaan dan catatan dengan PIN atau kata sandi lokal.",
+            )}
           </p>
         </div>
 
@@ -198,7 +201,7 @@ export function AppLockSettingsCard({
           {lockStatus.enabled && onLockNow && (
             <button type="button" onClick={onLockNow} className="hr-pill-btn">
               <Lock className="h-3.5 w-3.5" />
-              <span>Kunci Sekarang</span>
+              <span>{tr("Kunci Sekarang")}</span>
             </button>
           )}
           {!lockStatus.enabled && (
@@ -207,7 +210,7 @@ export function AppLockSettingsCard({
               onClick={() => setExpanded((v) => !v)}
               className={expanded ? "hr-btn-ghost" : "hr-pill-btn"}
             >
-              <span>{expanded ? "Tutup" : "Atur Kunci"}</span>
+              <span>{expanded ? tr("Tutup") : tr("Atur Kunci")}</span>
             </button>
           )}
         </div>
@@ -226,7 +229,7 @@ export function AppLockSettingsCard({
                 className="hr-segment-btn"
                 data-active={lockMode === "pin"}
               >
-                PIN (4–8 angka)
+                {tr("PIN (4–8 angka)")}
               </button>
               <button
                 type="button"
@@ -234,7 +237,7 @@ export function AppLockSettingsCard({
                 className="hr-segment-btn"
                 data-active={lockMode === "password"}
               >
-                Kata Sandi
+                {tr("Kata Sandi")}
               </button>
             </div>
 
@@ -243,22 +246,22 @@ export function AppLockSettingsCard({
                 <QuietSwitch
                   checked={lockStartup}
                   onChange={setLockStartup}
-                  label="Kunci saat aplikasi dibuka"
+                  label={tr("Kunci saat aplikasi dibuka")}
                 />
-                <span>Saat dibuka</span>
+                <span>{tr("Saat dibuka")}</span>
               </div>
               <select
                 value={lockIdleMin}
                 onChange={(e) => setLockIdleMin(Number(e.target.value))}
-                aria-label="Kunci otomatis saat diam"
+                aria-label={tr("Kunci otomatis saat diam")}
                 className="hr-select h-8 px-2.5 text-xs"
                 style={{ backgroundColor: "var(--hr-surface)" }}
               >
-                <option value={0}>Kunci otomatis: Mati</option>
-                <option value={5}>Diam 5 menit</option>
-                <option value={15}>Diam 15 menit</option>
-                <option value={30}>Diam 30 menit</option>
-                <option value={60}>Diam 60 menit</option>
+                <option value={0}>{tr("Kunci otomatis: Mati")}</option>
+                <option value={5}>{tr("Diam 5 menit")}</option>
+                <option value={15}>{tr("Diam 15 menit")}</option>
+                <option value={30}>{tr("Diam 30 menit")}</option>
+                <option value={60}>{tr("Diam 60 menit")}</option>
               </select>
             </div>
           </div>
@@ -270,13 +273,13 @@ export function AppLockSettingsCard({
                   className="text-[11px]"
                   style={{ color: "var(--hr-text-muted)" }}
                 >
-                  Kode kunci saat ini
+                  {tr("Kode kunci saat ini")}
                 </span>
                 <input
                   type="password"
                   value={curSecret}
                   onChange={(e) => setCurSecret(e.target.value)}
-                  placeholder="Wajib untuk mengubah atau menonaktifkan"
+                  placeholder={tr("Wajib untuk mengubah atau menonaktifkan")}
                   className="hr-input h-9 w-full px-3 text-xs"
                   style={{ backgroundColor: "var(--hr-surface)" }}
                 />
@@ -288,8 +291,8 @@ export function AppLockSettingsCard({
                 style={{ color: "var(--hr-text-muted)" }}
               >
                 {lockStatus.enabled
-                  ? "Kode kunci baru (opsional)"
-                  : "Buat kode kunci baru"}
+                  ? tr("Kode kunci baru (opsional)")
+                  : tr("Buat kode kunci baru")}
               </span>
               <input
                 type="password"
@@ -302,7 +305,9 @@ export function AppLockSettingsCard({
                   )
                 }
                 placeholder={
-                  lockMode === "pin" ? "Contoh: 2580" : "Minimal 4 karakter"
+                  lockMode === "pin"
+                    ? tr("Contoh: 2580")
+                    : tr("Minimal 4 karakter")
                 }
                 className="hr-input h-9 w-full px-3 text-xs"
                 style={{ backgroundColor: "var(--hr-surface)" }}
@@ -320,7 +325,7 @@ export function AppLockSettingsCard({
                 data-danger="true"
               >
                 <Unlock className="h-3.5 w-3.5" />
-                <span>Nonaktifkan</span>
+                <span>{tr("Nonaktifkan")}</span>
               </button>
             )}
             <button
@@ -331,7 +336,9 @@ export function AppLockSettingsCard({
             >
               <Check className="h-3.5 w-3.5" />
               <span>
-                {lockStatus.enabled ? "Simpan Perubahan" : "Aktifkan Kunci"}
+                {lockStatus.enabled
+                  ? tr("Simpan Perubahan")
+                  : tr("Aktifkan Kunci")}
               </span>
             </button>
           </div>
@@ -373,8 +380,10 @@ export function UpdatesSettingsCard({
       );
       setNotice(
         saved
-          ? "SHA-256 cocok. Buka installer yang Anda simpan untuk melanjutkan."
-          : "Unduhan dibatalkan.",
+          ? tr(
+              "SHA-256 cocok. Buka installer yang Anda simpan untuk melanjutkan.",
+            )
+          : tr("Unduhan dibatalkan."),
       );
     } catch (error) {
       setNotice(String(error));
@@ -408,8 +417,11 @@ export function UpdatesSettingsCard({
       setUpdateResult(res);
       onStatus(
         res.has_update
-          ? `Versi baru ${res.latest_version} tersedia.`
-          : `Aplikasi sudah menggunakan versi terbaru (${res.current_version}).`,
+          ? tr("Versi baru {0} tersedia.", res.latest_version)
+          : tr(
+              "Aplikasi sudah menggunakan versi terbaru ({0}).",
+              res.current_version,
+            ),
       );
     } catch (err) {
       onStatus(String(err));
@@ -427,13 +439,15 @@ export function UpdatesSettingsCard({
               className="h-4 w-4"
               style={{ color: "var(--hr-text-muted)" }}
             />
-            <span>Pembaruan Aplikasi</span>
+            <span>{tr("Pembaruan Aplikasi")}</span>
           </h2>
           <p
             className="mt-0.5 text-xs"
             style={{ color: "var(--hr-text-muted)" }}
           >
-            Periksa GitHub saat diperlukan. Instalasi tetap Anda kendalikan.
+            {tr(
+              "Periksa GitHub saat diperlukan. Instalasi tetap Anda kendalikan.",
+            )}
           </p>
         </div>
         <button
@@ -445,7 +459,9 @@ export function UpdatesSettingsCard({
           <RefreshCw
             className={`h-3.5 w-3.5 ${checkingUpdate ? "animate-spin" : ""}`}
           />
-          <span>{checkingUpdate ? "Memeriksa…" : "Periksa Sekarang"}</span>
+          <span>
+            {checkingUpdate ? tr("Memeriksa…") : tr("Periksa Sekarang")}
+          </span>
         </button>
       </div>
 
@@ -461,7 +477,7 @@ export function UpdatesSettingsCard({
             className="hr-segment-btn"
             data-active={(settings.update_channel ?? "stable") === "stable"}
           >
-            Stabil
+            {tr("Stabil")}
           </button>
           <button
             type="button"
@@ -473,7 +489,7 @@ export function UpdatesSettingsCard({
             className="hr-segment-btn"
             data-active={settings.update_channel === "prerelease"}
           >
-            Pratinjau
+            {tr("Pratinjau")}
           </button>
         </div>
       </div>
@@ -484,17 +500,20 @@ export function UpdatesSettingsCard({
             <div>
               <div className="text-[13px] font-semibold">
                 {updateResult.has_update
-                  ? `Versi ${updateResult.latest_version} tersedia`
-                  : `Anda menggunakan versi terbaru (${updateResult.current_version})`}
+                  ? tr("Versi {0} tersedia", updateResult.latest_version)
+                  : tr(
+                      "Anda menggunakan versi terbaru ({0})",
+                      updateResult.current_version,
+                    )}
               </div>
               {updateResult.published_at && (
                 <div
                   className="mt-0.5 text-[11px]"
                   style={{ color: "var(--hr-text-faint)" }}
                 >
-                  Dirilis{" "}
+                  {tr("Dirilis")}{" "}
                   {new Date(updateResult.published_at).toLocaleDateString(
-                    "id-ID",
+                    appLocale,
                   )}
                 </div>
               )}
@@ -504,7 +523,7 @@ export function UpdatesSettingsCard({
               <div className="flex flex-wrap gap-2">
                 {available.length === 0 && (
                   <span className="text-xs">
-                    Belum ada paket untuk perangkat ini.
+                    {tr("Belum ada paket untuk perangkat ini.")}
                   </span>
                 )}
                 {available.map((ext) => (
@@ -518,7 +537,7 @@ export function UpdatesSettingsCard({
                     }
                   >
                     <ArrowDownCircle className="h-4 w-4" />
-                    Unduh {ext.toUpperCase()}
+                    {tr("Unduh")} {ext.toUpperCase()}
                   </button>
                 ))}
               </div>
@@ -527,8 +546,9 @@ export function UpdatesSettingsCard({
 
           {updateResult.has_update && available.length > 0 && (
             <p className="text-xs text-[var(--hr-text-muted)]">
-              Unduhan diperiksa dengan SHA-256. Installer Windows belum
-              ditandatangani.
+              {tr(
+                "Unduhan diperiksa dengan SHA-256. Installer Windows belum ditandatangani.",
+              )}
             </p>
           )}
           {percent !== null && (
@@ -538,7 +558,7 @@ export function UpdatesSettingsCard({
                 value={percent}
                 max={100}
               />
-              {percent === 0 ? "Menunggu unduhan…" : percent + "%"}
+              {percent === 0 ? tr("Menunggu unduhan…") : percent + "%"}
             </div>
           )}
           {notice && (
@@ -586,7 +606,11 @@ export function DictionariesSettingsCard({
       if (added) {
         setDicts((prev) => [...prev, added]);
         onStatus(
-          `Kamus "${added.name}" berhasil ditambahkan (${added.entry_count.toLocaleString("id-ID")} entri).`,
+          tr(
+            'Kamus "{0}" berhasil ditambahkan ({1} entri).',
+            added.name,
+            added.entry_count.toLocaleString(appLocale),
+          ),
         );
       }
     } catch (err) {
@@ -605,14 +629,15 @@ export function DictionariesSettingsCard({
               className="h-4 w-4"
               style={{ color: "var(--hr-text-muted)" }}
             />
-            <span>Kamus Offline</span>
+            <span>{tr("Kamus Offline")}</span>
           </h2>
           <p
             className="mt-0.5 text-xs"
             style={{ color: "var(--hr-text-muted)" }}
           >
-            Pasang berkas kamus lokal agar arti kata bisa langsung dicek tanpa
-            internet.
+            {tr(
+              "Pasang berkas kamus lokal agar arti kata bisa langsung dicek tanpa internet.",
+            )}
           </p>
         </div>
         <button
@@ -626,7 +651,7 @@ export function DictionariesSettingsCard({
           ) : (
             <Plus className="h-3.5 w-3.5" />
           )}
-          <span>{importingDict ? "Mengimpor…" : "Tambah Kamus"}</span>
+          <span>{importingDict ? tr("Mengimpor…") : tr("Tambah Kamus")}</span>
         </button>
       </div>
 
@@ -635,8 +660,9 @@ export function DictionariesSettingsCard({
           className="hr-card-inset rounded-xl p-3.5 text-xs"
           style={{ color: "var(--hr-text-muted)" }}
         >
-          Belum ada kamus terpasang. Mendukung berkas .mdx dan .ifo beserta file
-          pendamping di folder yang sama.
+          {tr(
+            "Belum ada kamus terpasang. Mendukung berkas .mdx dan .ifo beserta file pendamping di folder yang sama.",
+          )}
         </div>
       ) : (
         <div className="space-y-2">
@@ -656,7 +682,7 @@ export function DictionariesSettingsCard({
                     );
                     void toggleLocalDictionary(d.id, next);
                   }}
-                  label={`Aktifkan kamus ${d.name}`}
+                  label={tr("Aktifkan kamus {0}", d.name)}
                 />
                 <div className="min-w-0">
                   <div className="truncate text-[13px] font-medium">
@@ -666,7 +692,7 @@ export function DictionariesSettingsCard({
                     className="text-[11px] tabular-nums"
                     style={{ color: "var(--hr-text-faint)" }}
                   >
-                    {d.entry_count.toLocaleString("id-ID")} kata
+                    {countLabel("kata", d.entry_count)}
                   </div>
                 </div>
               </div>
@@ -675,12 +701,12 @@ export function DictionariesSettingsCard({
                 onClick={() => {
                   void deleteLocalDictionary(d.id).then(() => {
                     setDicts((prev) => prev.filter((x) => x.id !== d.id));
-                    onStatus(`Kamus "${d.name}" dihapus.`);
+                    onStatus(tr('Kamus "{0}" dihapus.', d.name));
                   });
                 }}
                 className="hr-icon-btn"
                 style={{ width: 28, height: 28, color: "var(--hr-red)" }}
-                title="Hapus kamus"
+                title={tr("Hapus kamus")}
               >
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
@@ -726,7 +752,11 @@ export function ShortcutsSettingsCard({
       );
       if (conflict) {
         onStatus(
-          `Tombol ${formatBindingLabel(binding)} sudah dipakai oleh "${conflict.label}".`,
+          tr(
+            'Tombol {0} sudah dipakai oleh "{1}".',
+            formatBindingLabel(binding),
+            tr(conflict.label),
+          ),
         );
         setRecordingAction(null);
         return;
@@ -739,7 +769,7 @@ export function ShortcutsSettingsCard({
           [recordingAction]: nextList,
         },
       });
-      onStatus(`Pintasan ${formatBindingLabel(binding)} ditambahkan.`);
+      onStatus(tr("Pintasan {0} ditambahkan.", formatBindingLabel(binding)));
       setRecordingAction(null);
     };
     window.addEventListener("keydown", onKey, true);
@@ -759,14 +789,15 @@ export function ShortcutsSettingsCard({
                 className="h-4 w-4"
                 style={{ color: "var(--hr-text-muted)" }}
               />
-              <span>Pintasan Keyboard</span>
+              <span>{tr("Pintasan Keyboard")}</span>
             </div>
             <div
               className="mt-0.5 text-xs"
               style={{ color: "var(--hr-text-muted)" }}
             >
-              Atur tombol cepat untuk membuka halaman, mencari, atau menandai
-              buku.
+              {tr(
+                "Atur tombol cepat untuk membuka halaman, mencari, atau menandai buku.",
+              )}
             </div>
           </div>
         </div>
@@ -774,7 +805,7 @@ export function ShortcutsSettingsCard({
           className="shrink-0 text-xs tabular-nums"
           style={{ color: "var(--hr-text-faint)" }}
         >
-          {customCount > 0 ? `${customCount} diubah` : "Bawaan"}
+          {customCount > 0 ? tr("{0} diubah", customCount) : tr("Bawaan")}
         </span>
       </summary>
 
@@ -784,12 +815,12 @@ export function ShortcutsSettingsCard({
             type="button"
             onClick={() => {
               onUpdateSettings({ shortcuts: {} });
-              onStatus("Pintasan keyboard dikembalikan ke bawaan.");
+              onStatus(tr("Pintasan keyboard dikembalikan ke bawaan."));
             }}
             className="hr-btn-ghost text-xs"
           >
             <RotateCcw className="h-3.5 w-3.5" />
-            <span>Kembalikan Bawaan</span>
+            <span>{tr("Kembalikan Bawaan")}</span>
           </button>
         </div>
 
@@ -807,13 +838,13 @@ export function ShortcutsSettingsCard({
               >
                 <div>
                   <div className="text-[12.5px] font-medium">
-                    {action.label}
+                    {tr(action.label)}
                   </div>
                   <div
                     className="text-[10.5px]"
                     style={{ color: "var(--hr-text-faint)" }}
                   >
-                    {action.group}
+                    {tr(action.group)}
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -840,7 +871,7 @@ export function ShortcutsSettingsCard({
                             });
                           }}
                           className="ml-0.5 opacity-60 hover:opacity-100"
-                          title="Hapus tombol"
+                          title={tr("Hapus tombol")}
                         >
                           ×
                         </button>
@@ -853,7 +884,7 @@ export function ShortcutsSettingsCard({
                     className="hr-pill-btn h-7 px-2.5 text-[11px]"
                     data-active={isRec}
                   >
-                    {isRec ? "Tekan tombol… (Esc batal)" : "+ Ubah"}
+                    {isRec ? tr("Tekan tombol… (Esc batal)") : tr("+ Ubah")}
                   </button>
                 </div>
               </div>
@@ -917,7 +948,7 @@ export function IntegrationsSettingsTab({
       );
       setIntCfg(saved);
       setAnkiKeyDraft("");
-      if (!silent) onStatus("Pengaturan integrasi disimpan.");
+      if (!silent) onStatus(tr("Pengaturan integrasi disimpan."));
     } catch (err) {
       onStatus(String(err));
     }
@@ -941,7 +972,7 @@ export function IntegrationsSettingsTab({
       );
       setKoCfg(saved);
       setKoPassDraft("");
-      if (!silent) onStatus("Pengaturan sinkronisasi KOReader disimpan.");
+      if (!silent) onStatus(tr("Pengaturan sinkronisasi KOReader disimpan."));
     } catch (err) {
       onStatus(String(err));
     } finally {
@@ -961,14 +992,15 @@ export function IntegrationsSettingsTab({
                   className="h-4 w-4"
                   style={{ color: "var(--hr-text-muted)" }}
                 />
-                <span>Folder Catatan Obsidian</span>
+                <span>{tr("Folder Catatan Obsidian")}</span>
               </h2>
               <p
                 className="mt-0.5 text-xs"
                 style={{ color: "var(--hr-text-muted)" }}
               >
-                Simpan catatan dan sorotan buku secara otomatis ke folder
-                catatan lokal Anda.
+                {tr(
+                  "Simpan catatan dan sorotan buku secara otomatis ke folder catatan lokal Anda.",
+                )}
               </p>
             </div>
             <QuietSwitch
@@ -978,7 +1010,7 @@ export function IntegrationsSettingsTab({
                 setIntCfg(updated);
                 if (!next) void persistIntegrations(updated, null, true);
               }}
-              label="Aktifkan Folder Catatan Obsidian"
+              label={tr("Aktifkan Folder Catatan Obsidian")}
             />
           </div>
 
@@ -991,7 +1023,7 @@ export function IntegrationsSettingsTab({
                   onChange={(e) =>
                     setIntCfg({ ...intCfg, obsidian_folder: e.target.value })
                   }
-                  placeholder="Pilih folder tujuan catatan…"
+                  placeholder={tr("Pilih folder tujuan catatan…")}
                   className="hr-input h-9 flex-1 px-3 text-xs"
                   style={{ backgroundColor: "var(--hr-surface)" }}
                 />
@@ -1013,23 +1045,23 @@ export function IntegrationsSettingsTab({
                   className="hr-pill-btn h-9"
                 >
                   <FolderOpen className="h-3.5 w-3.5" />
-                  <span>Pilih Folder</span>
+                  <span>{tr("Pilih Folder")}</span>
                 </button>
               </div>
 
               <div className="space-y-2.5 text-xs">
                 <div className="flex items-center justify-between gap-3">
-                  <span>Perbarui otomatis saat catatan disimpan</span>
+                  <span>{tr("Perbarui otomatis saat catatan disimpan")}</span>
                   <QuietSwitch
                     checked={intCfg.obsidian_auto_sync}
                     onChange={(next) =>
                       setIntCfg({ ...intCfg, obsidian_auto_sync: next })
                     }
-                    label="Perbarui otomatis saat catatan disimpan"
+                    label={tr("Perbarui otomatis saat catatan disimpan")}
                   />
                 </div>
                 <div className="flex items-center justify-between gap-3">
-                  <span>Sertakan info buku di bagian atas berkas</span>
+                  <span>{tr("Sertakan info buku di bagian atas berkas")}</span>
                   <QuietSwitch
                     checked={intCfg.obsidian_include_frontmatter}
                     onChange={(next) =>
@@ -1038,7 +1070,7 @@ export function IntegrationsSettingsTab({
                         obsidian_include_frontmatter: next,
                       })
                     }
-                    label="Sertakan info buku di bagian atas berkas"
+                    label={tr("Sertakan info buku di bagian atas berkas")}
                   />
                 </div>
               </div>
@@ -1053,7 +1085,11 @@ export function IntegrationsSettingsTab({
                       .then(() => syncObsidianNow(null))
                       .then((rep) => {
                         onStatus(
-                          `Berhasil menulis ${rep.files_written} berkas (${rep.notes_exported} catatan).`,
+                          tr(
+                            "Berhasil menulis {0} berkas ({1} catatan).",
+                            rep.files_written,
+                            rep.notes_exported,
+                          ),
                         );
                       })
                       .catch((err) => onStatus(String(err)))
@@ -1064,7 +1100,7 @@ export function IntegrationsSettingsTab({
                   <RefreshCw
                     className={`h-3.5 w-3.5 ${syncingObsidian ? "animate-spin" : ""}`}
                   />
-                  <span>Ekspor Semua Sekarang</span>
+                  <span>{tr("Ekspor Semua Sekarang")}</span>
                 </button>
                 <button
                   type="button"
@@ -1072,7 +1108,7 @@ export function IntegrationsSettingsTab({
                   className="hr-btn-primary-sm"
                 >
                   <Save className="h-3.5 w-3.5" />
-                  <span>Simpan</span>
+                  <span>{tr("Simpan")}</span>
                 </button>
               </div>
             </div>
@@ -1090,14 +1126,15 @@ export function IntegrationsSettingsTab({
                   className="h-4 w-4"
                   style={{ color: "var(--hr-text-muted)" }}
                 />
-                <span>Kartu Belajar Anki</span>
+                <span>{tr("Kartu Belajar Anki")}</span>
               </h2>
               <p
                 className="mt-0.5 text-xs"
                 style={{ color: "var(--hr-text-muted)" }}
               >
-                Kirim kosakata dan catatan penting langsung menjadi kartu
-                hafalan di aplikasi Anki.
+                {tr(
+                  "Kirim kosakata dan catatan penting langsung menjadi kartu hafalan di aplikasi Anki.",
+                )}
               </p>
             </div>
             <QuietSwitch
@@ -1107,7 +1144,7 @@ export function IntegrationsSettingsTab({
                 setIntCfg(updated);
                 if (!next) void persistIntegrations(updated, null, true);
               }}
-              label="Aktifkan Kartu Belajar Anki"
+              label={tr("Aktifkan Kartu Belajar Anki")}
             />
           </div>
 
@@ -1119,7 +1156,7 @@ export function IntegrationsSettingsTab({
                     className="text-[11px]"
                     style={{ color: "var(--hr-text-muted)" }}
                   >
-                    Alamat Anki lokal
+                    {tr("Alamat Anki lokal")}
                   </span>
                   <input
                     type="url"
@@ -1136,10 +1173,10 @@ export function IntegrationsSettingsTab({
                     className="text-[11px]"
                     style={{ color: "var(--hr-text-muted)" }}
                   >
-                    Kunci akses{" "}
+                    {tr("Kunci akses")}{" "}
                     {intCfg.has_anki_api_key
-                      ? "(tersimpan aman)"
-                      : "(opsional)"}
+                      ? tr("(tersimpan aman)")
+                      : tr("(opsional)")}
                   </span>
                   <input
                     type="password"
@@ -1147,8 +1184,8 @@ export function IntegrationsSettingsTab({
                     onChange={(e) => setAnkiKeyDraft(e.target.value)}
                     placeholder={
                       intCfg.has_anki_api_key
-                        ? "Kosongkan bila tidak diubah"
-                        : "Opsional"
+                        ? tr("Kosongkan bila tidak diubah")
+                        : tr("Opsional")
                     }
                     className="hr-input h-9 w-full px-3 text-xs"
                     style={{ backgroundColor: "var(--hr-surface)" }}
@@ -1159,7 +1196,7 @@ export function IntegrationsSettingsTab({
                     className="text-[11px]"
                     style={{ color: "var(--hr-text-muted)" }}
                   >
-                    Nama dek catatan
+                    {tr("Nama dek catatan")}
                   </span>
                   <input
                     type="text"
@@ -1176,7 +1213,7 @@ export function IntegrationsSettingsTab({
                     className="text-[11px]"
                     style={{ color: "var(--hr-text-muted)" }}
                   >
-                    Nama dek kosakata
+                    {tr("Nama dek kosakata")}
                   </span>
                   <input
                     type="text"
@@ -1203,7 +1240,10 @@ export function IntegrationsSettingsTab({
                       .then(() => testAnkiConnection())
                       .then((decks) =>
                         onStatus(
-                          `Terhubung ke Anki (${decks.length} dek ditemukan).`,
+                          tr(
+                            "Terhubung ke Anki ({0} dek ditemukan).",
+                            decks.length,
+                          ),
                         ),
                       )
                       .catch((err) => onStatus(String(err)))
@@ -1211,7 +1251,9 @@ export function IntegrationsSettingsTab({
                   }}
                   className="hr-pill-btn disabled:opacity-45"
                 >
-                  <span>{testingAnki ? "Menguji…" : "Uji Koneksi"}</span>
+                  <span>
+                    {testingAnki ? tr("Menguji…") : tr("Uji Koneksi")}
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -1219,7 +1261,7 @@ export function IntegrationsSettingsTab({
                   className="hr-btn-primary-sm"
                 >
                   <Save className="h-3.5 w-3.5" />
-                  <span>Simpan</span>
+                  <span>{tr("Simpan")}</span>
                 </button>
               </div>
             </div>
@@ -1237,14 +1279,15 @@ export function IntegrationsSettingsTab({
                   className="h-4 w-4"
                   style={{ color: "var(--hr-text-muted)" }}
                 />
-                <span>Sinkronisasi KOReader</span>
+                <span>{tr("Sinkronisasi KOReader")}</span>
               </h2>
               <p
                 className="mt-0.5 text-xs"
                 style={{ color: "var(--hr-text-muted)" }}
               >
-                Samakan halaman terakhir yang dibaca antara Yomiri dan perangkat
-                e-ink KOReader.
+                {tr(
+                  "Samakan halaman terakhir yang dibaca antara Yomiri dan perangkat e-ink KOReader.",
+                )}
               </p>
             </div>
             <QuietSwitch
@@ -1254,7 +1297,7 @@ export function IntegrationsSettingsTab({
                 setKoCfg(updated);
                 if (!next) void persistKoreader(updated, true);
               }}
-              label="Aktifkan Sinkronisasi KOReader"
+              label={tr("Aktifkan Sinkronisasi KOReader")}
             />
           </div>
 
@@ -1266,7 +1309,7 @@ export function IntegrationsSettingsTab({
                     className="text-[11px]"
                     style={{ color: "var(--hr-text-muted)" }}
                   >
-                    Alamat layanan
+                    {tr("Alamat layanan")}
                   </span>
                   <input
                     type="url"
@@ -1283,7 +1326,7 @@ export function IntegrationsSettingsTab({
                     className="text-[11px]"
                     style={{ color: "var(--hr-text-muted)" }}
                   >
-                    Nama pengguna
+                    {tr("Nama pengguna")}
                   </span>
                   <input
                     type="text"
@@ -1300,14 +1343,17 @@ export function IntegrationsSettingsTab({
                     className="text-[11px]"
                     style={{ color: "var(--hr-text-muted)" }}
                   >
-                    Kata sandi {koCfg.has_password ? "(tersimpan)" : ""}
+                    {tr("Kata sandi")}{" "}
+                    {koCfg.has_password ? tr("(tersimpan)") : ""}
                   </span>
                   <input
                     type="password"
                     value={koPassDraft}
                     onChange={(e) => setKoPassDraft(e.target.value)}
                     placeholder={
-                      koCfg.has_password ? "Kosongkan bila tetap" : "Kata sandi"
+                      koCfg.has_password
+                        ? tr("Kosongkan bila tetap")
+                        : tr("Kata sandi")
                     }
                     className="hr-input h-9 w-full px-3 text-xs"
                     style={{ backgroundColor: "var(--hr-surface)" }}
@@ -1321,8 +1367,13 @@ export function IntegrationsSettingsTab({
                   style={{ color: "var(--hr-text-faint)" }}
                 >
                   {koCfg.last_synced_at
-                    ? `Terakhir sinkron: ${new Date(koCfg.last_synced_at).toLocaleString("id-ID")}`
-                    : "Belum pernah disinkronkan"}
+                    ? tr(
+                        "Terakhir sinkron: {0}",
+                        new Date(koCfg.last_synced_at).toLocaleString(
+                          appLocale,
+                        ),
+                      )
+                    : tr("Belum pernah disinkronkan")}
                 </span>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
@@ -1338,14 +1389,14 @@ export function IntegrationsSettingsTab({
                         .then((saved) => {
                           setKoCfg(saved);
                           setKoPassDraft("");
-                          onStatus("Akun KOReader berhasil didaftarkan.");
+                          onStatus(tr("Akun KOReader berhasil didaftarkan."));
                         })
                         .catch((err) => onStatus(String(err)))
                         .finally(() => setBusyKo(false));
                     }}
                     className="hr-btn-ghost disabled:opacity-40"
                   >
-                    Daftar Akun
+                    {tr("Daftar Akun")}
                   </button>
                   <button
                     type="button"
@@ -1355,14 +1406,14 @@ export function IntegrationsSettingsTab({
                       void persistKoreader(koCfg, true)
                         .then(() => testKoreaderConnection())
                         .then(() =>
-                          onStatus("Koneksi ke akun KOReader berhasil."),
+                          onStatus(tr("Koneksi ke akun KOReader berhasil.")),
                         )
                         .catch((err) => onStatus(String(err)))
                         .finally(() => setBusyKo(false));
                     }}
                     className="hr-pill-btn disabled:opacity-45"
                   >
-                    Uji Koneksi
+                    {tr("Uji Koneksi")}
                   </button>
                   <button
                     type="button"
@@ -1373,7 +1424,12 @@ export function IntegrationsSettingsTab({
                         .then(() => syncKoreaderProgress(null))
                         .then((rep) => {
                           onStatus(
-                            `Sinkron KOReader selesai: ${rep.pulled} ditarik, ${rep.pushed} dikirim, ${rep.unchanged} sama.`,
+                            tr(
+                              "Sinkron KOReader selesai: {0} ditarik, {1} dikirim, {2} sama.",
+                              rep.pulled,
+                              rep.pushed,
+                              rep.unchanged,
+                            ),
                           );
                           void loadAll();
                         })
@@ -1385,7 +1441,7 @@ export function IntegrationsSettingsTab({
                     <RefreshCw
                       className={`h-3.5 w-3.5 ${busyKo ? "animate-spin" : ""}`}
                     />
-                    <span>Sinkronkan</span>
+                    <span>{tr("Sinkronkan")}</span>
                   </button>
                 </div>
               </div>
@@ -1416,38 +1472,46 @@ export function NetworkSettingsCard() {
   return (
     <section className="hr-card rounded-2xl p-5">
       <div className="flex flex-wrap justify-between gap-3">
-        <h2 className="text-sm font-semibold">Akses jaringan</h2>
+        <h2 className="text-sm font-semibold">{tr("Akses jaringan")}</h2>
         <button
           className="hr-pill-btn"
           disabled={!grants.length}
           onClick={() => change(null, false)}
         >
-          Matikan semua
+          {tr("Matikan semua")}
         </button>
       </div>
       <p className="mt-1 text-xs text-[var(--hr-text-muted)]">
-        Izin hanya berlaku sampai aplikasi ditutup. Setiap layanan berjalan saat
-        Anda memintanya.
+        {tr(
+          "Katalog, sampul, metadata, pencarian web dan pembaruan tersedia saat aplikasi dibuka. Pengiriman data pribadi perlu izin. Perubahan berlaku sampai aplikasi ditutup.",
+        )}
       </p>
       {error && <p role="alert">{error}</p>}
-      {(Object.keys(networkLabels) as NetworkFeature[]).map((f) => (
-        <div
-          key={f}
-          className="mt-3 flex items-center justify-between gap-4 border-t border-[var(--hr-border-subtle)] pt-3"
-        >
-          <div>
-            <h3 className="text-[13px] font-medium">{networkLabels[f][0]}</h3>
-            <p className="text-xs text-[var(--hr-text-muted)]">
-              {networkLabels[f][1]}
-            </p>
+      <details className="mt-3">
+        <summary className="cursor-pointer text-[13px] font-medium">
+          {tr("Atur per layanan")}
+        </summary>
+        {(Object.keys(networkLabels) as NetworkFeature[]).map((f) => (
+          <div
+            key={f}
+            className="mt-3 flex items-center justify-between gap-4 border-t border-[var(--hr-border-subtle)] pt-3"
+          >
+            <div>
+              <h3 className="text-[13px] font-medium">
+                {tr(networkLabels[f][0])}
+              </h3>
+              <p className="text-xs text-[var(--hr-text-muted)]">
+                {tr(networkLabels[f][1])}
+              </p>
+            </div>
+            <QuietSwitch
+              label={tr(networkLabels[f][0])}
+              checked={grants.includes(f)}
+              onChange={(v) => change(f, v)}
+            />
           </div>
-          <QuietSwitch
-            label={networkLabels[f][0]}
-            checked={grants.includes(f)}
-            onChange={(v) => change(f, v)}
-          />
-        </div>
-      ))}
+        ))}
+      </details>
     </section>
   );
 }

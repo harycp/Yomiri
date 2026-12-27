@@ -18,12 +18,12 @@ pub mod vocab_repo;
 use std::{path::Path, sync::Mutex};
 
 use chrono::{DateTime, Utc};
-use yomiri_models::{
-    Book, BookFormat, Collection, YomiriError, YomiriResult, LayoutMode, ReadingProgress, Shelf,
-    UserSettings,
-};
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
+use yomiri_models::{
+    Book, BookFormat, Collection, LayoutMode, ReadingProgress, Shelf, UserSettings, YomiriError,
+    YomiriResult,
+};
 
 pub use exporter::{ExportedAnnotationBundle, ExportedAnnotationRecord};
 pub use package_hdz::{HdzConflictPolicy, HdzManifest};
@@ -846,10 +846,13 @@ mod tests {
         let storage = StorageEngine::open_in_vault(dir.path()).unwrap();
 
         let mut settings = UserSettings::default();
+        assert_eq!(settings.locale, "id");
+        settings.locale = "en".to_owned();
         settings.typography.font_size_px = 21.0;
         storage.save_settings(&settings).unwrap();
 
         let loaded = storage.get_settings().unwrap();
+        assert_eq!(loaded.locale, "en");
         assert_eq!(loaded.typography.font_size_px, 21.0);
     }
 

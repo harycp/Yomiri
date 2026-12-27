@@ -2,6 +2,7 @@ interface EmptyCoverProps {
   title: string;
   author: string;
   format: string;
+  compact?: boolean;
 }
 
 const COVER_TONES: { bg: string; fg: string; rule: string }[] = [
@@ -25,7 +26,12 @@ function hashString(input: string): number {
 }
 
 /** Editorial typographic cover used when a book has no embedded cover image. */
-export function EmptyCover({ title, author, format }: EmptyCoverProps) {
+export function EmptyCover({
+  title,
+  author,
+  format,
+  compact,
+}: EmptyCoverProps) {
   const tone = COVER_TONES[hashString(title || format) % COVER_TONES.length];
   return (
     <div
@@ -35,7 +41,11 @@ export function EmptyCover({ title, author, format }: EmptyCoverProps) {
       <div className="h-px w-8" style={{ backgroundColor: tone.rule }} />
       <div className="flex min-h-0 flex-col items-center gap-2.5">
         <div
-          className="line-clamp-5 text-[15px] leading-tight font-semibold break-words"
+          className={
+            compact
+              ? "line-clamp-3 text-[10px] leading-tight font-semibold break-words"
+              : "line-clamp-5 text-[15px] leading-tight font-semibold break-words"
+          }
           style={{ fontFamily: "Georgia, 'Times New Roman', serif" }}
         >
           {title}

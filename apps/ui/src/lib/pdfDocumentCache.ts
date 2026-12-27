@@ -1,4 +1,6 @@
+import { tr } from "./i18n";
 import type * as pdfjsLib from "pdfjs-dist";
+import { OPS } from "pdfjs-dist";
 import { loadPdfDocument, type LoadedPdf } from "./pdfCoverGenerator";
 
 interface CacheEntry {
@@ -83,6 +85,34 @@ export async function acquirePdfDocument(
   }
 }
 
+/** A scan can contain a small selectable stamp or watermark. Check the area
+ * covered by image draws only for sparse pages, keeping normal text pages cheap. */
+export async function hasPageSizedImage(
+  doc: pdfjsLib.PDFDocumentProxy,
+  pageNumber: number,
+) {
+  const page = await doc.getPage(pageNumber);
+  const [x0, y0, x1, y1] = page.view;
+  const area = Math.abs((x1 - x0) * (y1 - y0));
+  const ops = await page.getOperatorList();
+  let scale = 1;
+  const stack: number[] = [];
+  for (let i = 0; i < ops.fnArray.length; i++) {
+    const op = ops.fnArray[i];
+    if (op === OPS.save) stack.push(scale);
+    else if (op === OPS.restore) scale = stack.pop() ?? 1;
+    else if (op === OPS.transform) {
+      const [a, b, c, d] = ops.argsArray[i];
+      scale *= Math.abs(a * d - b * c);
+    } else if (
+      (op === OPS.paintImageXObject || op === OPS.paintInlineImageXObject) &&
+      scale > area * 0.55
+    )
+      return true;
+  }
+  return false;
+}
+
 /**
  * Renders a PDF page (1-based `pageNumber`) onto an offscreen canvas at high legibility
  * (up to 2400px long edge) and encodes it as PNG bytes for native local offline OCR.
@@ -95,8 +125,12 @@ export async function renderPdfPageToPngBytes(
   const page = await doc.getPage(pageNumber);
   const baseVp = page.getViewport({ scale: 1 });
   const maxDim = Math.max(baseVp.width, baseVp.height, 1);
-  const cappedScale = Math.min(targetScale, 2400 / maxDim);
-  const vp = page.getViewport({ scale: Math.max(1.0, cappedScale) });
+  // Upscale small originals enough to recover fine print, even on low-DPI devices.
+  const cappedScale = Math.min(
+    Math.max(targetScale, 1800 / maxDim),
+    2400 / maxDim,
+  );
+  const vp = page.getViewport({ scale: cappedScale });
 
   const width = Math.max(1, Math.floor(vp.width));
   const height = Math.max(1, Math.floor(vp.height));
@@ -106,7 +140,7 @@ export async function renderPdfPageToPngBytes(
 
   const ctx = canvas.getContext("2d");
   if (!ctx) {
-    throw new Error("Kanvas 2D tidak tersedia untuk pemindaian OCR.");
+    throw new Error(tr("Kanvas 2D tidak tersedia untuk pemindaian OCR."));
   }
 
   ctx.fillStyle = "#ffffff";
@@ -114,14 +148,12 @@ export async function renderPdfPageToPngBytes(
   await page.render({ canvasContext: ctx, viewport: vp, canvas }).promise;
 
   const blob = await new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob(
-      (b) => {
-        if (b) resolve(b);
-        else reject(new Error("Gagal mengonversi halaman PDF ke PNG."));
-      },
-      "image/png",
-    );
+    canvas.toBlob((b) => {
+      if (b) resolve(b);
+      else reject(new Error(tr("Gagal mengonversi halaman PDF ke PNG.")));
+    }, "image/png");
   });
+  canvas.width = canvas.height = 0;
   const arrayBuf = await blob.arrayBuffer();
   return { bytes: new Uint8Array(arrayBuf), width, height };
 }

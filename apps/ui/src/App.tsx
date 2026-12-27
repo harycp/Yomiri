@@ -1,3 +1,4 @@
+import { appLocale, countLabel, tr, type Message } from "./lib/i18n";
 import {
   lazy,
   Suspense,
@@ -121,7 +122,7 @@ const ReaderWorkspace = lazy(async () => {
   return { default: reader.ReaderWorkspace };
 });
 
-const MAIN_NAV: { id: NavSection; label: string; icon: React.ReactNode }[] = [
+const MAIN_NAV: { id: NavSection; label: Message; icon: React.ReactNode }[] = [
   { id: "all", label: "Buku", icon: <Library className="h-[18px] w-[18px]" /> },
   {
     id: "recent",
@@ -155,25 +156,26 @@ const MAIN_NAV: { id: NavSection; label: string; icon: React.ReactNode }[] = [
   },
 ];
 
-const FOOTER_NAV: { id: NavSection; label: string; icon: React.ReactNode }[] = [
-  {
-    id: "stats",
-    label: "Statistik Baca",
-    icon: <BarChart3 className="h-[18px] w-[18px]" />,
-  },
-  {
-    id: "sync",
-    label: "Penyimpanan",
-    icon: <HardDrive className="h-[18px] w-[18px]" />,
-  },
-  {
-    id: "settings",
-    label: "Pengaturan",
-    icon: <Settings className="h-[18px] w-[18px]" />,
-  },
-];
+const FOOTER_NAV: { id: NavSection; label: Message; icon: React.ReactNode }[] =
+  [
+    {
+      id: "stats",
+      label: "Statistik Baca",
+      icon: <BarChart3 className="h-[18px] w-[18px]" />,
+    },
+    {
+      id: "sync",
+      label: "Penyimpanan",
+      icon: <HardDrive className="h-[18px] w-[18px]" />,
+    },
+    {
+      id: "settings",
+      label: "Pengaturan",
+      icon: <Settings className="h-[18px] w-[18px]" />,
+    },
+  ];
 
-const SORT_OPTIONS: { id: LibrarySort; label: string }[] = [
+const SORT_OPTIONS: { id: LibrarySort; label: Message }[] = [
   { id: "added", label: "Terakhir Ditambahkan" },
   { id: "opened", label: "Terakhir Dibuka" },
   { id: "title", label: "Judul A–Z" },
@@ -181,7 +183,7 @@ const SORT_OPTIONS: { id: LibrarySort; label: string }[] = [
   { id: "progress", label: "Progres Baca" },
 ];
 
-const STATUS_OPTIONS: { id: LibraryStatusFilter; label: string }[] = [
+const STATUS_OPTIONS: { id: LibraryStatusFilter; label: Message }[] = [
   { id: "all", label: "Semua" },
   { id: "unread", label: "Belum dibaca" },
   { id: "reading", label: "Sedang dibaca" },
@@ -310,11 +312,17 @@ export function App() {
             const rep = await importBookHdzPath(report.source_path, "merge");
             await refreshLibrary();
             setStatusMessage(
-              `Paket .hdz "${report.book_title}" diimpor (${rep.imported_notes} catatan, ${rep.imported_bookmarks} bookmark, ${rep.imported_vocab} kosakata).`,
+              tr(
+                'Paket .hdz "{0}" diimpor ({1} catatan, {2} bookmark, {3} kosakata).',
+                report.book_title,
+                rep.imported_notes,
+                rep.imported_bookmarks,
+                rep.imported_vocab,
+              ),
             );
           }
         } catch (err) {
-          setStatusMessage(`Gagal memeriksa paket .hdz: ${String(err)}`);
+          setStatusMessage(tr("Gagal memeriksa paket .hdz: {0}", String(err)));
         }
       }
     },
@@ -332,10 +340,16 @@ export function App() {
       const rep = await importBookHdzPath(report.source_path, "merge");
       await refreshLibrary();
       setStatusMessage(
-        `Paket .hdz "${report.book_title}" diimpor (${rep.imported_notes} catatan, ${rep.imported_bookmarks} bookmark, ${rep.imported_vocab} kosakata).`,
+        tr(
+          'Paket .hdz "{0}" diimpor ({1} catatan, {2} bookmark, {3} kosakata).',
+          report.book_title,
+          rep.imported_notes,
+          rep.imported_bookmarks,
+          rep.imported_vocab,
+        ),
       );
     } catch (err) {
-      setStatusMessage(`Gagal mengimpor paket .hdz: ${String(err)}`);
+      setStatusMessage(tr("Gagal mengimpor paket .hdz: {0}", String(err)));
     }
   }, [refreshLibrary, setStatusMessage]);
 
@@ -349,15 +363,24 @@ export function App() {
         await refreshLibrary();
         if (rep.skipped_book) {
           setStatusMessage(
-            `Impor paket .hdz "${current.book_title}" dilewati (duplikat MD5).`,
+            tr(
+              'Impor paket .hdz "{0}" dilewati (duplikat MD5).',
+              current.book_title,
+            ),
           );
         } else {
           setStatusMessage(
-            `Paket .hdz digabungkan: +${rep.imported_notes} catatan, +${rep.imported_bookmarks} bookmark, +${rep.imported_vocab} kosakata (${rep.skipped_duplicates} duplikat dilewati).`,
+            tr(
+              "Paket .hdz digabungkan: +{0} catatan, +{1} bookmark, +{2} kosakata ({3} duplikat dilewati).",
+              rep.imported_notes,
+              rep.imported_bookmarks,
+              rep.imported_vocab,
+              rep.skipped_duplicates,
+            ),
           );
         }
       } catch (err) {
-        setStatusMessage(`Gagal mengimpor paket .hdz: ${String(err)}`);
+        setStatusMessage(tr("Gagal mengimpor paket .hdz: {0}", String(err)));
       } finally {
         setPendingHdzConflicts((prev) => prev.slice(1));
         setResolvingHdz(false);
@@ -474,7 +497,9 @@ export function App() {
             }
           } else if (payload.paths.length > 0) {
             setStatusMessage(
-              "Format berkas belum didukung. Pilih buku EPUB, PDF, MOBI, AZW3, DOCX, DOC, RTF, TXT, MD, HTML, FB2, komik, DjVu, XPS, OFD, PPTX, atau arsip HDZ.",
+              tr(
+                "Format berkas belum didukung. Pilih buku EPUB, PDF, MOBI, AZW3, DOCX, DOC, RTF, TXT, MD, HTML, FB2, komik, DjVu, XPS, OFD, PPTX, atau arsip HDZ.",
+              ),
             );
           }
         }
@@ -618,11 +643,11 @@ export function App() {
         case "opened":
           return (y.last_opened_at ?? "").localeCompare(x.last_opened_at ?? "");
         case "title":
-          return x.title.localeCompare(y.title, undefined, {
+          return x.title.localeCompare(y.title, appLocale, {
             sensitivity: "base",
           });
         case "author":
-          return x.author.localeCompare(y.author, undefined, {
+          return x.author.localeCompare(y.author, appLocale, {
             sensitivity: "base",
           });
         case "progress":
@@ -637,6 +662,7 @@ export function App() {
     return sorted;
   }, [
     baseBooks,
+    appLocale,
     activeNav,
     activeShelfId,
     statusFilter,
@@ -733,52 +759,46 @@ export function App() {
 
   const emptyTitle =
     activeNav === "trash"
-      ? "Sampah kosong"
+      ? tr("Sampah kosong")
       : searchQuery.trim()
-        ? `Tidak ada hasil untuk “${searchQuery.trim()}”`
+        ? tr("Tidak ada hasil untuk “{0}”", searchQuery.trim())
         : activeNav === "favorites"
-          ? "Belum ada buku favorit"
+          ? tr("Belum ada buku favorit")
           : activeNav === "recent"
-            ? "Belum ada riwayat bacaan"
+            ? tr("Belum ada riwayat bacaan")
             : activeShelfId
-              ? "Rak ini masih kosong"
-              : "Perpustakaan Anda masih kosong";
+              ? tr("Rak ini masih kosong")
+              : tr("Perpustakaan Anda masih kosong");
   const emptyHint =
     activeNav === "trash"
-      ? "Buku yang Anda hapus akan muncul di sini sebelum dihapus permanen."
+      ? tr("Buku yang Anda hapus akan muncul di sini sebelum dihapus permanen.")
       : searchQuery.trim()
-        ? "Coba kata kunci lain, atau hapus pencarian."
+        ? tr("Coba kata kunci lain, atau hapus pencarian.")
         : activeNav === "favorites"
-          ? "Tandai buku dengan ikon hati lewat menu ••• pada sampulnya."
+          ? tr("Tandai buku dengan ikon hati lewat menu ••• pada sampulnya.")
           : activeNav === "recent"
-            ? "Buku yang Anda buka akan tampil di sini."
+            ? tr("Buku yang Anda buka akan tampil di sini.")
             : activeShelfId
-              ? "Tambahkan buku ke rak ini lewat menu ••• pada sampulnya."
+              ? tr("Tambahkan buku ke rak ini lewat menu ••• pada sampulnya.")
               : isMobile
-                ? "Ketuk tombol Impor di kanan atas untuk menambahkan buku pertama Anda."
-                : "Seret berkas ke jendela ini, atau impor buku pertama Anda.";
+                ? tr(
+                    "Ketuk tombol Impor di kanan atas untuk menambahkan buku pertama Anda.",
+                  )
+                : tr(
+                    "Seret berkas ke jendela ini, atau impor buku pertama Anda.",
+                  );
 
   const activeMobileTitle = activeShelfId
-    ? shelves.find((s) => s.id === activeShelfId)?.name || "Rak"
+    ? shelves.find((s) => s.id === activeShelfId)?.name || tr("Rak")
     : activeNav === "notes"
-      ? "Catatan"
-      : activeNav === "vocab"
-        ? "Kosakata"
-        : activeNav === "catalog"
-          ? "Katalog Buku"
-          : activeNav === "stats"
-            ? "Statistik Baca"
-            : activeNav === "sync"
-              ? "Penyimpanan"
-              : activeNav === "settings"
-                ? "Pengaturan"
-                : activeNav === "trash"
-                  ? "Sampah"
-                  : activeNav === "favorites"
-                    ? "Favorit"
-                    : activeNav === "recent"
-                      ? "Terakhir Dibaca"
-                      : "Yomiri";
+      ? tr("Catatan")
+      : activeNav === "trash"
+        ? tr("Sampah")
+        : activeNav === "favorites"
+          ? tr("Favorit")
+          : activeNav === "recent"
+            ? tr("Terakhir Dibaca")
+            : "Yomiri";
 
   const MOBILE_BOTTOM_NAV: {
     id: NavSection | "menu";
@@ -788,7 +808,7 @@ export function App() {
   }[] = [
     {
       id: "all",
-      label: "Buku",
+      label: tr("Buku"),
       icon: <Library className="h-[19px] w-[19px]" />,
       active:
         Boolean(activeShelfId) ||
@@ -798,19 +818,19 @@ export function App() {
     },
     {
       id: "notes",
-      label: "Catatan",
+      label: tr("Catatan"),
       icon: <Highlighter className="h-[19px] w-[19px]" />,
       active: !activeShelfId && activeNav === "notes",
     },
     {
       id: "vocab",
-      label: "Kosakata",
+      label: tr("Kosakata"),
       icon: <BookMarked className="h-[19px] w-[19px]" />,
       active: !activeShelfId && activeNav === "vocab",
     },
     {
       id: "catalog",
-      label: "Katalog",
+      label: tr("Katalog"),
       icon: <Globe className="h-[19px] w-[19px]" />,
       active: !activeShelfId && activeNav === "catalog",
     },
@@ -855,7 +875,7 @@ export function App() {
 
   return (
     <div
-      className="relative flex h-full w-full flex-col select-none"
+      className="hr-safe-top hr-safe-bottom hr-safe-x relative flex h-full w-full flex-col select-none"
       style={{ backgroundColor: "var(--hr-bg)", color: "var(--hr-text)" }}
     >
       {/* Dynamic Custom Local Fonts & Global User CSS Injection */}
@@ -897,19 +917,22 @@ export function App() {
           >
             <Upload className="h-8 w-8" />
             <div className="text-[15px] font-semibold">
-              Lepaskan berkas untuk menambahkannya ke perpustakaan
+              {tr("Lepaskan berkas untuk menambahkannya ke perpustakaan")}
             </div>
             <div className="text-xs" style={{ color: "var(--hr-text-muted)" }}>
-              EPUB · PDF · MOBI/AZW3 · DOCX · RTF · Komik · DjVu · XPS · PPTX ·
-              TXT · HDZ
+              {tr(
+                "EPUB · PDF · MOBI/AZW3 · DOCX · RTF · Komik · DjVu · XPS · PPTX · TXT · HDZ",
+              )}
             </div>
           </div>
         </div>
       )}
 
       {/* Header (hidden on mobile when actively reading so Reader owns full immersive screen) */}
-      {!(isMobile && activeBookTab) && isMobile ? (
-        <header className="hr-safe-top hr-safe-x shrink-0">
+      {isMobile &&
+      !activeBookTab &&
+      (showGridChrome || activeNav === "notes") ? (
+        <header className="shrink-0">
           {mobileSearchOpen && showGridChrome ? (
             <div className="flex h-14 items-center gap-2 px-3">
               <button
@@ -918,7 +941,7 @@ export function App() {
                   setMobileSearchOpen(false);
                   if (searchQuery) void setSearchQuery("");
                 }}
-                title="Tutup pencarian"
+                title={tr("Tutup pencarian")}
                 className="hr-icon-btn shrink-0"
                 style={{ width: 40, height: 40 }}
               >
@@ -936,7 +959,7 @@ export function App() {
                   autoFocus
                   value={searchQuery}
                   onChange={(e) => void setSearchQuery(e.target.value)}
-                  placeholder="Cari judul, penulis…"
+                  placeholder={tr("Cari judul, penulis…")}
                   className="min-w-0 flex-1 bg-transparent text-[14px] outline-none placeholder:text-[var(--hr-text-faint)]"
                   style={{ color: "var(--hr-text)" }}
                 />
@@ -945,7 +968,7 @@ export function App() {
                     type="button"
                     onClick={() => void setSearchQuery("")}
                     style={{ color: "var(--hr-text-faint)" }}
-                    title="Hapus"
+                    title={tr("Hapus")}
                   >
                     <X className="h-4 w-4" />
                   </button>
@@ -982,107 +1005,90 @@ export function App() {
                 <span className="truncate">{activeMobileTitle}</span>
               </button>
 
-              <div className="flex shrink-0 items-center gap-0.5">
-                {showGridChrome && (
+              {showGridChrome && (
+                <div className="flex shrink-0 items-center gap-0.5">
                   <button
                     type="button"
                     onClick={() => setMobileSearchOpen(true)}
-                    title="Cari buku"
+                    title={tr("Cari buku")}
                     className="hr-icon-btn"
                     style={{ width: 40, height: 40 }}
                   >
                     <Search className="h-[19px] w-[19px]" />
                   </button>
-                )}
-
-                <button
-                  type="button"
-                  disabled={syncing}
-                  onClick={() => {
-                    if (!syncActive) {
-                      setActiveTab("library");
-                      setActiveNav("sync");
-                    } else {
-                      void runSyncNow();
-                    }
-                  }}
-                  title={
-                    syncActive
-                      ? syncCfg?.last_sync_status || "Sinkronkan sekarang"
-                      : "Penyimpanan"
-                  }
-                  className="hr-icon-btn relative"
-                  style={{ width: 40, height: 40 }}
-                >
-                  <RefreshCw
-                    className={`h-[18px] w-[18px] ${syncing ? "animate-spin" : ""}`}
-                  />
-                  {syncDotColor && (
-                    <span
-                      className="absolute right-2.5 bottom-2.5 h-2 w-2 rounded-full"
-                      style={{ backgroundColor: syncDotColor }}
-                    />
+                  {syncActive && activeNav === "all" && !activeShelfId && (
+                    <button
+                      type="button"
+                      disabled={syncing}
+                      onClick={() => void runSyncNow()}
+                      title={
+                        syncCfg?.last_sync_status || tr("Sinkronkan sekarang")
+                      }
+                      className="hr-icon-btn relative"
+                      style={{ width: 40, height: 40 }}
+                    >
+                      <RefreshCw
+                        className={`h-[18px] w-[18px] ${syncing ? "animate-spin" : ""}`}
+                      />
+                      {syncDotColor && (
+                        <span
+                          className="absolute right-2.5 bottom-2.5 h-2 w-2 rounded-full"
+                          style={{ backgroundColor: syncDotColor }}
+                        />
+                      )}
+                    </button>
                   )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={cycleTheme}
-                  title={`Tema: ${themeLabel}`}
-                  className="hr-icon-btn"
-                  style={{ width: 40, height: 40 }}
-                >
-                  <ThemeIcon className="h-[19px] w-[19px]" />
-                </button>
-
-                <div ref={importRef} className="relative ml-1">
-                  <button
-                    type="button"
-                    disabled={importing}
-                    onClick={() => setImportMenuOpen((v) => !v)}
-                    className="hr-btn-primary-sm h-9 px-3 text-[12.5px] disabled:opacity-60"
-                    title="Impor buku atau paket .hdz"
-                  >
-                    <Plus className="h-4 w-4" />
-                    <span>{importing ? "…" : "Impor"}</span>
-                  </button>
-                  {importMenuOpen && (
-                    <div className="hr-menu absolute top-11 right-0 z-50">
+                  {activeNav === "all" && !activeShelfId && (
+                    <div ref={importRef} className="relative ml-1">
                       <button
                         type="button"
-                        className="hr-menu-item py-2.5"
-                        onClick={() => {
-                          setImportMenuOpen(false);
-                          void importViaDialog();
-                        }}
+                        disabled={importing}
+                        onClick={() => setImportMenuOpen((v) => !v)}
+                        className="hr-btn-primary-sm h-9 px-3 text-[12.5px] disabled:opacity-60"
+                        title={tr("Impor buku atau paket .hdz")}
                       >
-                        <FilePlus2 className="h-4 w-4" />
-                        Impor buku
+                        <Plus className="h-4 w-4" />
+                        <span>{importing ? "…" : tr("Impor")}</span>
                       </button>
-                      <button
-                        type="button"
-                        className="hr-menu-item py-2.5"
-                        onClick={() => {
-                          setImportMenuOpen(false);
-                          void handlePickAndImportHdz();
-                        }}
-                      >
-                        <Package className="h-4 w-4" />
-                        Impor paket .hdz
-                      </button>
+                      {importMenuOpen && (
+                        <div className="hr-menu absolute top-11 right-0 z-50">
+                          <button
+                            type="button"
+                            className="hr-menu-item py-2.5"
+                            onClick={() => {
+                              setImportMenuOpen(false);
+                              void importViaDialog();
+                            }}
+                          >
+                            <FilePlus2 className="h-4 w-4" />
+                            {tr("Impor buku")}
+                          </button>
+                          <button
+                            type="button"
+                            className="hr-menu-item py-2.5"
+                            onClick={() => {
+                              setImportMenuOpen(false);
+                              void handlePickAndImportHdz();
+                            }}
+                          >
+                            <Package className="h-4 w-4" />
+                            {tr("Impor paket .hdz")}
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
-              </div>
+              )}
             </div>
           )}
         </header>
-      ) : !(isMobile && activeBookTab) ? (
+      ) : !isMobile ? (
         <header className="flex h-14 shrink-0 items-center gap-3 px-3">
           <button
             type="button"
             onClick={toggleSidebar}
-            title="Tampilkan / sembunyikan sidebar"
+            title={tr("Tampilkan / sembunyikan sidebar")}
             className="hr-icon-btn"
             style={{ width: 38, height: 38 }}
           >
@@ -1102,7 +1108,7 @@ export function App() {
               letterSpacing: "-0.02em",
               color: "var(--hr-text)",
             }}
-            title="Ke Pustaka"
+            title={tr("Ke Pustaka")}
           >
             <BrandMark theme={theme} size={28} />
             <span>Yomiri</span>
@@ -1126,7 +1132,7 @@ export function App() {
                 }}
               >
                 <Library className="h-4 w-4" />
-                Pustaka
+                {tr("Pustaka")}
               </button>
               {openTabs.map((tab) => {
                 const isActive = activeTabId === tab.bookId;
@@ -1155,7 +1161,7 @@ export function App() {
                       type="button"
                       onClick={() => void closeBookTab(tab.bookId)}
                       className="flex h-5 w-5 items-center justify-center rounded-full hover:bg-[var(--hr-hover)]"
-                      title="Tutup tab"
+                      title={tr("Tutup tab")}
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -1178,7 +1184,7 @@ export function App() {
                 <input
                   value={searchQuery}
                   onChange={(e) => void setSearchQuery(e.target.value)}
-                  placeholder="Cari judul, penulis, atau ISBN"
+                  placeholder={tr("Cari judul, penulis, atau ISBN")}
                   className="min-w-0 flex-1 bg-transparent text-[14px] outline-none placeholder:text-[var(--hr-text-faint)]"
                   style={{ color: "var(--hr-text)" }}
                 />
@@ -1187,7 +1193,7 @@ export function App() {
                     type="button"
                     onClick={() => void setSearchQuery("")}
                     style={{ color: "var(--hr-text-faint)" }}
-                    title="Hapus pencarian"
+                    title={tr("Hapus pencarian")}
                   >
                     <X className="h-4 w-4" />
                   </button>
@@ -1202,7 +1208,7 @@ export function App() {
                 <button
                   type="button"
                   onClick={() => setSortOpen((v) => !v)}
-                  title="Urutkan"
+                  title={tr("Urutkan")}
                   className="hr-icon-btn"
                   data-active={sortOpen}
                   style={{ width: 38, height: 38 }}
@@ -1224,7 +1230,7 @@ export function App() {
                         <span className="flex h-4 w-4 items-center justify-center">
                           {sortBy === opt.id && <Check className="h-4 w-4" />}
                         </span>
-                        {opt.label}
+                        {tr(opt.label)}
                       </button>
                     ))}
                   </div>
@@ -1245,8 +1251,8 @@ export function App() {
               }}
               title={
                 syncActive
-                  ? syncCfg?.last_sync_status || "Sinkronkan sekarang"
-                  : "Atur Penyimpanan"
+                  ? syncCfg?.last_sync_status || tr("Sinkronkan sekarang")
+                  : tr("Atur Penyimpanan")
               }
               className="hr-icon-btn relative"
               style={{ width: 38, height: 38 }}
@@ -1265,7 +1271,7 @@ export function App() {
             <button
               type="button"
               onClick={() => setCommandPaletteOpen(true)}
-              title="Palet perintah (Ctrl+K)"
+              title={tr("Palet perintah (Ctrl+K)")}
               className="hr-icon-btn"
               style={{ width: 38, height: 38 }}
             >
@@ -1276,7 +1282,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setAppLocked(true)}
-                title="Kunci aplikasi sekarang"
+                title={tr("Kunci aplikasi sekarang")}
                 className="hr-icon-btn"
                 style={{ width: 38, height: 38 }}
               >
@@ -1287,7 +1293,7 @@ export function App() {
             <button
               type="button"
               onClick={cycleTheme}
-              title={`Tema: ${themeLabel} (klik untuk mengganti)`}
+              title={tr("Tema: {0} (klik untuk mengganti)", themeLabel)}
               className="hr-icon-btn"
               style={{ width: 38, height: 38 }}
             >
@@ -1302,12 +1308,12 @@ export function App() {
                 className="hr-btn-primary disabled:opacity-60"
                 style={{ borderRadius: "999px 0 0 999px", paddingRight: 14 }}
               >
-                {importing ? "Mengimpor…" : "Impor"}
+                {importing ? tr("Mengimpor…") : tr("Impor")}
               </button>
               <button
                 type="button"
                 onClick={() => setImportMenuOpen((v) => !v)}
-                title="Opsi impor"
+                title={tr("Opsi impor")}
                 className="hr-btn-primary"
                 style={{
                   borderRadius: "0 999px 999px 0",
@@ -1329,7 +1335,7 @@ export function App() {
                     }}
                   >
                     <FilePlus2 className="h-4 w-4" />
-                    Impor buku
+                    {tr("Impor buku")}
                   </button>
                   <button
                     type="button"
@@ -1340,7 +1346,7 @@ export function App() {
                     }}
                   >
                     <Package className="h-4 w-4" />
-                    Impor paket .hdz
+                    {tr("Impor paket .hdz")}
                   </button>
                 </div>
               )}
@@ -1357,7 +1363,7 @@ export function App() {
               role="status"
               className="grid flex-1 place-items-center text-sm text-[var(--hr-text-muted)]"
             >
-              Membuka buku…
+              {tr("Membuka buku…")}
             </div>
           }
         >
@@ -1382,7 +1388,7 @@ export function App() {
                       data-active={active}
                     >
                       {item.icon}
-                      <span className="flex-1 truncate">{item.label}</span>
+                      <span className="flex-1 truncate">{tr(item.label)}</span>
                       {item.id === "trash" && deletedBooks.length > 0 && (
                         <span
                           className="text-xs tabular-nums"
@@ -1407,7 +1413,9 @@ export function App() {
                   className="hr-nav-item"
                   style={{ fontWeight: 600, color: "var(--hr-text)" }}
                 >
-                  <span className="min-w-0 flex-1 truncate">Rak Buku</span>
+                  <span className="min-w-0 flex-1 truncate">
+                    {tr("Rak Buku")}
+                  </span>
                   <ChevronDown
                     className="h-4 w-4 transition-transform"
                     style={{
@@ -1439,7 +1447,7 @@ export function App() {
                           <button
                             type="button"
                             onClick={() => void removeShelf(shelf.id)}
-                            title="Hapus rak"
+                            title={tr("Hapus rak")}
                             className="flex h-6 w-6 items-center justify-center rounded-full opacity-0 transition-opacity group-hover:opacity-100 hover:bg-[var(--hr-hover)]"
                             style={{ color: "var(--hr-text-muted)" }}
                           >
@@ -1461,7 +1469,7 @@ export function App() {
                           onBlur={() => {
                             if (!newShelfName.trim()) setCreatingShelf(false);
                           }}
-                          placeholder="Nama rak"
+                          placeholder={tr("Nama rak")}
                           className="h-9 w-full rounded-full px-4 text-[13px] outline-none"
                           style={{
                             backgroundColor: "var(--hr-surface)",
@@ -1477,7 +1485,7 @@ export function App() {
                       >
                         <Plus className="h-[18px] w-[18px]" />
                         <span className="min-w-0 flex-1 truncate">
-                          Rak Baru
+                          {tr("Rak Baru")}
                         </span>
                       </button>
                     )}
@@ -1502,7 +1510,7 @@ export function App() {
                     >
                       {item.icon}
                       <span className="min-w-0 flex-1 truncate">
-                        {item.label}
+                        {tr(item.label)}
                       </span>
                     </button>
                   );
@@ -1520,7 +1528,7 @@ export function App() {
                     className="shrink-0 text-[12px] tabular-nums"
                     style={{ color: "var(--hr-text-muted)" }}
                   >
-                    {displayedBooks.length} buku
+                    {countLabel("buku", displayedBooks.length)}
                   </span>
                   {activeNav !== "trash" && (
                     <select
@@ -1528,7 +1536,7 @@ export function App() {
                       onChange={(e) =>
                         setStatusFilter(e.target.value as LibraryStatusFilter)
                       }
-                      title="Filter status baca"
+                      title={tr("Filter status baca")}
                       className="h-8 cursor-pointer rounded-full px-2.5 text-[12px] outline-none"
                       style={{
                         backgroundColor: "var(--hr-surface)",
@@ -1544,7 +1552,7 @@ export function App() {
                             color: "var(--hr-text)",
                           }}
                         >
-                          {opt.label}
+                          {tr(opt.label)}
                         </option>
                       ))}
                     </select>
@@ -1556,7 +1564,7 @@ export function App() {
                     <button
                       type="button"
                       onClick={() => setSortOpen((v) => !v)}
-                      title="Urutkan"
+                      title={tr("Urutkan")}
                       className="hr-icon-btn"
                       data-active={sortOpen}
                       style={{ width: 34, height: 34 }}
@@ -1580,7 +1588,7 @@ export function App() {
                                 <Check className="h-4 w-4" />
                               )}
                             </span>
-                            {opt.label}
+                            {tr(opt.label)}
                           </button>
                         ))}
                       </div>
@@ -1593,8 +1601,8 @@ export function App() {
                     }
                     title={
                       viewMode === "grid"
-                        ? "Ganti ke tampilan daftar"
-                        : "Ganti ke tampilan sampul"
+                        ? tr("Ganti ke tampilan daftar")
+                        : tr("Ganti ke tampilan sampul")
                     }
                     className="hr-icon-btn"
                     style={{ width: 34, height: 34 }}
@@ -1675,7 +1683,8 @@ export function App() {
                 >
                   {emptyHint}
                 </p>
-                {activeNav !== "trash" &&
+                {!isMobile &&
+                  activeNav !== "trash" &&
                   !searchQuery.trim() &&
                   !activeShelfId &&
                   activeNav === "all" && (
@@ -1685,7 +1694,7 @@ export function App() {
                       className="hr-btn-primary mt-6"
                     >
                       <FilePlus2 className="h-4 w-4" />
-                      Impor buku
+                      {tr("Impor buku")}
                     </button>
                   )}
               </div>
@@ -1737,7 +1746,7 @@ export function App() {
                   step={2}
                   value={coverSize}
                   onChange={(e) => setCoverSize(Number(e.target.value))}
-                  title="Ukuran sampul"
+                  title={tr("Ukuran sampul")}
                   className="w-28"
                   disabled={viewMode !== "grid"}
                   style={{ opacity: viewMode === "grid" ? 1 : 0.35 }}
@@ -1746,7 +1755,7 @@ export function App() {
                   className="text-[13px] tabular-nums"
                   style={{ color: "var(--hr-text-muted)" }}
                 >
-                  Total {displayedBooks.length} buku
+                  Total {countLabel("buku", displayedBooks.length)}
                 </span>
                 {activeNav !== "trash" && (
                   <select
@@ -1754,7 +1763,7 @@ export function App() {
                     onChange={(e) =>
                       setStatusFilter(e.target.value as LibraryStatusFilter)
                     }
-                    title="Filter status baca"
+                    title={tr("Filter status baca")}
                     className="h-8 cursor-pointer rounded-md bg-transparent px-1 text-[13px] outline-none"
                     style={{ color: "var(--hr-text)" }}
                   >
@@ -1767,7 +1776,7 @@ export function App() {
                           color: "var(--hr-text)",
                         }}
                       >
-                        {opt.label}
+                        {tr(opt.label)}
                       </option>
                     ))}
                   </select>
@@ -1777,11 +1786,15 @@ export function App() {
                     [
                       {
                         id: "grid",
-                        title: "Tampilan sampul",
+                        title: tr("Tampilan sampul"),
                         Icon: LayoutGrid,
                       },
-                      { id: "card", title: "Tampilan kartu", Icon: LayoutList },
-                      { id: "list", title: "Tampilan daftar", Icon: List },
+                      {
+                        id: "card",
+                        title: tr("Tampilan kartu"),
+                        Icon: LayoutList,
+                      },
+                      { id: "list", title: tr("Tampilan daftar"), Icon: List },
                     ] as const
                   ).map(({ id, title, Icon }) => (
                     <button
@@ -1805,7 +1818,7 @@ export function App() {
       {/* Quiet Ivory Mobile Bottom Navigation Bar */}
       {isMobile && isLibraryView && (
         <nav
-          className="hr-safe-bottom hr-safe-x grid shrink-0 grid-cols-5 border-t"
+          className="grid shrink-0 grid-cols-5 border-t"
           style={{
             backgroundColor: "var(--hr-tab-bar)",
             borderColor: "var(--hr-border-subtle)",
@@ -1879,7 +1892,7 @@ export function App() {
                 onClick={() => setMobileDrawerOpen(false)}
                 className="hr-icon-btn"
                 style={{ width: 36, height: 36 }}
-                title="Tutup menu"
+                title={tr("Tutup menu")}
               >
                 <X className="h-5 w-5" />
               </button>
@@ -1901,7 +1914,7 @@ export function App() {
                     data-active={active}
                   >
                     {item.icon}
-                    <span className="flex-1 truncate">{item.label}</span>
+                    <span className="flex-1 truncate">{tr(item.label)}</span>
                     {item.id === "trash" && deletedBooks.length > 0 && (
                       <span
                         className="text-xs tabular-nums"
@@ -1922,7 +1935,7 @@ export function App() {
                 className="hr-nav-item"
                 style={{ height: 42, fontWeight: 600, color: "var(--hr-text)" }}
               >
-                <span className="flex-1">Rak Buku</span>
+                <span className="flex-1">{tr("Rak Buku")}</span>
                 <ChevronDown
                   className="h-4 w-4 transition-transform"
                   style={{
@@ -1957,7 +1970,7 @@ export function App() {
                         <button
                           type="button"
                           onClick={() => void removeShelf(shelf.id)}
-                          title="Hapus rak"
+                          title={tr("Hapus rak")}
                           className="flex h-8 w-8 items-center justify-center rounded-full hover:bg-[var(--hr-hover)]"
                           style={{ color: "var(--hr-text-muted)" }}
                         >
@@ -1979,7 +1992,7 @@ export function App() {
                         onBlur={() => {
                           if (!newShelfName.trim()) setCreatingShelf(false);
                         }}
-                        placeholder="Nama rak"
+                        placeholder={tr("Nama rak")}
                         className="h-10 w-full rounded-full px-4 text-[13px] outline-none"
                         style={{
                           backgroundColor: "var(--hr-bg)",
@@ -1995,7 +2008,7 @@ export function App() {
                       style={{ height: 42 }}
                     >
                       <Plus className="h-[18px] w-[18px]" />
-                      Rak Baru
+                      {tr("Rak Baru")}
                     </button>
                   )}
                 </>
@@ -2008,7 +2021,7 @@ export function App() {
                   className="px-5 pb-1 text-[11px] font-semibold tracking-wide uppercase"
                   style={{ color: "var(--hr-text-faint)" }}
                 >
-                  Sedang Dibuka
+                  {tr("Sedang Dibuka")}
                 </div>
                 {openTabs.map((tab) => (
                   <div
@@ -2032,7 +2045,7 @@ export function App() {
                       onClick={() => void closeBookTab(tab.bookId)}
                       className="flex h-7 w-7 items-center justify-center rounded-full"
                       style={{ color: "var(--hr-text-muted)" }}
-                      title="Tutup"
+                      title={tr("Tutup")}
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>
@@ -2053,7 +2066,7 @@ export function App() {
                   style={{ height: 44 }}
                 >
                   <Lock className="h-[18px] w-[18px]" />
-                  <span>Kunci Aplikasi</span>
+                  <span>{tr("Kunci Aplikasi")}</span>
                 </button>
               )}
               {FOOTER_NAV.map((item) => {
@@ -2072,7 +2085,7 @@ export function App() {
                   >
                     {item.icon}
                     <span className="min-w-0 flex-1 truncate">
-                      {item.label}
+                      {tr(item.label)}
                     </span>
                   </button>
                 );
@@ -2125,7 +2138,7 @@ export function App() {
                   className="h-4 w-4"
                   style={{ color: "var(--hr-amber)" }}
                 />
-                <span>Buku ini sudah ada</span>
+                <span>{tr("Buku ini sudah ada")}</span>
               </div>
               <button
                 type="button"
@@ -2139,9 +2152,10 @@ export function App() {
             </div>
             <div className="space-y-3 px-5 pb-4 text-[13px]">
               <p style={{ color: "var(--hr-text-muted)" }}>
-                “{activeHdzConflict.book_title}” sudah ada di perpustakaan
+                “{activeHdzConflict.book_title}
+                {tr("” sudah ada di perpustakaan")}
                 {activeHdzConflict.existing_book_title
-                  ? ` sebagai “${activeHdzConflict.existing_book_title}”`
+                  ? tr(" sebagai “{0}”", activeHdzConflict.existing_book_title)
                   : ""}
                 .
               </p>
@@ -2152,14 +2166,18 @@ export function App() {
                   color: "var(--hr-text-muted)",
                 }}
               >
-                Isi paket: <strong>{activeHdzConflict.notes_count}</strong>{" "}
-                catatan &amp; sorotan,{" "}
-                <strong>{activeHdzConflict.bookmarks_count}</strong> bookmark,{" "}
-                <strong>{activeHdzConflict.vocab_count}</strong> kosakata.
+                {tr("Isi paket:")}{" "}
+                <strong>{activeHdzConflict.notes_count}</strong>{" "}
+                {tr("catatan & sorotan,")}{" "}
+                <strong>{activeHdzConflict.bookmarks_count}</strong>{" "}
+                {tr("bookmark,")}{" "}
+                <strong>{activeHdzConflict.vocab_count}</strong>{" "}
+                {tr("kosakata.")}
               </div>
               <p className="text-xs" style={{ color: "var(--hr-text-faint)" }}>
-                Gabungkan untuk menambahkan anotasi tanpa duplikasi, atau lewati
-                untuk membatalkan impor paket ini.
+                {tr(
+                  "Gabungkan untuk menambahkan anotasi tanpa duplikasi, atau lewati untuk membatalkan impor paket ini.",
+                )}
               </p>
             </div>
             <div className="flex items-center justify-end gap-2 px-5 pb-5">
@@ -2170,7 +2188,7 @@ export function App() {
                 className="h-9 rounded-full px-5 text-[13px] font-medium hover:bg-[var(--hr-hover)] disabled:opacity-50"
                 style={{ color: "var(--hr-text-muted)" }}
               >
-                Lewati
+                {tr("Lewati")}
               </button>
               <button
                 type="button"
@@ -2179,7 +2197,7 @@ export function App() {
                 className="hr-btn-primary disabled:opacity-60"
                 style={{ height: 36 }}
               >
-                {resolvingHdz ? "Menggabungkan…" : "Gabungkan"}
+                {resolvingHdz ? tr("Menggabungkan…") : tr("Gabungkan")}
               </button>
             </div>
           </div>

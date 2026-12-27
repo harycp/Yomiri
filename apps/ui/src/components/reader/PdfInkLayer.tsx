@@ -1,3 +1,4 @@
+import { tr } from "../../lib/i18n";
 import {
   forwardRef,
   useCallback,
@@ -233,7 +234,9 @@ export const PdfInkLayer = forwardRef<PdfInkLayerHandle, PdfInkLayerProps>(
       }
 
       const pressure = e.pressure > 0 ? Number(e.pressure.toFixed(3)) : 0.5;
-      const widthNorm = Number((toolState.widthPx / Math.max(widthPx, 1)).toFixed(5));
+      const widthNorm = Number(
+        (toolState.widthPx / Math.max(widthPx, 1)).toFixed(5),
+      );
 
       if (toolState.tool === "pen" || toolState.tool === "highlighter") {
         previewRef.current = {
@@ -316,7 +319,8 @@ export const PdfInkLayer = forwardRef<PdfInkLayerHandle, PdfInkLayerProps>(
           const last = preview.points[preview.points.length - 1];
           if (
             !last ||
-            Math.hypot((nx - last[0]) * widthPx, (ny - last[1]) * heightPx) >= 1.5
+            Math.hypot((nx - last[0]) * widthPx, (ny - last[1]) * heightPx) >=
+              1.5
           ) {
             const pressure =
               sample.pressure > 0 ? Number(sample.pressure.toFixed(3)) : 0.5;
@@ -426,7 +430,7 @@ export const PdfInkLayer = forwardRef<PdfInkLayerHandle, PdfInkLayerProps>(
                 commitPendingText();
               }
             }}
-            placeholder="Ketik teks..."
+            placeholder={tr("Ketik teks...")}
             rows={2}
             className="absolute z-20 min-w-36 rounded-xl px-2.5 py-1.5 outline-none"
             style={{

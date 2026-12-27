@@ -1,46 +1,76 @@
-import { useState } from "react";
-import { Image, Loader2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { previewCover } from "../../lib/tauri";
+import { EmptyCover } from "./EmptyCover";
+
+// Share simultaneous requests without persisting provider URLs or image data.
+const pending = new Map<string, Promise<string>>();
+
+function loadCover(url: string) {
+  const existing = pending.get(url);
+  if (existing) return existing;
+  const request = previewCover(url).finally(() => pending.delete(url));
+  pending.set(url, request);
+  return request;
+}
 
 export function CoverPreview({
   url,
+  fallbackUrl,
   title,
-  onError,
 }: {
-  url: string;
+  url?: string | null;
+  fallbackUrl?: string | null;
   title: string;
-  onError: (message: string) => void;
 }) {
+  const frame = useRef<HTMLDivElement>(null);
   const [image, setImage] = useState("");
-  const [busy, setBusy] = useState(false);
-  async function load() {
-    setBusy(true);
-    try {
-      setImage(await previewCover(url));
-    } catch (e) {
-      onError(String(e));
-    } finally {
-      setBusy(false);
+
+  useEffect(() => {
+    const target = frame.current;
+    setImage("");
+    if (!target) return;
+    let disposed = false;
+    const sources = new Set([url, fallbackUrl]);
+    async function load() {
+      for (const source of sources) {
+        if (disposed || !source?.startsWith("https://")) continue;
+        try {
+          const data = await loadCover(source);
+          if (!disposed) setImage(data);
+          return;
+        } catch {
+          // A missing or blocked image should not interrupt browsing.
+        }
+      }
     }
-  }
-  if (image)
-    return (
-      <img src={image} className="h-full w-full object-cover" alt={title} />
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        observer.disconnect();
+        void load();
+      },
+      { rootMargin: "160px 0px" },
     );
+    observer.observe(target);
+    return () => {
+      disposed = true;
+      observer.disconnect();
+    };
+  }, [url, fallbackUrl]);
+
   return (
-    <button
-      type="button"
-      disabled={busy}
-      className="flex h-full w-full flex-col items-center justify-center gap-1 text-[10px] text-[var(--hr-text-muted)] hover:bg-[var(--hr-hover)]"
-      onClick={() => void load()}
-      aria-label={"Lihat sampul " + title}
-    >
-      {busy ? (
-        <Loader2 className="h-4 w-4 animate-spin" />
+    <div ref={frame} className="h-full w-full">
+      {image ? (
+        <img
+          src={image}
+          className="h-full w-full object-cover"
+          decoding="async"
+          alt={title}
+          onError={() => setImage("")}
+        />
       ) : (
-        <Image size={16} />
+        <EmptyCover title={title} author="" format="" compact />
       )}
-      Sampul
-    </button>
+    </div>
   );
 }

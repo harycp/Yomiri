@@ -5849,7 +5849,7 @@ dependencies = [
 
 [[package]]
 name = "yomiri-desktop"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -5876,7 +5876,7 @@ dependencies = [
 
 [[package]]
 name = "yomiri-formats"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ammonia",
  "base64 0.22.1",
@@ -5904,7 +5904,7 @@ dependencies = [
 
 [[package]]
 name = "yomiri-models"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "serde",
@@ -5915,7 +5915,7 @@ dependencies = [
 
 [[package]]
 name = "yomiri-services"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ammonia",
  "argon2",
@@ -5937,7 +5937,7 @@ dependencies = [
 
 [[package]]
 name = "yomiri-storage"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "rusqlite",
@@ -5951,7 +5951,7 @@ dependencies = [
 
 [[package]]
 name = "yomiri-sync"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -5973,7 +5973,7 @@ dependencies = [
 
 [[package]]
 name = "yomiri-xml"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "quick-xml 0.41.0",
 ]

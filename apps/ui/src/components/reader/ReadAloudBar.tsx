@@ -1,3 +1,4 @@
+import { tr, type Message } from "../../lib/i18n";
 import { useState } from "react";
 import {
   ChevronDown,
@@ -43,7 +44,7 @@ interface ReadAloudBarProps {
 
 const RATE_OPTIONS = [0.75, 1, 1.25, 1.5, 1.75, 2];
 
-const SLEEP_OPTIONS: { id: SleepTimerMode; label: string }[] = [
+const SLEEP_OPTIONS: { id: SleepTimerMode; label: Message }[] = [
   { id: "off", label: "Mati" },
   { id: "15", label: "15 mnt" },
   { id: "30", label: "30 mnt" },
@@ -83,19 +84,19 @@ export function ReadAloudBar({
 
   const indonesianAvailable = hasIndonesianVoice(voices);
   const selectedVoice = selectedVoiceUri
-    ? voices.find((v) => v.uri === selectedVoiceUri) ?? null
+    ? (voices.find((v) => v.uri === selectedVoiceUri) ?? null)
     : null;
   const activeVoiceBadge = selectedVoice
     ? selectedVoice.name
     : indonesianAvailable
-      ? "Otomatis (Indonesia)"
-      : voices[0]?.name ?? "Pilih suara";
+      ? tr("Otomatis (Indonesia)")
+      : (voices[0]?.name ?? tr("Pilih suara"));
 
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
       await onRefreshVoices();
-      onStatus?.("Daftar suara perangkat diperbarui.");
+      onStatus?.(tr("Daftar suara perangkat diperbarui."));
     } finally {
       setRefreshing(false);
     }
@@ -105,7 +106,9 @@ export function ReadAloudBar({
     try {
       await openOsSpeechSettings();
       onStatus?.(
-        "Pengaturan Suara dibuka. Pilih Tambah suara → Bahasa Indonesia, lalu klik Muat Ulang.",
+        tr(
+          "Pengaturan Suara dibuka. Pilih Tambah suara → Bahasa Indonesia, lalu klik Muat Ulang.",
+        ),
       );
     } catch (err) {
       onStatus?.(String(err));
@@ -125,14 +128,14 @@ export function ReadAloudBar({
         >
           <div className="flex items-center justify-between">
             <span className="text-[13px] font-semibold">
-              Pengaturan Baca Suara
+              {tr("Pengaturan Baca Suara")}
             </span>
             <button
               type="button"
               onClick={() => setDrawerOpen(false)}
               className="hr-icon-btn"
               style={{ width: 28, height: 28 }}
-              title="Tutup"
+              title={tr("Tutup")}
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -145,19 +148,20 @@ export function ReadAloudBar({
                 className="text-[11px]"
                 style={{ color: "var(--hr-text-muted)" }}
               >
-                Suara pembaca ({voices.length} tersedia)
+                {tr("Suara pembaca (")}
+                {voices.length} {tr("tersedia)")}
               </span>
               <button
                 type="button"
                 onClick={() => void handleRefresh()}
                 disabled={refreshing}
                 className="hr-btn-ghost h-6 px-2 text-[11px]"
-                title="Perbarui daftar suara yang terpasang"
+                title={tr("Perbarui daftar suara yang terpasang")}
               >
                 <RefreshCw
                   className={`h-3 w-3 ${refreshing ? "animate-spin" : ""}`}
                 />
-                <span>Muat Ulang</span>
+                <span>{tr("Muat Ulang")}</span>
               </button>
             </div>
             <select
@@ -165,7 +169,7 @@ export function ReadAloudBar({
               onChange={(e) => onChangeVoice(e.target.value || null)}
               className="hr-select h-8 w-full px-2.5 text-[12px]"
             >
-              <option value="">Otomatis (sesuai bahasa buku)</option>
+              <option value="">{tr("Otomatis (sesuai bahasa buku)")}</option>
               {voices.map((v) => (
                 <option key={v.uri} value={v.uri}>
                   {v.name} — {v.langLabel}
@@ -176,15 +180,20 @@ export function ReadAloudBar({
             {!indonesianAvailable && (
               <div className="hr-card-inset mt-2 space-y-2 p-3 text-[11.5px]">
                 <div className="font-medium">
-                  Suara Bahasa Indonesia belum terpasang di perangkat ini
+                  {tr(
+                    "Suara Bahasa Indonesia belum terpasang di perangkat ini",
+                  )}
                 </div>
                 <p
                   className="leading-relaxed"
                   style={{ color: "var(--hr-text-muted)" }}
                 >
-                  Anda dapat menambahkannya gratis lewat Pengaturan Suara
-                  Windows (<strong>Tambah suara → Indonesia</strong>), lalu klik{" "}
-                  <strong>Muat Ulang</strong> tanpa perlu menutup aplikasi.
+                  {tr(
+                    "Anda dapat menambahkannya gratis lewat Pengaturan Suara Windows (",
+                  )}
+                  <strong>{tr("Tambah suara → Indonesia")}</strong>
+                  {tr("), lalu klik")} <strong>{tr("Muat Ulang")}</strong>{" "}
+                  {tr("tanpa perlu menutup aplikasi.")}
                 </p>
                 <div className="flex flex-wrap items-center gap-2 pt-0.5">
                   <button
@@ -193,7 +202,7 @@ export function ReadAloudBar({
                     className="hr-btn-primary-sm h-7 px-3 text-[11px]"
                   >
                     <ExternalLink className="h-3 w-3" />
-                    <span>Pasang Suara Indonesia</span>
+                    <span>{tr("Pasang Suara Indonesia")}</span>
                   </button>
                   <button
                     type="button"
@@ -204,7 +213,7 @@ export function ReadAloudBar({
                     <RefreshCw
                       className={`h-3 w-3 ${refreshing ? "animate-spin" : ""}`}
                     />
-                    <span>Cek Ulang</span>
+                    <span>{tr("Cek Ulang")}</span>
                   </button>
                 </div>
               </div>
@@ -218,7 +227,7 @@ export function ReadAloudBar({
                 className="text-[11px]"
                 style={{ color: "var(--hr-text-muted)" }}
               >
-                Kecepatan baca
+                {tr("Kecepatan baca")}
               </span>
               <span className="text-[11px] font-medium tabular-nums">
                 {rate}×
@@ -247,21 +256,21 @@ export function ReadAloudBar({
                 style={{ color: "var(--hr-text-muted)" }}
               >
                 <Clock className="h-3.5 w-3.5" />
-                <span>Waktu tidur</span>
+                <span>{tr("Waktu tidur")}</span>
               </span>
               {sleepMode === "chapter" ? (
                 <span
                   className="text-[11px]"
                   style={{ color: "var(--hr-text-muted)" }}
                 >
-                  Berhenti di akhir bab
+                  {tr("Berhenti di akhir bab")}
                 </span>
               ) : sleepRemainingSec !== null ? (
                 <span
                   className="text-[11px] tabular-nums"
                   style={{ color: "var(--hr-text-muted)" }}
                 >
-                  Sisa {formatCountdown(sleepRemainingSec)}
+                  {tr("Sisa")} {formatCountdown(sleepRemainingSec)}
                 </span>
               ) : null}
             </div>
@@ -274,7 +283,7 @@ export function ReadAloudBar({
                   className="hr-pill-btn h-7 px-2.5 text-[11px]"
                   data-active={sleepMode === opt.id}
                 >
-                  {opt.label}
+                  {tr(opt.label)}
                 </button>
               ))}
             </div>
@@ -302,19 +311,20 @@ export function ReadAloudBar({
 
         <div className="hidden max-w-[190px] min-w-[105px] sm:block">
           <div className="truncate text-[12px] font-medium">
-            {activeText || "Siap dibacakan"}
+            {activeText || tr("Siap dibacakan")}
           </div>
           <div
             className="text-[10px] tabular-nums"
             style={{ color: "var(--hr-text-muted)" }}
           >
-            Kalimat {totalSegments > 0 ? currentIndex + 1 : 0} / {totalSegments}
+            {tr("Kalimat")} {totalSegments > 0 ? currentIndex + 1 : 0} /{" "}
+            {totalSegments}
             {" · "}
             {rate}×
             {sleepRemainingSec !== null
               ? ` · ${formatCountdown(sleepRemainingSec)}`
               : sleepMode === "chapter"
-                ? " · Akhir bab"
+                ? tr(" · Akhir bab")
                 : ""}
           </div>
         </div>
@@ -326,7 +336,7 @@ export function ReadAloudBar({
             disabled={currentIndex <= 0}
             className="hr-icon-btn disabled:opacity-35"
             style={{ width: 30, height: 30 }}
-            title="Kalimat sebelumnya"
+            title={tr("Kalimat sebelumnya")}
           >
             <SkipBack className="h-3.5 w-3.5" />
           </button>
@@ -336,14 +346,14 @@ export function ReadAloudBar({
             onClick={onTogglePlay}
             className="hr-btn-primary-sm px-3"
             style={{ height: 30 }}
-            title={playing ? "Jeda" : "Putar"}
+            title={playing ? tr("Jeda") : tr("Putar")}
           >
             {playing ? (
               <Pause className="h-3.5 w-3.5" />
             ) : (
               <Play className="h-3.5 w-3.5" />
             )}
-            <span>{playing ? "Jeda" : "Putar"}</span>
+            <span>{playing ? tr("Jeda") : tr("Putar")}</span>
           </button>
 
           <button
@@ -352,7 +362,7 @@ export function ReadAloudBar({
             disabled={currentIndex >= totalSegments - 1}
             className="hr-icon-btn disabled:opacity-35"
             style={{ width: 30, height: 30 }}
-            title="Kalimat berikutnya"
+            title={tr("Kalimat berikutnya")}
           >
             <SkipForward className="h-3.5 w-3.5" />
           </button>
@@ -369,7 +379,7 @@ export function ReadAloudBar({
           onClick={() => setDrawerOpen((v) => !v)}
           className="hr-btn-ghost h-7 max-w-[140px] gap-1 px-2 text-[11.5px]"
           data-active={drawerOpen}
-          title="Pilih suara, kecepatan & waktu tidur"
+          title={tr("Pilih suara, kecepatan & waktu tidur")}
         >
           <span className="truncate">{activeVoiceBadge}</span>
           <ChevronDown className="h-3 w-3 shrink-0 opacity-70" />
@@ -381,7 +391,7 @@ export function ReadAloudBar({
           className="hr-icon-btn"
           data-active={drawerOpen}
           style={{ width: 30, height: 30 }}
-          title="Kecepatan & waktu tidur"
+          title={tr("Kecepatan & waktu tidur")}
         >
           <SlidersHorizontal className="h-3.5 w-3.5" />
         </button>
@@ -391,7 +401,7 @@ export function ReadAloudBar({
           onClick={onStop}
           className="hr-icon-btn"
           style={{ width: 30, height: 30 }}
-          title="Berhenti"
+          title={tr("Berhenti")}
         >
           <Square className="h-3 w-3" />
         </button>

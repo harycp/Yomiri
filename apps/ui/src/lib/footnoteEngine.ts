@@ -10,6 +10,7 @@
  *    while stripping return backlinks (`↩`, `↑`).
  */
 
+import { tr } from "./i18n";
 import { type SectionInfo, getBookSection } from "./tauri";
 import { resolveInternalLink } from "./readerEngine";
 
@@ -52,13 +53,19 @@ function isSemanticFootnoteTarget(el: Element): boolean {
   return tokens.some((t) => FOOTNOTE_TARGET_ROLES.has(t));
 }
 
-function isFootnoteBacklink(anchor: HTMLAnchorElement, docRoot: ParentNode): boolean {
+function isFootnoteBacklink(
+  anchor: HTMLAnchorElement,
+  docRoot: ParentNode,
+): boolean {
   const href = anchor.getAttribute("href") ?? "";
   if (!href.startsWith("#") || href.length < 2) return false;
   const targetId = href.slice(1);
   const target = docRoot.querySelector(`[id="${CSS.escape(targetId)}"]`);
   if (!target) return false;
-  if (target.tagName === "A" && isSemanticFootnoteRef(target as HTMLAnchorElement)) {
+  if (
+    target.tagName === "A" &&
+    isSemanticFootnoteRef(target as HTMLAnchorElement)
+  ) {
     return true;
   }
   const childA = target.querySelector("a");
@@ -75,7 +82,11 @@ export function isHeuristicFootnoteAnchor(anchor: HTMLAnchorElement): boolean {
   if (!raw || raw.length > 10) return false;
 
   // Bracketed markers: [1], (a), 〔2〕, 【3】, {4}, [[1]]
-  if (/^[\[\(\{〔【〈《〚]{1,2}[0-9a-zA-Z\u4e00-\u9fff]{1,4}[\]\)\}〕】〉》〛]{1,2}$/.test(raw)) {
+  if (
+    /^[\[\(\{〔【〈《〚]{1,2}[0-9a-zA-Z\u4e00-\u9fff]{1,4}[\]\)\}〕】〉》〛]{1,2}$/.test(
+      raw,
+    )
+  ) {
     return true;
   }
   // Bare integer or circled number or footnote symbols
@@ -97,7 +108,10 @@ export function isHeuristicFootnoteAnchor(anchor: HTMLAnchorElement): boolean {
   return false;
 }
 
-function findTargetElement(container: ParentNode, fragment: string): Element | null {
+function findTargetElement(
+  container: ParentNode,
+  fragment: string,
+): Element | null {
   try {
     const byId = container.querySelector(`[id="${CSS.escape(fragment)}"]`);
     if (byId) return byId;
@@ -241,7 +255,7 @@ export async function tryExtractFootnote(
 
   const rect = anchor.getBoundingClientRect();
   return {
-    label: (anchor.textContent ?? "").trim() || "Catatan Kaki",
+    label: (anchor.textContent ?? "").trim() || tr("Catatan Kaki"),
     html: extracted.html,
     plainText: extracted.plainText,
     targetSectionIndex: resolved.sectionIndex,

@@ -128,7 +128,7 @@ function ClonedPageSlice({
  * Appears ONLY during active page turns (next/prev or edge drag), leaving the resting
  * reading screen 100% clean, flat, edge-to-edge Quiet Ivory.
  *
- * - Single page mode: Apple Books / Play Books full-sheet cylindrical paper peel with
+ * - Single page mode: full-sheet cylindrical paper peel with
  *   moving fold crease, position-aligned mirrored ink bleed-through on the underside flap,
  *   soft specular curl ridge, and feathered cast shadow over the newly revealed page.
  * - Double spread mode: full-bleed 3D spine flip (`perspective(2400px) rotateY(...)`)
@@ -242,7 +242,9 @@ export function PaperTurnOverlay({
         }
         if (frontShadeRef.current) {
           frontShadeRef.current.style.left = `${Math.max(0, foldX - 48).toFixed(1)}px`;
-          frontShadeRef.current.style.opacity = Math.min(1, sinP * 1.1).toFixed(3);
+          frontShadeRef.current.style.opacity = Math.min(1, sinP * 1.1).toFixed(
+            3,
+          );
         }
         if (flapRef.current) {
           flapRef.current.style.left = `${Math.max(0, foldX - flapW).toFixed(1)}px`;
@@ -256,7 +258,10 @@ export function PaperTurnOverlay({
           flapBleedTrackRef.current.style.transform = `translateX(${trackLeft.toFixed(1)}px)`;
         }
         if (flapHighlightRef.current) {
-          flapHighlightRef.current.style.opacity = Math.min(1, sinP * 1.15).toFixed(3);
+          flapHighlightRef.current.style.opacity = Math.min(
+            1,
+            sinP * 1.15,
+          ).toFixed(3);
         }
         if (castShadowRef.current) {
           const shadowW = Math.min(
@@ -265,14 +270,19 @@ export function PaperTurnOverlay({
           );
           castShadowRef.current.style.left = `${Math.max(0, foldX).toFixed(1)}px`;
           castShadowRef.current.style.width = `${Math.max(0, shadowW).toFixed(1)}px`;
-          castShadowRef.current.style.opacity = Math.min(1, sinP * 1.2).toFixed(3);
+          castShadowRef.current.style.opacity = Math.min(1, sinP * 1.2).toFixed(
+            3,
+          );
         }
         if (innerShadowRef.current) {
           const leftEdge = Math.max(0, foldX - flapW);
           const innerW = Math.min(leftEdge, 36);
           innerShadowRef.current.style.left = `${Math.max(0, leftEdge - innerW).toFixed(1)}px`;
           innerShadowRef.current.style.width = `${Math.max(0, innerW).toFixed(1)}px`;
-          innerShadowRef.current.style.opacity = Math.min(1, sinP * 1.0).toFixed(3);
+          innerShadowRef.current.style.opacity = Math.min(
+            1,
+            sinP * 1.0,
+          ).toFixed(3);
         }
       } else {
         // Backward peel: previous page unrolls smoothly from left edge (0 -> W)
@@ -288,7 +298,10 @@ export function PaperTurnOverlay({
         }
         if (frontShadeRef.current) {
           frontShadeRef.current.style.left = `${Math.max(0, foldX - 48).toFixed(1)}px`;
-          frontShadeRef.current.style.opacity = Math.min(1, sinP * 1.05).toFixed(3);
+          frontShadeRef.current.style.opacity = Math.min(
+            1,
+            sinP * 1.05,
+          ).toFixed(3);
         }
         if (flapRef.current) {
           flapRef.current.style.left = `${Math.max(0, foldX).toFixed(1)}px`;
@@ -301,7 +314,10 @@ export function PaperTurnOverlay({
           flapBleedTrackRef.current.style.transform = `translateX(${trackLeft.toFixed(1)}px)`;
         }
         if (flapHighlightRef.current) {
-          flapHighlightRef.current.style.opacity = Math.min(1, sinP * 1.15).toFixed(3);
+          flapHighlightRef.current.style.opacity = Math.min(
+            1,
+            sinP * 1.15,
+          ).toFixed(3);
         }
         if (castShadowRef.current) {
           const shadowStart = foldX + flapW;
@@ -311,7 +327,9 @@ export function PaperTurnOverlay({
           );
           castShadowRef.current.style.left = `${Math.max(0, shadowStart).toFixed(1)}px`;
           castShadowRef.current.style.width = `${Math.max(0, shadowW).toFixed(1)}px`;
-          castShadowRef.current.style.opacity = Math.min(1, sinP * 1.2).toFixed(3);
+          castShadowRef.current.style.opacity = Math.min(1, sinP * 1.2).toFixed(
+            3,
+          );
         }
         if (innerShadowRef.current) {
           innerShadowRef.current.style.opacity = "0";
@@ -321,8 +339,12 @@ export function PaperTurnOverlay({
 
     if (dragging) {
       let raf = 0;
+      let last = dragProgressRef.current;
       const tick = () => {
-        applyProgress(dragProgressRef.current);
+        if (last !== dragProgressRef.current) {
+          last = dragProgressRef.current;
+          applyProgress(last);
+        }
         raf = requestAnimationFrame(tick);
       };
       applyProgress(dragProgressRef.current);
@@ -517,7 +539,12 @@ export function PaperTurnOverlay({
   const bleedSliceScroll = effectiveForward ? fromScrollLeft : toScrollLeft;
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-20 overflow-hidden">
+    <div
+      aria-hidden="true"
+      inert
+      data-paper-turn={dragging ? "drag" : "settle"}
+      className="pointer-events-none absolute inset-0 z-20 overflow-hidden"
+    >
       {/* Feathered shadow cast onto the lower exposed page */}
       <div
         ref={castShadowRef}

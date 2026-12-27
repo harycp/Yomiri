@@ -1,3 +1,5 @@
+import { usePageSwipe } from "../../lib/usePageSwipe";
+import { tr } from "../../lib/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlignLeft,
@@ -54,6 +56,8 @@ export interface PdfSelectionPayload {
 }
 
 interface PdfCanvasViewerProps {
+  motion?: "slide" | "curl" | "none";
+  rtl?: boolean;
   bookId: string;
   protocolOrigin: string;
   currentPage: number; // 0-based index
@@ -136,7 +140,7 @@ async function convertPdfOutline(
         : [];
     result.push({
       id,
-      label: item.title?.trim() || `Halaman ${(pageIdx ?? 0) + 1}`,
+      label: item.title?.trim() || tr("Halaman {0}", (pageIdx ?? 0) + 1),
       href: pageIdx !== null ? `page:${pageIdx + 1}` : "",
       section_index: pageIdx,
       children,
@@ -297,9 +301,10 @@ function PdfPageSurface({
           if (!cancelled) {
             // Adaptive TextLayer line-height gap-bridging (applies on all OSes)
             applyAdaptiveTextLayerGapBridging(textContainer);
-            const nativeLen = (textContainer.textContent ?? "")
-              .replace(/\s+/g, "")
-              .length;
+            const nativeLen = (textContainer.textContent ?? "").replace(
+              /\s+/g,
+              "",
+            ).length;
             onScannedDetected?.(pageIndex, nativeLen < 12);
           }
         }
@@ -363,30 +368,39 @@ function PdfPageSurface({
       const text = sel.toString().trim();
       if (!text) return;
 
-    const range = sel.getRangeAt(0);
-    if (!wrapper.contains(range.commonAncestorContainer)) return;
+      const range = sel.getRangeAt(0);
+      if (!wrapper.contains(range.commonAncestorContainer)) return;
 
-    const pdfRange = capturePdfHighlightRange(
-      range,
+      const pdfRange = capturePdfHighlightRange(
+        range,
+        pageIndex,
+        wrapper,
+        viewport,
+      );
+      if (!pdfRange) return;
+
+      const bounding = range.getBoundingClientRect();
+      onTextSelected({
+        text,
+        pageIndex,
+        pdfRange,
+        rect: {
+          left: bounding.left,
+          top: bounding.top,
+          bottom: bounding.bottom,
+          width: bounding.width,
+        },
+      });
+    },
+    [
+      inkToolState.tool,
+      onClickHighlightNote,
+      onTextSelected,
       pageIndex,
-      wrapper,
+      projectedHighlights,
       viewport,
-    );
-    if (!pdfRange) return;
-
-    const bounding = range.getBoundingClientRect();
-    onTextSelected({
-      text,
-      pageIndex,
-      pdfRange,
-      rect: {
-        left: bounding.left,
-        top: bounding.top,
-        bottom: bounding.bottom,
-        width: bounding.width,
-      },
-    });
-  }, [inkToolState.tool, onClickHighlightNote, onTextSelected, pageIndex, projectedHighlights, viewport]);
+    ],
+  );
 
   const handleInkRef = useCallback(
     (handle: PdfInkLayerHandle | null) => {
@@ -522,7 +536,7 @@ function PdfPageSurface({
             color: "var(--hr-text-faint)",
           }}
         >
-          Halaman {pageNumber}
+          {tr("Halaman")} {pageNumber}
         </div>
       )}
     </div>
@@ -530,6 +544,8 @@ function PdfPageSurface({
 }
 
 export function PdfCanvasViewer({
+  motion,
+  rtl,
   bookId,
   protocolOrigin,
   currentPage,
@@ -550,8 +566,12 @@ export function PdfCanvasViewer({
   const inkRefsMap = useRef<Map<number, PdfInkLayerHandle>>(new Map());
 
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
-  const [ocrByPage, setOcrByPage] = useState<Record<number, OcrPageResult | null>>({});
-  const [scannedByPage, setScannedByPage] = useState<Record<number, boolean>>({});
+  const [ocrByPage, setOcrByPage] = useState<
+    Record<number, OcrPageResult | null>
+  >({});
+  const [scannedByPage, setScannedByPage] = useState<Record<number, boolean>>(
+    {},
+  );
   const [showOcrLayer, setShowOcrLayer] = useState<boolean>(true);
   const [showOcrBoxes, setShowOcrBoxes] = useState<boolean>(false);
   const [quickScanning, setQuickScanning] = useState<boolean>(false);
@@ -661,8 +681,8 @@ export function PdfCanvasViewer({
     if (!el) return;
     const update = () => {
       setStageSize({
-        width: Math.max(320, el.clientWidth - 48),
-        height: Math.max(320, el.clientHeight - 48),
+        width: Math.max(1, el.clientWidth - 48),
+        height: Math.max(1, el.clientHeight - 48),
       });
     };
     update();
@@ -692,11 +712,6 @@ export function PdfCanvasViewer({
         onTotalPagesLoaded?.(doc.numPages);
 
         try {
-          const page1 = await doc.getPage(1);
-          if (cancelled) return;
-          const vp1 = page1.getViewport({ scale: 1 });
-          setBaseSize({ width: vp1.width, height: vp1.height });
-
           if (!hasCover && !coverAttemptedRef.current.has(bookId)) {
             coverAttemptedRef.current.add(bookId);
             const dataUrl = await renderPdfCoverDataUrl(doc);
@@ -728,7 +743,7 @@ export function PdfCanvasViewer({
       } catch (err: unknown) {
         if (!cancelled) {
           const msg = err instanceof Error ? err.message : String(err);
-          setError(`Gagal membuka PDF: ${msg}`);
+          setError(tr("Gagal membuka PDF: {0}", msg));
         }
       }
     })();
@@ -750,18 +765,18 @@ export function PdfCanvasViewer({
     const gapAllowance = layoutMode === "double" ? 16 : 0;
     const cols = layoutMode === "double" ? 2 : 1;
     if (zoomMode === "fit-width") {
-      const availWidth = Math.max(240, (stageSize.width - gapAllowance) / cols);
+      const availWidth = Math.max(1, (stageSize.width - gapAllowance) / cols);
       return Math.max(
-        0.4,
+        0.01,
         Math.min(2.6, Number((availWidth / baseSize.width).toFixed(3))),
       );
     }
     if (zoomMode === "fit-page") {
-      const availWidth = Math.max(240, (stageSize.width - gapAllowance) / cols);
+      const availWidth = Math.max(1, (stageSize.width - gapAllowance) / cols);
       const scaleW = availWidth / baseSize.width;
       const scaleH = stageSize.height / baseSize.height;
       return Math.max(
-        0.4,
+        0.01,
         Math.min(2.6, Number(Math.min(scaleW, scaleH).toFixed(3))),
       );
     }
@@ -769,6 +784,33 @@ export function PdfCanvasViewer({
   }, [zoomMode, customScale, layoutMode, stageSize, baseSize]);
 
   const totalPages = pdfDoc?.numPages ?? 0;
+
+  // A landscape page in a portrait PDF must still fit the phone.
+  useEffect(() => {
+    if (
+      !pdfDoc ||
+      layoutMode !== "single" ||
+      currentPage < 0 ||
+      currentPage >= totalPages
+    )
+      return;
+    let stale = false;
+    void pdfDoc
+      .getPage(currentPage + 1)
+      .then((page) => {
+        if (stale) return;
+        const { width, height } = page.getViewport({ scale: 1 });
+        setBaseSize((old) =>
+          old.width === width && old.height === height
+            ? old
+            : { width, height },
+        );
+      })
+      .catch(() => undefined);
+    return () => {
+      stale = true;
+    };
+  }, [pdfDoc, layoutMode, currentPage, totalPages]);
 
   const spreadPages = useMemo(
     () => computePdfSpreadPages(currentPage, totalPages, startFromEven),
@@ -795,7 +837,45 @@ export function PdfCanvasViewer({
     return () => {
       cancelled = true;
     };
-  }, [bookId, currentPage, layoutMode, ocrByPage, pdfDoc, spreadPages, totalPages]);
+  }, [
+    bookId,
+    currentPage,
+    layoutMode,
+    ocrByPage,
+    pdfDoc,
+    spreadPages,
+    totalPages,
+  ]);
+
+  const pageSwipe = usePageSwipe({
+    motion,
+    rtl,
+    enabled:
+      layoutMode !== "scroll" &&
+      zoomMode !== "custom" &&
+      inkToolState.tool === "read" &&
+      Boolean(pdfDoc && onChangePage),
+    pageKey: bookId + ":" + currentPage + ":" + layoutMode,
+
+    canStep: (delta) =>
+      delta > 0
+        ? (layoutMode === "double"
+            ? (spreadPages.at(-1) ?? currentPage)
+            : currentPage) <
+          totalPages - 1
+        : (layoutMode === "double"
+            ? (spreadPages[0] ?? currentPage)
+            : currentPage) > 0,
+    step: (delta) => {
+      const edge =
+        layoutMode === "double"
+          ? delta > 0
+            ? spreadPages.at(-1)
+            : spreadPages[0]
+          : currentPage;
+      onChangePage?.((edge ?? currentPage) + delta);
+    },
+  });
 
   const handleScannedDetected = useCallback(
     (pageIdx: number, isScanned: boolean) => {
@@ -809,7 +889,7 @@ export function PdfCanvasViewer({
   const handleRecognizePdfPage = useCallback(
     async (pageIdx: number, engine: string | null, lang: string | null) => {
       if (!pdfDoc) {
-        throw new Error("Dokumen PDF belum siap.");
+        throw new Error(tr("Dokumen PDF belum siap."));
       }
       const { bytes } = await renderPdfPageToPngBytes(pdfDoc, pageIdx + 1, 2.2);
       const res = await ocrPdfPageBytes(bookId, pageIdx, bytes, engine, lang);
@@ -827,11 +907,18 @@ export function PdfCanvasViewer({
       setShowOcrLayer(true);
       onStatus?.(
         res.plainText.trim()
-          ? `Teks halaman ${currentPage + 1} berhasil dikenali (${res.lines.length} baris).`
-          : `Halaman ${currentPage + 1} selesai dibaca, belum ada teks terdeteksi.`,
+          ? tr(
+              "Teks halaman {0} berhasil dikenali ({1} baris).",
+              currentPage + 1,
+              res.lines.length,
+            )
+          : tr(
+              "Halaman {0} selesai dibaca, belum ada teks terdeteksi.",
+              currentPage + 1,
+            ),
       );
     } catch {
-      onStatus?.("Teks pada halaman ini belum dapat dikenali.");
+      onStatus?.(tr("Teks pada halaman ini belum dapat dikenali."));
     } finally {
       setQuickScanning(false);
     }
@@ -915,7 +1002,7 @@ export function PdfCanvasViewer({
   }, [currentPage, layoutMode, onChangePage]);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div
         className="hr-no-scrollbar flex h-11 shrink-0 items-center justify-between gap-2 overflow-x-auto border-b px-3 text-xs sm:px-4"
         style={{
@@ -929,17 +1016,17 @@ export function PdfCanvasViewer({
               [
                 {
                   id: "single",
-                  label: "Tunggal",
+                  label: tr("Tunggal"),
                   icon: <FileText className="h-3.5 w-3.5" />,
                 },
                 {
                   id: "double",
-                  label: "Dua halaman",
+                  label: tr("Dua halaman"),
                   icon: <Columns2 className="h-3.5 w-3.5" />,
                 },
                 {
                   id: "scroll",
-                  label: "Gulir",
+                  label: tr("Gulir"),
                   icon: <ScrollText className="h-3.5 w-3.5" />,
                 },
               ] as { id: PdfLayoutMode; label: string; icon: React.ReactNode }[]
@@ -961,12 +1048,14 @@ export function PdfCanvasViewer({
             <button
               type="button"
               onClick={() => setStartFromEven((v) => !v)}
-              title="Mulai spread dari halaman genap (halaman 1 tampil sendiri)"
+              title={tr(
+                "Mulai spread dari halaman genap (halaman 1 tampil sendiri)",
+              )}
               className="hr-btn-ghost"
               data-active={startFromEven}
             >
               <BookOpen className="h-3.5 w-3.5" />
-              <span>Sampul solo</span>
+              <span>{tr("Sampul solo")}</span>
             </button>
           )}
 
@@ -986,18 +1075,18 @@ export function PdfCanvasViewer({
                 return next;
               });
             }}
-            title="Mode Anotasi Tinta & Bentuk Vektor"
+            title={tr("Mode Anotasi Tinta & Bentuk Vektor")}
             className="hr-btn-ghost"
             data-active={inkToolbarOpen}
           >
             <PenTool className="h-3.5 w-3.5" />
-            <span>Tinta PDF</span>
+            <span>{tr("Tinta PDF")}</span>
           </button>
 
           {onSwitchToReflow && (
             <div
-              className="hr-segment ml-1"
-              title="Pilih tampilan halaman asli atau teks yang mengalir"
+              className="hr-segment -order-1 sm:order-none sm:ml-1"
+              title={tr("Pilih tampilan halaman asli atau teks yang mengalir")}
             >
               <button
                 type="button"
@@ -1005,7 +1094,7 @@ export function PdfCanvasViewer({
                 data-active={true}
               >
                 <FileText className="h-3.5 w-3.5" />
-                <span>Asli</span>
+                <span>{tr("Asli")}</span>
               </button>
               <button
                 type="button"
@@ -1014,7 +1103,7 @@ export function PdfCanvasViewer({
                 data-active={false}
               >
                 <AlignLeft className="h-3.5 w-3.5" />
-                <span>Teks</span>
+                <span>{tr("Teks")}</span>
               </button>
             </div>
           )}
@@ -1024,14 +1113,15 @@ export function PdfCanvasViewer({
               className="ml-1 hidden text-[11px] xl:inline"
               style={{ color: "var(--hr-text-faint)" }}
             >
-              Memuat…
+              {tr("Memuat…")}
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1">
           {totalPages > 0 && (
             <OcrPopoverControl
+              pdf
               bookId={bookId}
               currentPage={currentPage}
               totalPages={totalPages}
@@ -1053,7 +1143,7 @@ export function PdfCanvasViewer({
             data-active={zoomMode === "fit-width"}
           >
             <MoveHorizontal className="h-3.5 w-3.5" />
-            <span>Fit lebar</span>
+            <span>{tr("Fit lebar")}</span>
           </button>
 
           <button
@@ -1063,7 +1153,7 @@ export function PdfCanvasViewer({
             data-active={zoomMode === "fit-page"}
           >
             <Maximize2 className="h-3.5 w-3.5" />
-            <span>Fit halaman</span>
+            <span>{tr("Fit halaman")}</span>
           </button>
 
           <div className="ml-1 flex items-center gap-0.5">
@@ -1075,7 +1165,7 @@ export function PdfCanvasViewer({
                   Math.max(0.5, Number((effectiveScale - 0.15).toFixed(2))),
                 );
               }}
-              title="Perkecil"
+              title={tr("Perkecil")}
               className="hr-icon-btn"
               style={{ width: 30, height: 30 }}
             >
@@ -1095,7 +1185,7 @@ export function PdfCanvasViewer({
                   Math.min(3.0, Number((effectiveScale + 0.15).toFixed(2))),
                 );
               }}
-              title="Perbesar"
+              title={tr("Perbesar")}
               className="hr-icon-btn"
               style={{ width: 30, height: 30 }}
             >
@@ -1121,6 +1211,7 @@ export function PdfCanvasViewer({
 
       <div
         ref={stageRef}
+        {...pageSwipe}
         onScroll={layoutMode === "scroll" ? handleContinuousScroll : undefined}
         className="flex flex-1 flex-col items-center overflow-auto p-6"
       >
@@ -1135,14 +1226,16 @@ export function PdfCanvasViewer({
             }}
           >
             <ScanText className="h-3.5 w-3.5 shrink-0" />
-            <span>Halaman {currentPage + 1} berupa gambar pindaian.</span>
+            <span>
+              {tr("Halaman")} {currentPage + 1} {tr("berupa gambar pindaian.")}
+            </span>
             <button
               type="button"
               disabled={quickScanning}
               onClick={() => void handleQuickScanCurrent()}
               className="hr-btn-primary-sm h-7 px-3 text-[12px] disabled:opacity-45"
             >
-              {quickScanning ? "Membaca…" : "Kenali teks"}
+              {quickScanning ? tr("Membaca…") : tr("Kenali teks")}
             </button>
           </div>
         )}
@@ -1159,7 +1252,7 @@ export function PdfCanvasViewer({
             className="flex h-full items-center justify-center text-xs"
             style={{ color: "var(--hr-text-muted)" }}
           >
-            Memuat dokumen…
+            {tr("Memuat dokumen…")}
           </div>
         ) : layoutMode === "scroll" ? (
           <div className="flex flex-col items-center gap-4 pb-10">
