@@ -1,8 +1,6 @@
-name: Windows release
+name: Windows and Android release
 
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
     inputs:
       tag:
@@ -18,16 +16,16 @@ permissions:
   contents: read
 
 concurrency:
-  group: windows-release-${{ inputs.tag || github.ref_name }}
+  group: release-${{ inputs.tag }}
   cancel-in-progress: false
 
 env:
-  TAG: ${{ inputs.tag || github.ref_name }}
+  TAG: ${{ inputs.tag }}
 
 jobs:
   verify:
     name: Verify version and master CI
-    if: github.repository == 'harycp/Yomiri' && (github.event_name == 'push' || github.ref == 'refs/heads/master')
+    if: github.repository == 'harycp/Yomiri' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -90,9 +88,102 @@ jobs:
           overwrite: true
           retention-days: 7
 
+  android:
+    name: Build Android ARM64
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - run: npm install --global pnpm@12.9.1
+      - run: pnpm --dir apps/ui install --frozen-lockfile
+      - name: Build unsigned release from locked dependencies
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+          export NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          rustup target add aarch64-linux-android
+          cargo fetch --locked --target aarch64-linux-android
+          cd apps/desktop
+          # Only the isolated Android checkout needs a shared library.
+          sed -i 's/^crate-type = \["rlib"\]$/crate-type = ["cdylib", "rlib"]/' Cargo.toml
+          ../ui/node_modules/.bin/tauri android init --ci --skip-targets-install
+          node ../ui/scripts/generate-icons.mjs
+          ../ui/node_modules/.bin/tauri android build --ci --apk --split-per-abi --target aarch64
+          git diff --exit-code -- ../../Cargo.lock
+          cp gen/android/app/build/outputs/apk/arm64/release/app-arm64-release-unsigned.apk ../../unsigned.apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: android-unsigned
+          path: unsigned.apk
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  sign:
+    name: Sign and verify Android ARM64
+    needs: android
+    runs-on: ubuntu-24.04
+    environment: android-release
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: android-unsigned
+      - name: Inspect release metadata
+        run: |
+          set -euo pipefail
+          sdkmanager "build-tools;36.0.0"
+          echo "$ANDROID_HOME/build-tools/36.0.0" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging unsigned.apk > manifest.txt
+          grep -F "package: name='app.yomiri.reader'" manifest.txt
+          grep -F "versionName='${TAG#v}'" manifest.txt
+          grep -Fx "native-code: 'arm64-v8a'" manifest.txt
+          grep -F "launchable-activity: name='app.yomiri.reader.MainActivity'" manifest.txt
+          if grep -q '^application-debuggable' manifest.txt; then exit 1; fi
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -P 16 4 unsigned.apk aligned.apk
+      - name: Sign with the protected release key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          store=$(mktemp "$RUNNER_TEMP/yomiri.XXXXXX")
+          trap 'rm -f "$store"' EXIT
+          printf '%s' "$KEYSTORE" | base64 --decode > "$store"
+          apksigner sign --ks "$store" --ks-type PKCS12 --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:STORE_PASS --key-pass env:KEY_PASS --v4-signing-enabled false \
+            --out "Yomiri_${TAG#v}_arm64.apk" aligned.apk
+      - name: Verify certificate and alignment
+        run: |
+          set -euo pipefail
+          apk="Yomiri_${TAG#v}_arm64.apk"
+          zipalign -c -P 16 4 "$apk"
+          apksigner verify --verbose --print-certs "$apk" > certificate.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: ca9ec16a1ef87973129cbd6fe1ce19137959441b194c223edb170b4add985a70' certificate.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: android-arm64
+          path: Yomiri_*_arm64.apk
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
   release:
-    name: Verify and publish Windows assets
-    needs: windows
+    name: Verify and publish Windows and Android assets
+    needs: [windows, sign]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -102,6 +193,10 @@ jobs:
         with:
           name: windows-x64
           path: assets
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: android-arm64
+          path: assets
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-notes
@@ -110,12 +205,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          PUBLISH: ${{ github.event_name == 'push' || inputs.publish }}
+          PUBLISH: ${{ inputs.publish }}
         run: |
           set -euo pipefail
           test "$(gh api "repos/$GH_REPO/branches/master" --jq .commit.sha)" = "$GITHUB_SHA"
           exe="Yomiri_${TAG#v}_x64-setup.exe"
           msi="Yomiri_${TAG#v}_x64.msi"
+          apk="Yomiri_${TAG#v}_arm64.apk"
+          (cd assets && sha256sum "$apk" >> SHA256SUMS.txt)
           (cd assets && sha256sum --check --strict SHA256SUMS.txt)
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "::error::A release or draft already exists for $TAG. Review it before proceeding."
@@ -124,14 +221,12 @@ jobs:
           tags=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG")
           if jq -e --arg ref "refs/tags/$TAG" 'any(.[]; .ref == $ref)' <<< "$tags"; then
             test "$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)" = "$GITHUB_SHA"
-          elif [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            exit 1
           fi
           gh release create "$TAG" --target "$GITHUB_SHA" --draft \
-            --title "Yomiri $TAG — Windows x64" --notes-file notes/notes.md \
-            "assets/$exe" "assets/$msi" assets/SHA256SUMS.txt
+            --title "Yomiri $TAG — Windows x64 and Android ARM64" --notes-file notes/notes.md \
+            "assets/$exe" "assets/$msi" "assets/$apk" assets/SHA256SUMS.txt
           gh release download "$TAG" --dir verify
-          for asset in "$exe" "$msi" SHA256SUMS.txt; do
+          for asset in "$exe" "$msi" "$apk" SHA256SUMS.txt; do
             cmp "assets/$asset" "verify/$asset"
           done
           if [[ "$PUBLISH" == true ]]; then

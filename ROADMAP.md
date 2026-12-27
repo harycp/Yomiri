@@ -6,11 +6,11 @@ See the [changelog](CHANGELOG.md) for work already implemented.
 ## First public builds
 
 - [x] Verify a published Windows x64 release with EXE and MSI installers.
-- [ ] Build an Android ARM64 release APK from a reviewed revision.
-- [ ] Set up Android release signing and test an update that preserves an existing library.
+- [x] Build and sign the Android ARM64 release APK for v0.2.0.
+- [ ] Test an update that preserves an existing Android library.
 - [ ] Verify offline startup, import, reading position, annotations and backup recovery on both platforms.
 - [ ] Review dependency advisories and document signing status and known limitations.
-- [ ] Publish checksums, installation instructions and release notes alongside the downloads.
+- [x] Publish checksums, installation instructions and release notes alongside the downloads.
 
 ## Reading and portability
 
@@ -20,15 +20,16 @@ See the [changelog](CHANGELOG.md) for work already implemented.
 
 ## Offline-first milestones
 
-See the [Phase 4 validation report and device checklist](docs/PHASE_4.md) and the
-[Phase 5 Windows and Android build results](docs/PHASE_5.md).
+See the [offline checklist](docs/OFFLINE_GUIDE.md) and
+[Windows and Android release checks](docs/CI_CD.md).
 
 - [x] Retire the shared account and server workflow from the active workspace.
 - [x] Add a searchable public catalog directory and manual in-app installer downloads.
 - [x] Require session grants for optional network actions.
 - [ ] Complete real-device offline traffic, permission revocation and installer upgrade checks.
 - [ ] Test archive recovery after disk exhaustion and interruption across Windows and Android.
-- [ ] Add signed Android distribution and evaluate Windows signing.
+- [x] Publish a [signed Android package](https://github.com/harycp/Yomiri/releases/tag/v0.2.0).
+- [ ] Evaluate Windows signing.
 - [ ] Evaluate encrypted backups and paired local transfers without a central service.
 
 If a particular reading workflow is missing, [describe it here](https://github.com/harycp/Yomiri/issues/new?template=feature_request.yml).
