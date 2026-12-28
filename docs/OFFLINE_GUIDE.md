@@ -10,6 +10,36 @@ Reopen the same library entry to continue reading. For text, Yomiri looks for th
 
 When following a reference, use **Kembali** to return or **Lanjutkan dari sini** to start saving the new position. If the book closes during a preview, the original place is kept. Open the bookmark panel and expand **Riwayat otomatis** for the last 20 distinct saved session positions. Manual bookmarks stay separate.
 
+### Finish or reread a book
+
+The library menu **Tandai Selesai** records completion and keeps your current page. Opening the last page alone does not complete a new book. A book can show 100% while you are checking its last page. The bookmark panel shows the furthest position reached in the current pass. **Baca ulang dari awal** on a finished book opens a fresh pass. **Tandai Belum Dibaca** clears the resume position without opening the book. Both keep earlier completions and annotations.
+
+The first upgrade from v0.3.1 keeps the old completion threshold for existing progress only. The last recorded update approximates the completion date for those books. Older daily totals remain available. The upgrade cannot recover missing start dates or individual sessions.
+
+### How reading time works
+
+The timer counts active reading, auto-scroll and playing speed reading. Listening and time in the note editor or ink tool are recorded separately. The timer pauses for hidden or unfocused windows, App Lock and reader settings. After 90 seconds without input it can pause for inactivity. That limit adapts up to five minutes during a session based on page turns. Estimated time remaining can use the median pace of at least three qualifying sessions for the same book.
+
+Use the same version on each device before syncing. Older builds do not understand the new activity and completion records and may omit them when rewriting shared data. Make a full ZIP before upgrading. An unexpected system shutdown may lose activity since the last save, normally up to 20 seconds.
+
+### Reading stats and focus
+
+Open **Statistik Baca** to select a book or a period. Tap a calendar day to see titles and time. Choose **Atur target** to set daily or weekly minutes, reading days per week and monthly or yearly book counts. Zero disables a goal. Weeks start on Monday. A 7- or 30-day challenge counts each day with recorded reading time starting on the day you opt in. Goals always show the current periods for all books.
+
+Choose **Perjalanan baca** from a book menu or the ranking to see its full history and set a deadline. Estimated minutes require a reliable pace. A daily page estimate also appears for fixed layouts with a known page count. The amount adjusts as you read. Remove or update an expired deadline at any time.
+
+Tap the timer in the reader’s lower bar to start **Sesi fokus**. Select a preset, enter 1–1,440 minutes or choose **Tanpa batas**. Tap the timer to pause, resume or finish. The summary counts forward page turns in paginated views and newly saved notes and highlights. Switching tabs suspends the timer. Closing the book tab or quitting the app ends the timer. Recorded reading time stays in your history.
+
+### Continue reading and recaps
+
+The unfiltered library shows **Lanjut membaca** for up to three unfinished books with a saved position. Open a title to resume it. Hide the row with the close button and restore it under **Pengaturan → Umum → Lanjut membaca di pustaka**. Other shelves, search results and status filters keep their own layout.
+
+In **Statistik Baca**, choose **Rekap baca**. The book filter applies to the recap. Its own calendar selector lets you browse weeks starting Monday, months or years. The current period ends today. Choose **Buat kartu** to preview the slides. A finished book also has a **Kartu tamat** button in **Perjalanan baca** with totals for all reading passes.
+
+A recap can include stamps for finishing at least one book, reading on at least three consecutive days and reading for at least one hour in the selected period. A period with no reading, completions or annotations has no export. Titles and covers start hidden. Enable **Sertakan judul buku** to include the selected book or the book with the most reading time. Choose the cover separately. Check all slides before sharing.
+
+Save the current slide as PNG or SVG, save the carousel as a ZIP of PNGs, or share a single PNG through Android. The current card is temporary. Closing the studio or locking the app dismisses it.
+
 ### Drafts
 
 Reopen the same annotation and choose **Pulihkan** to continue a draft. **Buang draf** asks for confirmation. Saving applies your edits to the note. Drafts are limited to 1 MiB including tags and formatting. **Urungkan** restores a deleted note for ten seconds while the view stays open.

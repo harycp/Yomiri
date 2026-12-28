@@ -92,6 +92,7 @@ export interface PendingJumpTarget {
 }
 
 export interface OpenBookTab {
+  focus?: import("../lib/focusSession").FocusRun;
   bookId: string;
   session: OpenedBookSession;
   currentSection: number;
@@ -103,6 +104,8 @@ interface YomiriState {
   settings: UserSettings;
   customFonts: CustomFont[];
   activeNav: NavSection;
+  journeyBookId: string | null;
+  showJourney: (bookId: string | null) => void;
   activeShelfId: string | null;
   sidebarOpen: boolean;
   viewMode: LibraryViewMode;
@@ -179,7 +182,7 @@ interface YomiriState {
   togglePinned: (book: Book) => Promise<void>;
   setBookReadStatus: (
     bookId: string,
-    status: "unread" | "finished",
+    status: "unread" | "finished" | "reread",
   ) => Promise<void>;
   exportHdzPackage: (bookId: string) => Promise<void>;
   moveToTrash: (bookId: string) => Promise<void>;
@@ -214,6 +217,8 @@ export const useYomiriStore = create<YomiriState>((set, get) => ({
   settings: DEFAULT_USER_SETTINGS,
   customFonts: [],
   activeNav: "all",
+  journeyBookId: null,
+  showJourney: (journeyBookId) => set({ activeNav: "stats", activeShelfId: null, activeTabId: "library", journeyBookId }),
   activeShelfId: null,
   sidebarOpen: true,
   viewMode: readStoredViewMode(),
@@ -369,7 +374,7 @@ export const useYomiriStore = create<YomiriState>((set, get) => ({
   },
 
   setActiveNav: (activeNav) => {
-    set({ activeNav, activeShelfId: null, activeTabId: "library" });
+    set({ activeNav, activeShelfId: null, activeTabId: "library", journeyBookId: null });
     if (activeNav === "trash") {
       void listDeletedBooks().then((deletedBooks) => set({ deletedBooks }));
     }
@@ -603,15 +608,23 @@ export const useYomiriStore = create<YomiriState>((set, get) => ({
   },
 
   persistProgress: async (progress) => {
-    set((s) => ({
-      progressByBookId: { ...s.progressByBookId, [progress.book_id]: progress },
-      openTabs: s.openTabs.map((tab) =>
-        tab.bookId === progress.book_id
-          ? { ...tab, session: { ...tab.session, progress } }
-          : tab,
-      ),
-    }));
-    await saveReadingProgress(progress);
+    // Keep the in-memory pointer available during a slow save or a rapid tab switch.
+    const optimistic = { ...progress, cycle: get().progressByBookId[progress.book_id]?.cycle };
+    const publish = (progress: ReadingProgress) => {
+      set((s) => ({
+        progressByBookId: { ...s.progressByBookId, [progress.book_id]: progress },
+        openTabs: s.openTabs.map((tab) =>
+          tab.bookId === progress.book_id
+            ? { ...tab, session: { ...tab.session, progress } }
+            : tab,
+        ),
+      }));
+    };
+    publish(optimistic);
+    const cycle = await saveReadingProgress(progress);
+    if (get().progressByBookId[progress.book_id] === optimistic && cycle) {
+      publish({ ...progress, cycle });
+    }
   },
 
   toggleFavorite: async (book) => {
@@ -628,14 +641,26 @@ export const useYomiriStore = create<YomiriState>((set, get) => ({
   },
 
   setBookReadStatus: async (bookId, status) => {
-    await markBookStatus(bookId, status);
-    await get().refreshLibrary();
-    set({
-      statusMessage:
-        status === "finished"
-          ? tr("Buku ditandai selesai (100%).")
+    try {
+      await readingProgress.flush(bookId);
+      if (status !== "finished" && get().openTabs.some(t => t.bookId === bookId)) {
+        await get().closeBookTab(bookId);
+      }
+      await markBookStatus(bookId, status);
+      await get().refreshLibrary();
+      if (status === "reread") {
+        set({ statusMessage: null });
+        await get().openBookInTab(bookId);
+        return;
+      }
+      set({
+        statusMessage: status === "finished"
+          ? tr("Buku ditandai selesai.")
           : tr("Status buku direset ke belum dibaca."),
-    });
+      });
+    } catch {
+      set({ statusMessage: tr("Status buku gagal disimpan.") });
+    }
   },
 
   exportHdzPackage: async (bookId) => {

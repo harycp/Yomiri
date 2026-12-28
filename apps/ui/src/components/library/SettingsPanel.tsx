@@ -474,6 +474,16 @@ export function SettingsPanel({
               </div>
             </div>
 
+            <label className="flex min-h-11 cursor-pointer items-center justify-between gap-3 border-t border-[var(--hr-border-subtle)] pt-4 text-sm font-semibold">
+              {tr("Lanjut membaca di pustaka")}
+              <button type="button" role="switch" className="hr-switch"
+                aria-label={tr("Lanjut membaca di pustaka")}
+                aria-checked={settings.show_continue_reading !== false}
+                onClick={() => onUpdateSettings({show_continue_reading: settings.show_continue_reading === false})}>
+                <span className="hr-switch-thumb" />
+              </button>
+            </label>
+
             {/* Daily Goal with 1-Click Quick Chips */}
             <div
               className="flex flex-wrap items-center justify-between gap-3 border-t pt-4"
@@ -515,16 +525,13 @@ export function SettingsPanel({
                 <div className="ml-1 flex items-center gap-1.5">
                   <input
                     type="number"
-                    min={5}
-                    max={600}
-                    step={5}
+                    min={0}
+                    max={1440}
+                    step={1}
                     value={settings.daily_goal_minutes}
                     onChange={(e) =>
                       onUpdateSettings({
-                        daily_goal_minutes: Math.max(
-                          5,
-                          Number(e.target.value) || 30,
-                        ),
+                        daily_goal_minutes: Math.min(1440, Math.max(0, Math.floor(Number(e.target.value)))),
                       })
                     }
                     aria-label={tr("Target baca harian dalam menit")}

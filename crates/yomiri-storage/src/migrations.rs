@@ -349,6 +349,28 @@ pub fn deterministic_ink_uuid(book_id: &str, page_index: u32) -> String {
 }
 
 pub fn run_migrations(conn: &Connection) -> YomiriResult<()> {
+    migrate_through_v6(conn)?;
+    if !is_migration_applied(conn, 7)? {
+        let tx = conn
+            .unchecked_transaction()
+            .map_err(|e| YomiriError::StorageError(e.to_string()))?;
+        tx.execute_batch(include_str!("reading_v7.sql"))
+            .and_then(|()| tx.commit())
+            .map_err(|e| YomiriError::StorageError(format!("Migration v7 failed: {e}")))?;
+    }
+
+    if !is_migration_applied(conn, 8)? {
+        let tx = conn
+            .unchecked_transaction()
+            .map_err(|e| YomiriError::StorageError(e.to_string()))?;
+        tx.execute_batch(include_str!("reading_v8.sql"))
+            .and_then(|()| tx.commit())
+            .map_err(|e| YomiriError::StorageError(format!("Migration v8 failed: {e}")))?;
+    }
+    Ok(())
+}
+
+fn migrate_through_v6(conn: &Connection) -> YomiriResult<()> {
     conn.execute_batch(INITIAL_SCHEMA_SQL)
         .map_err(|e| YomiriError::StorageError(format!("Migration v1 failed: {e}")))?;
 
@@ -534,4 +556,59 @@ fn ensure_column_exists(
     conn.execute(&alter, [])
         .map_err(|e| YomiriError::StorageError(format!("ALTER TABLE failed: {e}")))?;
     Ok(())
+}
+
+#[test]
+fn upgrade_preserves_v6_anchors_daily_totals_and_tombstones() {
+    let conn = Connection::open_in_memory().unwrap();
+    migrate_through_v6(&conn).unwrap();
+    conn.execute_batch("
+        INSERT INTO books(id,title,md5,format,added_at,updated_at)
+        VALUES ('a','A','one','pdf','2026-01-01','2026-01-01'),('b','B','two','pdf','2026-01-01','2026-01-01');
+        INSERT INTO reading_progress(book_id,page,percentage,xpath,updated_at,deleted_at)
+        VALUES ('a',49,99.5,'/p','2026-12-12T05:00:00Z',NULL),
+               ('b',9,100,NULL,'2026-12-11T04:00:00Z','2026-12-11T04:00:00Z');
+        INSERT INTO reading_sessions(id,book_id,date_ymd,duration_seconds,updated_at)
+        VALUES ('test','a','2026-12-12',600,'2026-12-12T05:00:00Z');
+        CREATE TABLE reading_session_events (test TEXT);
+    ").unwrap();
+    // Force a mid-migration collision. Reopening after the failure must be safe.
+    assert!(run_migrations(&conn).is_err());
+    assert!(!is_migration_applied(&conn, 7).unwrap());
+    conn.execute_batch("DROP TABLE reading_session_events")
+        .unwrap();
+    conn.execute_batch("CREATE TABLE book_deadlines(test TEXT)")
+        .unwrap();
+    assert!(run_migrations(&conn).is_err());
+    assert!(is_migration_applied(&conn, 7).unwrap());
+    assert!(!is_migration_applied(&conn, 8).unwrap());
+    conn.execute_batch("DROP TABLE book_deadlines").unwrap();
+    run_migrations(&conn).unwrap();
+    run_migrations(&conn).unwrap();
+    assert!(is_migration_applied(&conn, 8).unwrap());
+    let row = conn
+        .query_row(
+            "SELECT * FROM reading_state WHERE book_id='a'",
+            [],
+            crate::map_progress_row,
+        )
+        .unwrap();
+    assert_eq!((row.page, row.xpath.as_deref()), (49, Some("/p")));
+    let c = row.cycle.unwrap();
+    assert!(c.started_at.is_none());
+    assert_eq!(c.finished_at, Some(row.updated_at));
+    for (sql, expected) in [
+        ("SELECT count(*) FROM book_reading_cycles", 1),
+        ("SELECT duration_seconds FROM reading_daily", 600),
+        ("SELECT count(*) FROM reading_session_events", 0),
+        (
+            "SELECT count(*) FROM reading_state WHERE deleted_at IS NOT NULL",
+            1,
+        ),
+    ] {
+        assert_eq!(
+            conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap(),
+            expected
+        );
+    }
 }

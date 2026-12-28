@@ -64,6 +64,7 @@ interface PdfCanvasViewerProps {
   hasCover: boolean;
   notes?: Note[];
   onSwitchToReflow?: () => void;
+  onInkActive: (active: boolean) => void;
   onTotalPagesLoaded?: (total: number) => void;
   onOutlineLoaded?: (nodes: TocNode[]) => void;
   onChangePage?: (page: number) => void;
@@ -552,6 +553,7 @@ export function PdfCanvasViewer({
   hasCover,
   notes = [],
   onSwitchToReflow,
+  onInkActive,
   onTotalPagesLoaded,
   onOutlineLoaded,
   onChangePage,
@@ -600,6 +602,11 @@ export function PdfCanvasViewer({
   const [historyByPage, setHistoryByPage] = useState<
     Record<number, { canUndo: boolean; canRedo: boolean }>
   >({});
+
+  useEffect(() => {
+    onInkActive(inkToolState.tool !== "read");
+    return () => onInkActive(false);
+  }, [inkToolState.tool, onInkActive]);
 
   const registerInkRef = useCallback(
     (pageIdx: number, handle: PdfInkLayerHandle | null) => {

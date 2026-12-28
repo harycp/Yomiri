@@ -287,6 +287,8 @@ pub struct UserSettings {
     pub sidebar_collapsed: bool,
     #[serde(default = "default_daily_goal_minutes")]
     pub daily_goal_minutes: u32,
+    #[serde(default = "default_true")]
+    pub show_continue_reading: bool,
     #[serde(default)]
     pub custom_app_css: String,
     #[serde(default)]
@@ -327,6 +329,7 @@ impl Default for UserSettings {
             auto_snapshot_limit: 30,
             sidebar_collapsed: false,
             daily_goal_minutes: 30,
+            show_continue_reading: true,
             custom_app_css: String::new(),
             custom_book_css: String::new(),
             note_tags: vec![
@@ -371,4 +374,19 @@ pub struct PluginRecord {
     pub enabled: bool,
     pub updated_at: DateTime<Utc>,
     pub deleted_at: Option<DateTime<Utc>>,
+}
+
+#[test]
+fn continue_reading_is_visible_on_upgrade_and_preserves_opt_out() {
+    let mut legacy = serde_json::to_value(UserSettings::default()).unwrap();
+    legacy
+        .as_object_mut()
+        .unwrap()
+        .remove("show_continue_reading");
+    let mut settings: UserSettings = serde_json::from_value(legacy).unwrap();
+    assert!(settings.show_continue_reading);
+    settings.show_continue_reading = false;
+    let stored = serde_json::to_string(&settings).unwrap();
+    let restored: UserSettings = serde_json::from_str(&stored).unwrap();
+    assert!(!restored.show_continue_reading);
 }

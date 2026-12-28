@@ -1,6 +1,6 @@
 # Yomiri privacy and permissions
 
-This notice describes version 0.3.1. The maintainer is Hary Capri. For private questions see [Security](SECURITY.md).
+This notice describes version 0.4.0. The maintainer is Hary Capri. For private questions see [Security](SECURITY.md).
 
 ## Reading locally
 
@@ -10,7 +10,13 @@ Catalogs, cover previews, metadata lookups, web searches and manual updates are 
 
 Remote library sync, progress sync, sending books by email and sending notes or vocabulary to Anki require permission for the current session. Review or revoke access under **Pengaturan → Umum → Akses jaringan**. Restoring a library disables all services until you enable them or restart the app. Restarting restores the defaults. Revocation cannot recall data already sent.
 
+Reading history includes session timestamps, local dates, start and end percentages, reading, listening and study durations, the platform and a randomly generated installation ID. Manual library sync and individual HDZ exports include these records and completion history. Share archives only with people you trust. Up to 512 recent progress checkpoints per book stay in the local database and its backups.
+
+Reading patterns and estimates are calculated on the device. Weekly, monthly and yearly plans, challenge history and book deadlines stay in the local database and its full backups and snapshots. The daily goal remains part of your reading preferences. The focus timer stays in memory while its book tab is open. Focus time uses the same reading history as ordinary reading.
+
 Drafts and up to 20 previous session positions per book are held in the local database. Database snapshots and full library backups can contain draft text and reading history. Store those backups privately. Drafts do not appear in normal annotation exports.
+
+The library can show the three most recent unfinished books. Hide this row under General settings. Recap cards use local totals, dates and counts. They exclude note contents and quoted passages. A title and cover require separate choices per card session. The same choices apply to every slide. Check your preview before copying, saving or sharing. Exports remain wherever you save them.
 
 Cover colours and quote cards are generated on your device. Personal notes are excluded unless selected. On Android, sharing grants the selected app read access to the chosen PNG. The app schedules removal of the temporary file after an hour and removes old shares on startup. The receiving app may keep its own copy.
 

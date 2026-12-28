@@ -3,11 +3,13 @@
 pub mod bookmarks_repo;
 pub mod dicts_repo;
 pub mod exporter;
+mod journey;
 pub mod migrations;
 pub mod notes_repo;
 pub mod obsidian;
 pub mod ocr_repo;
 pub mod package_hdz;
+mod reading_activity;
 pub mod reading_memory;
 pub mod snapshot;
 pub mod space;
@@ -615,7 +617,7 @@ impl StorageEngine {
     pub fn get_reading_progress(&self, book_id: &str) -> YomiriResult<Option<ReadingProgress>> {
         let conn = self.lock_conn()?;
         conn.query_row(
-            "SELECT * FROM reading_progress WHERE book_id = ?1 AND deleted_at IS NULL",
+            "SELECT * FROM reading_state WHERE book_id = ?1 AND deleted_at IS NULL",
             params![book_id],
             map_progress_row,
         )
@@ -626,7 +628,7 @@ impl StorageEngine {
     pub fn list_all_progress(&self) -> YomiriResult<Vec<ReadingProgress>> {
         let conn = self.lock_conn()?;
         let mut stmt = conn
-            .prepare("SELECT * FROM reading_progress WHERE deleted_at IS NULL")
+            .prepare("SELECT * FROM reading_state WHERE deleted_at IS NULL")
             .map_err(|e| YomiriError::StorageError(e.to_string()))?;
         let rows = stmt
             .query_map([], map_progress_row)
@@ -637,47 +639,6 @@ impl StorageEngine {
             out.push(row.map_err(|e| YomiriError::StorageError(e.to_string()))?);
         }
         Ok(out)
-    }
-
-    pub fn save_reading_progress(&self, progress: &ReadingProgress) -> YomiriResult<()> {
-        let conn = self.lock_conn()?;
-        conn.execute(
-            r#"
-            INSERT INTO reading_progress (
-                book_id, user_id, cfi, xpath, chapter_index, chapter_href,
-                chapter_title, percentage, page, snippet_text, device_id, updated_at, deleted_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
-            ON CONFLICT(book_id) DO UPDATE SET
-                cfi = excluded.cfi,
-                xpath = excluded.xpath,
-                chapter_index = excluded.chapter_index,
-                chapter_href = excluded.chapter_href,
-                chapter_title = excluded.chapter_title,
-                percentage = excluded.percentage,
-                page = excluded.page,
-                snippet_text = excluded.snippet_text,
-                device_id = excluded.device_id,
-                updated_at = excluded.updated_at,
-                deleted_at = excluded.deleted_at
-            "#,
-            params![
-                progress.book_id,
-                progress.user_id,
-                progress.cfi,
-                progress.xpath,
-                progress.chapter_index,
-                progress.chapter_href,
-                progress.chapter_title,
-                progress.percentage,
-                progress.page,
-                progress.snippet_text,
-                progress.device_id,
-                progress.updated_at.to_rfc3339(),
-                progress.deleted_at.map(|d| d.to_rfc3339()),
-            ],
-        )
-        .map_err(|e| YomiriError::StorageError(e.to_string()))?;
-        Ok(())
     }
 
     pub fn get_settings(&self) -> YomiriResult<UserSettings> {
@@ -791,6 +752,11 @@ pub(crate) fn map_progress_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Read
     let updated_at_str: String = row.get("updated_at")?;
     let deleted_at_str: Option<String> = row.get("deleted_at")?;
     Ok(ReadingProgress {
+        cycle: if row.get::<_, Option<String>>("cycle_updated")?.is_some() {
+            Some(reading_activity::map_cycle(row)?)
+        } else {
+            None
+        },
         book_id: row.get("book_id")?,
         user_id: row.get("user_id")?,
         cfi: row.get("cfi")?,
@@ -873,6 +839,7 @@ mod tests {
         assert_eq!(shelf_books[0].id, book.id);
 
         let progress = ReadingProgress {
+            cycle: None,
             book_id: book.id.clone(),
             user_id: None,
             cfi: None,

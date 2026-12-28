@@ -1,15 +1,12 @@
-import { displayAuthor, countLabel, tr } from "../../lib/i18n";
-import { useEffect, useMemo, useState } from "react";
-import {
-  Activity,
-  Award,
-  BarChart3,
-  BookCheck,
-  Clock,
-  Flame,
-  Highlighter,
-  Target,
-} from "lucide-react";
+import { appLocale, countLabel, tr } from "../../lib/i18n";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Activity, BarChart3, ChevronRight } from "lucide-react";
+import { useYomiriStore, readingProgress } from "../../store/useYomiriStore";
+import { RecapPanel } from "./ReadingRecap";
+import { ReadingGoalsPanel } from "./ReadingGoalsPanel";
+import { JourneyCover } from "./JourneyCover";
+import { ReadingJourney, localDate } from "./ReadingJourney";
+import { flushReadingActivity } from "../../lib/readingTracker";
 import {
   formatDurationCompact,
   formatLocalYmd,
@@ -73,57 +70,84 @@ export function StatsDashboard({
   );
   const [customEnd, setCustomEnd] = useState<string>(() => formatLocalYmd());
   const [chartType, setChartType] = useState<"bar" | "area">("bar");
+  const [recap, setRecap] = useState(false);
   const [bookId, setBookId] = useState<string>("");
   const [stats, setStats] = useState<ReadingStatsSummary | null>(null);
-  const [loading, setLoading] = useState(true);
-
+  const journeyId = useYomiriStore((s) => s.journeyBookId);
+  const showJourney = useYomiriStore((s) => s.showJourney);
+  const journey = books.find((b) => b.id === journeyId);
+  const [today, setToday] = useState(() => formatLocalYmd());
+  const [ready, setReady] = useState(false);
+  const [retry, refresh] = useState(0);
+  const [failed, fail] = useState(false);
+  const [selected, select] = useState("");
+  const top = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    const startArg = rangeMode === "custom" ? customStart : null;
-    const endArg = rangeMode === "custom" ? customEnd : null;
-    void getReadingStats(
-      formatLocalYmd(),
+    if (journeyId && !journey) showJourney(null);
+  }, [journey, journeyId, showJourney]);
+  const custom = rangeMode === "custom";
+  const invalid =
+    custom &&
+    (!customStart ||
+      !customEnd ||
+      customStart > customEnd ||
+      customEnd > today ||
+      (Date.parse(customEnd) - Date.parse(customStart)) / 86400000 >= 1095);
+  useEffect(() => {
+    let live = true;
+    void Promise.allSettled([
+      flushReadingActivity(),
+      readingProgress.flushAll(),
+    ]).then(() => {
+      if (live) setReady(true);
+    });
+    const tick = window.setInterval(() => setToday(formatLocalYmd()), 30000);
+    return () => {
+      live = false;
+      clearInterval(tick);
+    };
+  }, []);
+  useEffect(() => {
+    top.current?.parentElement?.scrollTo(0, 0);
+  }, [journeyId]);
+  useEffect(() => {
+    if (!ready || invalid || journey) return;
+    let live = true;
+    setStats(null);
+    fail(false);
+    select("");
+    getReadingStats(
+      today,
       rangeDays,
       bookId || null,
-      startArg,
-      endArg,
+      custom ? customStart : null,
+      custom ? customEnd : null,
     )
       .then((res) => {
-        if (!cancelled) {
-          setStats(res);
-          setLoading(false);
-        }
+        if (live) setStats(res);
       })
       .catch(() => {
-        if (!cancelled) setLoading(false);
+        if (live) fail(true);
       });
     return () => {
-      cancelled = true;
+      live = false;
     };
-  }, [rangeMode, rangeDays, customStart, customEnd, bookId]);
+  }, [
+    ready,
+    journey,
+    invalid,
+    custom,
+    rangeDays,
+    customStart,
+    customEnd,
+    bookId,
+    today,
+    retry,
+  ]);
 
   const maxChartSecs = useMemo(() => {
     if (!stats || stats.chart_points.length === 0) return 60;
     return Math.max(60, ...stats.chart_points.map((p) => p.duration_seconds));
-  }, [stats]);
-
-  const goalPct = useMemo(() => {
-    if (!stats || dailyGoalMinutes <= 0) return 0;
-    return Math.min(
-      100,
-      Math.round((stats.today_seconds / (dailyGoalMinutes * 60)) * 100),
-    );
-  }, [stats, dailyGoalMinutes]);
-
-  // Group 364 heatmap days into 52 vertical week columns (7 rows each)
-  const heatmapWeeks = useMemo(() => {
-    if (!stats) return [];
-    const weeks: ReadingStatsSummary["heatmap"][] = [];
-    for (let i = 0; i < stats.heatmap.length; i += 7) {
-      weeks.push(stats.heatmap.slice(i, i + 7));
-    }
-    return weeks;
   }, [stats]);
 
   // Precompute Area chart coordinates & SVG path
@@ -152,23 +176,38 @@ export function StatsDashboard({
     return { pts, linePath, areaPath };
   }, [stats, maxChartSecs]);
 
+  if (journey && ready)
+    return (
+      <div ref={top}>
+        <ReadingJourney
+          key={journey.id}
+          book={journey}
+          today={today}
+          open={() => onOpenBook(journey.id)}
+          back={() => showJourney(null)}
+        />
+      </div>
+    );
+  const idle = books.find((b) => b.id === stats?.idle_book_id);
+  const delta = stats ? stats.total_seconds - stats.previous_seconds : 0;
   return (
-    <div className="mx-auto max-w-5xl space-y-5 pb-10">
-      {/* Header & Clean Filter Bar */}
+    <div ref={top} className="mx-auto max-w-5xl space-y-5 pb-10">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-xl font-semibold">{tr("Statistik Baca")}</h1>
+        <button
+          className="hr-pill-btn"
+          aria-expanded={recap}
+          onClick={() => setRecap(!recap)}
+        >
+          {tr("Rekap baca")}
+        </button>
+      </div>
+      {ready && recap && (
+        <RecapPanel today={today} books={books} bookId={bookId} />
+      )}
+      {ready && <ReadingGoalsPanel daily={dailyGoalMinutes} today={today} />}
       <div className="space-y-3.5">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h1 className="text-[20px] font-semibold md:text-xl">
-              {tr("Statistik Baca")}
-            </h1>
-            <p
-              className="mt-1 hidden text-sm md:block"
-              style={{ color: "var(--hr-text-muted)" }}
-            >
-              {tr("Pantau ritme, target harian, dan perjalanan membaca Anda.")}
-            </p>
-          </div>
-
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <select
             value={bookId}
             onChange={(e) => setBookId(e.target.value)}
@@ -182,11 +221,17 @@ export function StatsDashboard({
               </option>
             ))}
           </select>
+          {bookId && (
+            <button className="hr-pill-btn" onClick={() => showJourney(bookId)}>
+              {tr("Buka perjalanan baca")}
+              <ChevronRight size={15} />
+            </button>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div
-            className="hr-segment hr-stats-range flex-wrap"
+            className="hr-segment hr-segment-full hr-stats-range flex-wrap"
             style={{ backgroundColor: "var(--hr-surface)" }}
           >
             {RANGE_PRESETS.map((p) => {
@@ -220,6 +265,7 @@ export function StatsDashboard({
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <input
                 type="date"
+                aria-label={tr("Dari tanggal")}
                 value={customStart}
                 max={customEnd}
                 onChange={(e) => setCustomStart(e.target.value)}
@@ -228,6 +274,8 @@ export function StatsDashboard({
               <span style={{ color: "var(--hr-text-faint)" }}>–</span>
               <input
                 type="date"
+                aria-label={tr("Sampai tanggal")}
+                max={today}
                 value={customEnd}
                 min={customStart}
                 onChange={(e) => setCustomEnd(e.target.value)}
@@ -238,156 +286,163 @@ export function StatsDashboard({
         </div>
       </div>
 
-      {loading || !stats ? (
-        <div
-          className="py-16 text-center text-sm"
-          style={{ color: "var(--hr-text-muted)" }}
-        >
-          {tr("Memuat statistik membaca…")}
-        </div>
+      {stats && !invalid && stats.heatmap.length > 0 && (
+        <p className="text-xs tabular-nums text-[var(--hr-text-muted)]">
+          {localDate(stats.heatmap[0].date_ymd)} –{" "}
+          {localDate(stats.heatmap[stats.heatmap.length - 1].date_ymd)}
+        </p>
+      )}
+      {invalid ? (
+        <p role="alert">
+          {tr(
+            "Pilih rentang hingga 1.095 hari yang berakhir paling lambat hari ini.",
+          )}
+        </p>
+      ) : failed ? (
+        <button className="hr-btn" onClick={() => refresh(retry + 1)}>
+          {tr("Data belum bisa dimuat.")} {tr("Muat Ulang")}
+        </button>
+      ) : !stats ? (
+        <p role="status">{tr("Memuat statistik membaca…")}</p>
       ) : (
         <>
-          {/* 5 Balanced Summary Cards */}
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-            <div className="hr-card rounded-2xl p-4">
+          <dl className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+            {[
+              [
+                tr("Total Waktu Baca"),
+                formatDurationCompact(stats.total_seconds),
+                formatDurationCompact(stats.daily_average_seconds) +
+                  tr("/hari aktif"),
+              ],
+              [
+                tr("Sesi baca"),
+                stats.session_count,
+                tr("Rata-rata per sesi") +
+                  " · " +
+                  (stats.session_count
+                    ? formatDurationCompact(stats.session_average_seconds)
+                    : "—"),
+              ],
+              [
+                tr("Hari Beruntun"),
+                countLabel("hari", stats.current_streak_days),
+                tr("Rekor periode ini") + " · " + stats.longest_streak_days,
+              ],
+              [
+                tr("Buku Selesai"),
+                stats.books_finished,
+                stats.books_in_progress + " " + tr("sedang dibaca"),
+              ],
+              [
+                tr("Sorotan"),
+                stats.total_highlights,
+                countLabel("catatan", stats.total_notes) +
+                  " · " +
+                  countLabel("penanda", stats.total_bookmarks),
+              ],
+            ].map(([label, v, sub], i) => (
               <div
-                className="flex items-center justify-between text-xs"
-                style={{ color: "var(--hr-text-muted)" }}
+                key={label}
+                className={
+                  "hr-card rounded-2xl p-4 tabular-nums " +
+                  (i === 4 ? "col-span-2 md:col-span-1" : "")
+                }
               >
-                <span>{tr("Target Hari Ini")}</span>
-                <Target
-                  className="h-4 w-4"
-                  style={{ color: "var(--hr-text-muted)" }}
-                />
+                <dt className="text-xs text-[var(--hr-text-muted)]">{label}</dt>
+                <dd className="my-1 text-xl font-semibold">{v}</dd>
+                <dd className="text-xs text-[var(--hr-text-muted)]">{sub}</dd>
               </div>
-              <div className="mt-2.5 text-xl font-semibold tabular-nums">
-                {formatDurationCompact(stats.today_seconds)}
-              </div>
-              <div className="mt-2 flex items-center gap-2">
-                <div
-                  className="h-1.5 flex-1 overflow-hidden rounded-full"
-                  style={{ backgroundColor: "var(--hr-bg)" }}
+            ))}
+          </dl>
+          <div className="grid gap-4 lg:grid-cols-2">
+            <section className="hr-card space-y-2 rounded-2xl p-4 text-sm">
+              <h2 className="font-semibold">{tr("Pola membaca")}</h2>
+              <p
+                title={tr(
+                  "Waktu baca pada periode sebelumnya yang sama panjang",
+                )}
+              >
+                {tr("Periode sebelumnya")} ·{" "}
+                {formatDurationCompact(stats.previous_seconds)}{" "}
+                {stats.previous_seconds > 0 && (
+                  <strong className="tabular-nums">
+                    ({delta > 0 ? "+" : ""}
+                    {Math.round((delta / stats.previous_seconds) * 100)}%)
+                  </strong>
+                )}
+              </p>
+              {stats.peak_hour !== null && (
+                <p>
+                  {tr(
+                    "Anda paling lama membaca saat mulai sekitar pukul {0}.",
+                    String(stats.peak_hour).padStart(2, "0") + ":00",
+                  )}
+                </p>
+              )}
+              {stats.peak_weekday !== null && (
+                <p>
+                  {tr(
+                    "Hari paling aktif adalah {0}.",
+                    new Date(
+                      2026,
+                      0,
+                      5 + stats.peak_weekday,
+                    ).toLocaleDateString(appLocale, { weekday: "long" }),
+                  )}
+                </p>
+              )}
+              {stats.peak_hour === null && stats.peak_weekday === null && (
+                <p>
+                  {tr(
+                    "Pola akan muncul setelah ada cukup sesi di beberapa hari.",
+                  )}
+                </p>
+              )}
+              {idle && (!custom || customEnd === today) && (
+                <button
+                  className="text-left underline underline-offset-4"
+                  onClick={() => showJourney(idle.id)}
                 >
-                  <div
-                    className="h-full rounded-full transition-all"
-                    style={{
-                      width: `${goalPct}%`,
-                      backgroundColor:
-                        goalPct >= 100 ? "var(--hr-green)" : "var(--hr-text)",
-                    }}
-                  />
+                  {tr(
+                    "{0} belum dibaca lagi selama {1} hari.",
+                    idle.title,
+                    stats.idle_days,
+                  )}
+                </button>
+              )}
+              <p className="text-xs text-[var(--hr-text-muted)]">
+                {tr(
+                  "Durasi lama tetap dihitung. Rata-rata sesi dan jam mulai memakai sesi yang tercatat lengkap.",
+                )}
+              </p>
+            </section>
+            <section className="hr-card space-y-3 rounded-2xl p-4 text-sm">
+              <h2 className="font-semibold">{tr("Waktu per format")}</h2>
+              {Object.entries(stats.formats).map(([fmt, value]) => (
+                <div key={fmt} className="flex items-center gap-2 tabular-nums">
+                  <span className="w-14">{fmt.toUpperCase()}</span>
+                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[var(--hr-selected)]">
+                    <div
+                      className="h-full rounded-full bg-[var(--hr-accent)]"
+                      style={{
+                        width: (value / stats.total_seconds) * 100 + "%",
+                      }}
+                    />
+                  </div>
+                  {formatDurationCompact(value)}
                 </div>
-                <span
-                  className="text-[11px] font-medium tabular-nums"
-                  style={{ color: "var(--hr-text-muted)" }}
-                >
-                  {goalPct}%
+              ))}
+              <div className="flex flex-wrap gap-3 text-xs text-[var(--hr-text-muted)]">
+                <span>
+                  {tr("Mendengarkan")} ·{" "}
+                  {formatDurationCompact(stats.listening_seconds)}
+                </span>
+                <span>
+                  {tr("Belajar")} · {formatDurationCompact(stats.study_seconds)}
                 </span>
               </div>
-              <div
-                className="mt-1 text-[10.5px] tabular-nums"
-                style={{ color: "var(--hr-text-faint)" }}
-              >
-                {tr("Target")} {dailyGoalMinutes} {tr("mnt/hari")}
-              </div>
-            </div>
-
-            <div className="hr-card rounded-2xl p-4">
-              <div
-                className="flex items-center justify-between text-xs"
-                style={{ color: "var(--hr-text-muted)" }}
-              >
-                <span>{tr("Total Waktu Baca")}</span>
-                <Clock
-                  className="h-4 w-4"
-                  style={{ color: "var(--hr-green)" }}
-                />
-              </div>
-              <div className="mt-2.5 text-xl font-semibold tabular-nums">
-                {formatDurationCompact(stats.total_seconds)}
-              </div>
-              <div
-                className="mt-1.5 text-[11px] tabular-nums"
-                style={{ color: "var(--hr-text-faint)" }}
-              >
-                {tr("Rata-rata")}{" "}
-                {formatDurationCompact(stats.daily_average_seconds)}
-                {tr("/hari aktif")}
-              </div>
-            </div>
-
-            <div className="hr-card rounded-2xl p-4">
-              <div
-                className="flex items-center justify-between text-xs"
-                style={{ color: "var(--hr-text-muted)" }}
-              >
-                <span>{tr("Buku Selesai")}</span>
-                <BookCheck
-                  className="h-4 w-4"
-                  style={{ color: "var(--hr-amber)" }}
-                />
-              </div>
-              <div className="mt-2.5 text-xl font-semibold tabular-nums">
-                {stats.books_finished}
-                <span
-                  className="ml-1 text-xs font-normal"
-                  style={{ color: "var(--hr-text-faint)" }}
-                >
-                  / {stats.books_total}
-                </span>
-              </div>
-              <div
-                className="mt-1.5 text-[11px] tabular-nums"
-                style={{ color: "var(--hr-text-faint)" }}
-              >
-                {stats.books_in_progress} {tr("sedang dibaca")}
-              </div>
-            </div>
-
-            <div className="hr-card rounded-2xl p-4">
-              <div
-                className="flex items-center justify-between text-xs"
-                style={{ color: "var(--hr-text-muted)" }}
-              >
-                <span>{tr("Hari Beruntun")}</span>
-                <Flame className="h-4 w-4" style={{ color: "var(--hr-red)" }} />
-              </div>
-              <div className="mt-2.5 text-xl font-semibold tabular-nums">
-                {countLabel("hari", stats.current_streak_days)}
-              </div>
-              <div
-                className="mt-1.5 text-[11px] tabular-nums"
-                style={{ color: "var(--hr-text-faint)" }}
-              >
-                {tr("Rekor terpanjang:")}{" "}
-                {countLabel("hari", stats.longest_streak_days)}
-              </div>
-            </div>
-
-            <div className="hr-card rounded-2xl p-4">
-              <div
-                className="flex items-center justify-between text-xs"
-                style={{ color: "var(--hr-text-muted)" }}
-              >
-                <span>{tr("Catatan & Sorotan")}</span>
-                <Highlighter
-                  className="h-4 w-4"
-                  style={{ color: "var(--hr-purple)" }}
-                />
-              </div>
-              <div className="mt-2.5 text-xl font-semibold tabular-nums">
-                {stats.total_notes + stats.total_highlights}
-              </div>
-              <div
-                className="mt-1.5 text-[11px] tabular-nums"
-                style={{ color: "var(--hr-text-faint)" }}
-              >
-                {countLabel("catatan", stats.total_notes)} •{" "}
-                {countLabel("penanda", stats.total_bookmarks)}
-              </div>
-            </div>
+            </section>
           </div>
-
           {/* Reading Trend Chart */}
           <div className="hr-card rounded-2xl p-5">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -428,14 +483,11 @@ export function StatsDashboard({
                 className="text-xs tabular-nums"
                 style={{ color: "var(--hr-text-muted)" }}
               >
-                {tr("7 hari terakhir:")}{" "}
-                <strong>
-                  {formatDurationCompact(stats.last_7_days_seconds)}
-                </strong>
+                {tr("Buku yang dibaca")} <strong>{stats.books_total}</strong>
               </span>
             </div>
 
-            {stats.chart_points.length === 0 ? (
+            {stats.total_seconds === 0 ? (
               <div
                 className="hr-card-inset rounded-xl py-10 text-center text-xs"
                 style={{ color: "var(--hr-text-faint)" }}
@@ -584,137 +636,163 @@ export function StatsDashboard({
             )}
           </div>
 
-          {/* 52-Week Activity Calendar + Subtle Intensity Legend */}
-          <div className="hr-card rounded-2xl p-5">
-            <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
-              <span className="text-sm font-semibold">
-                {tr("Kalender Membaca (1 Tahun Terakhir)")}
-              </span>
-              <span
-                className="text-xs tabular-nums"
-                style={{ color: "var(--hr-text-muted)" }}
-              >
-                {countLabel("hari aktif", stats.active_days)}
-              </span>
-            </div>
-
-            <div className="flex gap-1 overflow-x-auto pb-1">
-              {heatmapWeeks.map((week, wi) => (
-                <div key={wi} className="flex flex-col gap-1">
-                  {week.map((day) => {
-                    const booksSuffix =
-                      day.books_read && day.books_read.length > 0
-                        ? tr("\nBuku: {0}", day.books_read.join(", "))
-                        : "";
-                    return (
-                      <div
-                        key={day.date_ymd}
-                        title={`${day.date_ymd}: ${formatDurationCompact(day.duration_seconds)}${booksSuffix}`}
-                        className="h-2.5 w-2.5 rounded-[3px]"
-                        style={{
-                          backgroundColor:
-                            HEATMAP_COLORS[Math.min(4, Math.max(0, day.level))],
-                        }}
-                      />
-                    );
-                  })}
+          <Calendar stats={stats} selected={selected} select={select} />
+          <section className="hr-card space-y-3 rounded-2xl p-4 text-sm">
+            <h2 className="font-semibold">{tr("Buku Paling Lama Dibaca")}</h2>
+            {stats.top_books.map((item) => {
+              const book = books.find((b) => b.id === item.book_id);
+              return (
+                <div key={item.book_id} className="flex items-center gap-2">
+                  <button
+                    className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                    onClick={() => showJourney(item.book_id)}
+                    disabled={!book}
+                  >
+                    {book && (
+                      <div className="w-10 shrink-0">
+                        <JourneyCover book={book} />
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-medium">{item.title}</p>
+                      <p className="my-1 truncate text-xs text-[var(--hr-text-muted)]">
+                        {formatDurationCompact(item.total_seconds)} ·{" "}
+                        {tr("Perjalanan baca")}
+                      </p>
+                      <div className="h-1 rounded-full bg-[var(--hr-selected)]">
+                        <div
+                          className="h-full rounded-full bg-[var(--hr-accent)]"
+                          style={{
+                            width:
+                              (item.total_seconds /
+                                stats.top_books[0].total_seconds) *
+                                100 +
+                              "%",
+                          }}
+                        />
+                      </div>
+                    </div>
+                    <ChevronRight size={15} />
+                  </button>
+                  <button
+                    className="hr-pill-btn"
+                    onClick={() => onOpenBook(item.book_id)}
+                  >
+                    {tr("Buka")}
+                  </button>
                 </div>
-              ))}
-            </div>
-
-            <div
-              className="mt-2.5 flex items-center justify-end gap-1.5 text-[10.5px]"
-              style={{ color: "var(--hr-text-faint)" }}
-            >
-              <span>{tr("Sedikit")}</span>
-              {HEATMAP_COLORS.map((color, idx) => (
-                <span
-                  key={idx}
-                  className="h-2.5 w-2.5 rounded-[3px]"
-                  style={{ backgroundColor: color }}
-                />
-              ))}
-              <span>{tr("Banyak")}</span>
-            </div>
-          </div>
-
-          {/* Top Books Leaderboard */}
-          <div className="hr-card rounded-2xl p-5">
-            <div className="mb-3.5 flex items-center gap-2 text-sm font-semibold">
-              <Award className="h-4 w-4" style={{ color: "var(--hr-amber)" }} />
-              <span>{tr("Buku Paling Lama Dibaca")}</span>
-            </div>
-
-            {stats.top_books.length === 0 ? (
-              <div
-                className="hr-card-inset rounded-xl p-4 text-xs"
-                style={{ color: "var(--hr-text-faint)" }}
-              >
+              );
+            })}
+            {!stats.top_books.length && (
+              <p>
                 {tr(
                   "Mulai membaca buku untuk melihat peringkat waktu baca Anda.",
                 )}
-              </div>
-            ) : (
-              <div className="space-y-1.5">
-                {stats.top_books.map((item, idx) => (
-                  <button
-                    key={item.book_id}
-                    type="button"
-                    onClick={() => onOpenBook(item.book_id)}
-                    className="hr-card-inset flex w-full items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-left text-xs transition-colors hover:bg-[var(--hr-hover)]"
-                  >
-                    <div className="flex min-w-0 flex-1 items-center gap-3">
-                      <span
-                        className="w-6 shrink-0 text-center text-xs font-semibold tabular-nums"
-                        style={{ color: "var(--hr-text-muted)" }}
-                      >
-                        #{idx + 1}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-[13px] font-medium">
-                          {item.title}
-                        </div>
-                        <div className="mt-1 flex items-center gap-2.5">
-                          <span
-                            className="truncate text-[11px]"
-                            style={{ color: "var(--hr-text-faint)" }}
-                          >
-                            {displayAuthor(item.author)}
-                          </span>
-                          <div
-                            className="hidden h-1 w-20 overflow-hidden rounded-full sm:block"
-                            style={{ backgroundColor: "var(--hr-surface)" }}
-                          >
-                            <div
-                              className="h-full rounded-full"
-                              style={{
-                                width: `${Math.min(100, Math.max(0, item.percentage))}%`,
-                                backgroundColor: "var(--hr-text-muted)",
-                              }}
-                            />
-                          </div>
-                          <span
-                            className="shrink-0 text-[11px] tabular-nums"
-                            style={{ color: "var(--hr-text-faint)" }}
-                          >
-                            {item.percentage.toFixed(0)}%
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                    <span
-                      className="shrink-0 text-xs font-medium tabular-nums"
-                      style={{ color: "var(--hr-text-muted)" }}
-                    >
-                      {formatDurationCompact(item.total_seconds)}
-                    </span>
-                  </button>
-                ))}
-              </div>
+              </p>
             )}
-          </div>
+          </section>
         </>
       )}
     </div>
+  );
+}
+
+function Calendar({
+  stats,
+  selected,
+  select,
+}: {
+  stats: ReadingStatsSummary;
+  selected: string;
+  select: (day: string) => void;
+}) {
+  const days = stats.heatmap;
+  const locale = appLocale;
+  // Reuse a formatter for up to three years of buttons. Selecting a day
+  // changes its details without formatting every date in the grid again.
+  const dayLabels = useMemo(() => {
+    const formatter = new Intl.DateTimeFormat(locale, { dateStyle: "medium" });
+    return days.map(
+      (d) =>
+        formatter.format(new Date(d.date_ymd + "T12:00:00")) +
+        " · " +
+        formatDurationCompact(d.duration_seconds),
+    );
+  }, [days, locale]);
+  const current =
+    days.find((d) => d.date_ymd === selected) ??
+    [...days].reverse().find((d) => d.duration_seconds > 0) ??
+    days[days.length - 1];
+  const offset = days.length
+    ? (new Date(days[0].date_ymd + "T12:00:00").getDay() + 6) % 7
+    : 0;
+  const scroll = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = scroll.current;
+    if (el) el.scrollLeft = el.scrollWidth;
+  }, [days]);
+  return (
+    <section className="hr-card space-y-3 rounded-2xl p-4 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold">{tr("Kalender membaca")}</h2>
+        {countLabel("hari aktif", stats.active_days)}
+      </div>
+      <div ref={scroll} className="overflow-x-auto p-1">
+        <div className="grid w-max grid-flow-col grid-rows-7 gap-1">
+          {Array.from({ length: 7 }, (_, i) => (
+            <span
+              className="flex items-center pr-2 text-[var(--hr-text-muted)]"
+              key={i}
+            >
+              {new Date(2026, 0, 5 + i).toLocaleDateString(appLocale, {
+                weekday: "short",
+              })}
+            </span>
+          ))}
+          {Array.from({ length: offset }, (_, i) => (
+            <span key={i + 7} />
+          ))}
+          {days.map((d, index) => (
+            <button
+              key={d.date_ymd}
+              aria-pressed={current === d}
+              title={dayLabels[index]}
+              aria-label={dayLabels[index]}
+              onClick={() => select(d.date_ymd)}
+              className="h-7 w-7 rounded-md tabular-nums aria-pressed:outline aria-pressed:outline-offset-1 aria-pressed:outline-[var(--hr-accent)]"
+              style={{
+                background: HEATMAP_COLORS[d.level],
+                color: d.level >= 3 ? "var(--hr-accent-fg)" : "var(--hr-text)",
+              }}
+            >
+              {Number(d.date_ymd.slice(-2))}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-1">
+        {tr("Sedikit")}
+        {HEATMAP_COLORS.map((c) => (
+          <span
+            className="size-3 rounded-sm"
+            key={c}
+            style={{ background: c }}
+          />
+        ))}
+        {tr("Banyak")}
+      </div>
+      {current && (
+        <div aria-live="polite">
+          <strong>
+            {localDate(current.date_ymd)} ·{" "}
+            {formatDurationCompact(current.duration_seconds)}
+          </strong>
+          <p className="mt-1 break-words text-[var(--hr-text-muted)]">
+            {current.books_read.join(" · ") ||
+              tr("Pilih hari untuk melihat buku yang dibaca.")}
+          </p>
+        </div>
+      )}
+    </section>
   );
 }

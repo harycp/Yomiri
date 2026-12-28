@@ -150,6 +150,10 @@ impl StorageEngine {
         let vocab_words = self.list_vocab_words_for_book(book_id)?;
         let progress = self.get_reading_progress(book_id)?;
         let sessions = self.list_reading_sessions_for_book(book_id)?;
+        let (events, cycles) = {
+            let conn = self.lock_conn()?;
+            crate::reading_activity::export_activity(&conn, Some(book_id), None)?
+        };
         let style_override = self.get_book_style_override(book_id)?;
 
         let manifest = HdzManifest {
@@ -174,6 +178,8 @@ impl StorageEngine {
             write_zip_json(&mut zip, "progress.json", p, options)?;
         }
         write_zip_json(&mut zip, "sessions.json", &sessions, options)?;
+        write_zip_json(&mut zip, "activities.json", &events, options)?;
+        write_zip_json(&mut zip, "cycles.json", &cycles, options)?;
         if let Some(ref s) = style_override {
             write_zip_json(&mut zip, "style_override.json", s, options)?;
         }
@@ -261,6 +267,10 @@ impl StorageEngine {
             read_zip_json_optional(&mut archive, "vocab.json")?.unwrap_or_default();
         let progress: Option<ReadingProgress> =
             read_zip_json_optional(&mut archive, "progress.json")?;
+        let events: Vec<yomiri_models::ReadingActivity> =
+            read_zip_json_optional(&mut archive, "activities.json")?.unwrap_or_default();
+        let cycles: Vec<yomiri_models::ReadingCycle> =
+            read_zip_json_optional(&mut archive, "cycles.json")?.unwrap_or_default();
         let sessions: Vec<ReadingSession> =
             read_zip_json_optional(&mut archive, "sessions.json")?.unwrap_or_default();
         let style_override: Option<BookStyleOverride> =
@@ -650,42 +660,16 @@ impl StorageEngine {
                     .map_err(|e| YomiriError::StorageError(e.to_string()))?;
                 if has_prog.is_none() {
                     prog.book_id = target_book_id.clone();
-                    tx.execute(
-                        r#"
-                        INSERT INTO reading_progress (
-                            book_id, user_id, cfi, xpath, chapter_index, chapter_href,
-                            chapter_title, percentage, page, snippet_text, device_id, updated_at, deleted_at
-                        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, NULL)
-                        ON CONFLICT(book_id) DO UPDATE SET
-                            cfi = excluded.cfi,
-                            xpath = excluded.xpath,
-                            chapter_index = excluded.chapter_index,
-                            chapter_href = excluded.chapter_href,
-                            chapter_title = excluded.chapter_title,
-                            percentage = excluded.percentage,
-                            page = excluded.page,
-                            snippet_text = excluded.snippet_text,
-                            device_id = excluded.device_id,
-                            updated_at = excluded.updated_at,
-                            deleted_at = NULL
-                        "#,
-                        params![
-                            prog.book_id,
-                            prog.user_id,
-                            prog.cfi,
-                            prog.xpath,
-                            prog.chapter_index,
-                            prog.chapter_href,
-                            prog.chapter_title,
-                            prog.percentage,
-                            prog.page,
-                            prog.snippet_text,
-                            prog.device_id,
-                            prog.updated_at.to_rfc3339(),
-                        ],
-                    )
-                    .map_err(|e| YomiriError::StorageError(e.to_string()))?;
+                    crate::reading_activity::import_position(&tx, &prog)?;
                 }
+            }
+            for mut event in events {
+                event.book_id.clone_from(&target_book_id);
+                crate::reading_activity::merge_activity(&tx, &event)?;
+            }
+            for mut cycle in cycles {
+                cycle.book_id.clone_from(&target_book_id);
+                crate::reading_activity::merge_cycle(&tx, &cycle)?;
             }
 
             // Reading sessions (idempotent MAX duration clamped to 86,400s/day)
@@ -894,6 +878,10 @@ mod tests {
             })
             .unwrap();
 
+        storage1.mark_book_status(&book.id, "finished").unwrap();
+        storage1
+            .record_reading_activity(crate::reading_activity::sample_activity(&book.id))
+            .unwrap();
         let hdz_path = dir1.path().join("buku.hdz");
         storage1.export_book_hdz(&book.id, &hdz_path).unwrap();
 
@@ -944,5 +932,13 @@ mod tests {
         assert_eq!(merge_report.imported_bookmarks, 0);
         assert_eq!(merge_report.imported_vocab, 0);
         assert_eq!(merge_report.skipped_duplicates, 3);
+        let stats = storage2.get_reading_stats("2026-12-28", 7, None).unwrap();
+        assert_eq!(stats.today_seconds, 30);
+
+        // Completion uses the real local date. Fixture activity uses a fixed historical day.
+        let completed = storage2
+            .get_reading_stats(&chrono::Local::now().date_naive().to_string(), 7, None)
+            .unwrap();
+        assert_eq!(completed.books_finished, 1);
     }
 }

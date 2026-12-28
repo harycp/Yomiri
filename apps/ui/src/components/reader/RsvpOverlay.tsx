@@ -6,6 +6,7 @@ import type { RsvpToken } from "../../lib/readingAids";
 interface RsvpOverlayProps {
   tokens: RsvpToken[];
   initialWpm: number;
+  onPlayingChange: (playing: boolean) => void;
   onChangeWpm: (wpm: number) => void;
   onClose: (finalBlockIndex: number | null) => void;
 }
@@ -13,11 +14,16 @@ interface RsvpOverlayProps {
 export function RsvpOverlay({
   tokens,
   initialWpm,
+  onPlayingChange,
   onChangeWpm,
   onClose,
 }: RsvpOverlayProps) {
   const [index, setIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
+  useEffect(() => {
+    onPlayingChange(playing);
+  }, [playing, onPlayingChange]);
+  useEffect(() => () => onPlayingChange(false), [onPlayingChange]);
   const [wpm, setWpm] = useState(
     Math.max(100, Math.min(1200, initialWpm || 320)),
   );

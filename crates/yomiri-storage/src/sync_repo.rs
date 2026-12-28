@@ -195,6 +195,8 @@ impl StorageEngine {
             ..Default::default()
         };
 
+        (bundle.reading_activities, bundle.reading_cycles) =
+            crate::reading_activity::export_activity(&conn, None, since)?;
         // 1. Books
         {
             let mut stmt = conn
@@ -317,7 +319,7 @@ impl StorageEngine {
         // 6. Reading Progress
         {
             let mut stmt = conn
-                .prepare("SELECT * FROM reading_progress")
+                .prepare("SELECT * FROM reading_state")
                 .map_err(|e| YomiriError::StorageError(e.to_string()))?;
             let rows = stmt
                 .query_map([], map_progress_row)
@@ -793,6 +795,18 @@ impl StorageEngine {
             applied += 1;
         }
 
+        for cycle in &bundle.reading_cycles {
+            if row_exists(&tx, "books", "id", &cycle.book_id)? {
+                crate::reading_activity::merge_cycle(&tx, cycle)?;
+                applied += 1;
+            }
+        }
+        for event in &bundle.reading_activities {
+            if row_exists(&tx, "books", "id", &event.book_id)? {
+                crate::reading_activity::merge_activity(&tx, event)?;
+                applied += 1;
+            }
+        }
         // 6. Reading Progress
         for prog in &bundle.reading_progress {
             if !row_exists(&tx, "books", "id", &prog.book_id)? {
@@ -806,43 +820,7 @@ impl StorageEngine {
             if !should_write {
                 continue;
             }
-            tx.execute(
-                r#"
-                INSERT INTO reading_progress (
-                    book_id, user_id, cfi, xpath, chapter_index, chapter_href,
-                    chapter_title, percentage, page, snippet_text, device_id, updated_at, deleted_at
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
-                ON CONFLICT(book_id) DO UPDATE SET
-                    user_id = COALESCE(excluded.user_id, reading_progress.user_id),
-                    cfi = excluded.cfi,
-                    xpath = excluded.xpath,
-                    chapter_index = excluded.chapter_index,
-                    chapter_href = excluded.chapter_href,
-                    chapter_title = excluded.chapter_title,
-                    percentage = excluded.percentage,
-                    page = excluded.page,
-                    snippet_text = excluded.snippet_text,
-                    device_id = excluded.device_id,
-                    updated_at = excluded.updated_at,
-                    deleted_at = excluded.deleted_at
-                "#,
-                params![
-                    prog.book_id,
-                    prog.user_id,
-                    prog.cfi,
-                    prog.xpath,
-                    prog.chapter_index,
-                    prog.chapter_href,
-                    prog.chapter_title,
-                    prog.percentage,
-                    prog.page,
-                    prog.snippet_text,
-                    prog.device_id,
-                    prog.updated_at.to_rfc3339(),
-                    prog.deleted_at.map(|d| d.to_rfc3339()),
-                ],
-            )
-            .map_err(|e| YomiriError::StorageError(e.to_string()))?;
+            crate::reading_activity::import_position(&tx, prog)?;
             applied += 1;
         }
 

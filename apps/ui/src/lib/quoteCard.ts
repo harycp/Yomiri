@@ -1,3 +1,18 @@
+export interface RecapSlide {
+  label: string;
+  value: string;
+  details: [label: string, value: string][];
+  bars?: number[];
+  milestone?: boolean;
+}
+
+export interface ReadingRecap {
+  heading: string;
+  period: string;
+  slides: [RecapSlide, ...RecapSlide[]];
+  featured?: {title: string; subtitle: string; coverUrl?: string};
+}
+
 export interface QuoteCardData {
   quote: string;
   noteContent?: string;
@@ -186,7 +201,30 @@ export function layoutQuote(format: CardFormat, quote: string, note: string, mea
 
 type Layout = ReturnType<typeof layoutQuote>;
 
+// Only pass the selected, public footer into the renderer. The private
+// library record, note contents and file names never enter the artwork.
+export function recapFooter(recap: ReadingRecap, includeBook: boolean): QuoteCardData {
+  const book = includeBook ? recap.featured : undefined;
+  return {
+    quote: "",
+    chapterTitle: recap.heading,
+    bookTitle: book?.title ?? recap.period,
+    bookAuthor: book ? [book.subtitle, recap.period].filter(Boolean).join(" · ") : "",
+    coverUrl: book?.coverUrl,
+  };
+}
+
+export function layoutRecap(format: CardFormat, recap: ReadingRecap, measure: Measure, template: Template) {
+  const layout = layoutQuote(format === "auto" ? "4:5" : format, "", "", measure, template);
+  layout.slides = recap.slides.map(s => ({
+    quote: [s.label, s.value, ...s.details.map(([key,value]) => key + " " + value)],
+    note: [],
+  }));
+  return layout;
+}
+
 interface Artwork {
+  recapSlide?: RecapSlide;
   data: QuoteCardData;
   palette: Palette;
   colours?: Colours;
@@ -201,7 +239,7 @@ interface Artwork {
 // A single self-contained SVG is used for the preview, SVG export and PNG raster.
 export function renderQuote(
   layout: Layout,
-  { data, palette, showProgress, cover, stamp, index, colours, phrase = "", emphasis = "marker" }: Artwork,
+  { data, palette, showProgress, cover, stamp, index, colours, recapSlide, phrase = "", emphasis = "marker" }: Artwork,
   measure: Measure,
 ) {
   const { w, h, x, top, bottom, template, inset, bodyTop, bodyBottom, size, leading, slides } = layout;
@@ -246,55 +284,103 @@ export function renderQuote(
   const chapter = fitLabel(data.chapterTitle ?? "", chapterWidth, labelFont, measure);
   text([chapter, percent].filter(Boolean).join("  ·  "), w - x, top + 52, labelFont, muted, true);
 
-  const gap = slide.note.length && slide.quote.length ? 36 : 0;
-  const content = (slide.quote.length ? 108 + slide.quote.length * leading : 0)
-    + gap + slide.note.length * 46;
-  let y = Math.round((bodyTop + bodyBottom - content) / 2);
-  if (slide.quote.length) {
-    if (template === "Minimal") {
-      svg.push(`<path d="M${w/2-36} ${y+48}h72" stroke="${accent}" stroke-width="4"/>`);
+  if (recapSlide) {
+    const { label, value, details, bars, milestone } = recapSlide;
+    const width = layout.width;
+    const mid = bodyLeft + width / 2;
+    const height = bodyBottom - bodyTop;
+    const cy = bodyTop + height * .46;
+    const centered = center || milestone;
+    const draw = (line: string, y: number, font: string, color: string) => {
+      const fitted = fitLabel(line, width - 8, font, measure);
+      text(fitted, centered ? mid - measure(font,fitted)/2 : bodyLeft, y, font, color);
+    };
+    const headline = (size: number) => `${signature ? "italic" : "400"} ${size}px ${serif}`;
+    let size = Math.min(200, Math.floor(height * .29));
+    while (size > 56 && measure(headline(size), value) > width - 8) size -= 4;
+    if (milestone) {
+      // A double-ring seal, inset from the caption and the detail row.
+      const radius = Math.min(height * .32, width * .37);
+      svg.push(`<g transform="translate(${mid} ${cy-16})" fill="none" stroke="${accent}" opacity=".34">`,
+        `<circle r="${radius}" stroke-width="3"/><circle r="${radius-12}" stroke-width="6" stroke-dasharray="2 10"/>`,
+        `<path d="M-11 ${-radius*.56}h22m-11 -11v22" stroke-width="4"/></g>`);
+      while (size > 48 && measure(headline(size), value) > radius * 1.68) size -= 4;
+      draw(value, cy + size*.25 - 16, headline(size), ink);
+      draw(label, cy + radius*.54 - 16, `600 32px ${sans}`, accent);
     } else {
-      text("“", center ? w/2 - measure(`700 172px ${serif}`, "“")/2 : bodyLeft - 6, y + 126, `700 172px ${serif}`, accent);
+      draw(label, bodyTop + height*.15, `500 42px ${sans}`, accent);
+      draw(value, bodyTop + height*.48, headline(size), ink);
+      if (bars?.length) {
+        const max = Math.max(1,...bars);
+        const step = width / bars.length;
+        const bar = Math.min(42,step*.68);
+        bars.forEach((n,i) => {
+          const h = 4 + n / max * height*.13;
+          svg.push(`<rect x="${bodyLeft+(i+.5)*step-bar/2}" y="${bodyTop+height*.695-h}" width="${bar}" height="${h}" rx="${Math.min(4,bar/2)}" fill="${accent}" opacity="${n ? .88 : .25}"/>`);
+        });
+      }
     }
-    y += 108;
-    const compact = (v: string) => v.replace(/\s+/g,"");
-    const needle = compact(phrase);
-    const joined = slides.map(s => compact(s.quote.join(""))).join("");
-    const start = needle ? joined.indexOf(needle) : -1;
-    let offset = slides.slice(0,index).reduce((n,s) => n + compact(s.quote.join("")).length, 0);
-    for (const line of slide.quote) {
-      const font = signature ? `italic ${size}px ${serif}` : quoteFont(size);
-      const end = start + needle.length;
-      const left = center ? (w - measure(font, line))/2 : bodyLeft;
-      let a = -1, b = 0;
-      for (const { segment, index: pos } of graphemes.segment(line)) {
-        if (!segment.trim()) continue;
-        if (start >= 0 && offset >= start && offset < end) {
-          if (a < 0) a = pos;
-          b = pos + segment.length;
+    details.forEach(([title,number],i) => {
+      const cell = width / details.length;
+      const start = bodyLeft + i*cell;
+      const item = (v: string,y: number,font: string,color: string) => {
+        const fitted = fitLabel(v, cell - 14, font, measure);
+        text(fitted, centered ? start + (cell - measure(font,fitted))/2 : start,y,font,color);
+      };
+      item(number, bodyBottom - 62, `600 42px ${sans}`,ink);
+      item(title, bodyBottom - 14,labelFont,muted);
+    });
+  } else {
+    const gap = slide.note.length && slide.quote.length ? 36 : 0;
+    const content = (slide.quote.length ? 108 + slide.quote.length * leading : 0)
+      + gap + slide.note.length * 46;
+    let y = Math.round((bodyTop + bodyBottom - content) / 2);
+    if (slide.quote.length) {
+      if (template === "Minimal") {
+        svg.push(`<path d="M${w/2-36} ${y+48}h72" stroke="${accent}" stroke-width="4"/>`);
+      } else {
+        text("“", center ? w/2 - measure(`700 172px ${serif}`, "“")/2 : bodyLeft - 6, y + 126, `700 172px ${serif}`, accent);
+      }
+      y += 108;
+      const compact = (v: string) => v.replace(/\s+/g,"");
+      const needle = compact(phrase);
+      const joined = slides.map(s => compact(s.quote.join(""))).join("");
+      const start = needle ? joined.indexOf(needle) : -1;
+      let offset = slides.slice(0,index).reduce((n,s) => n + compact(s.quote.join("")).length, 0);
+      for (const line of slide.quote) {
+        const font = signature ? `italic ${size}px ${serif}` : quoteFont(size);
+        const end = start + needle.length;
+        const left = center ? (w - measure(font, line))/2 : bodyLeft;
+        let a = -1, b = 0;
+        for (const { segment, index: pos } of graphemes.segment(line)) {
+          if (!segment.trim()) continue;
+          if (start >= 0 && offset >= start && offset < end) {
+            if (a < 0) a = pos;
+            b = pos + segment.length;
+          }
+          offset += segment.length;
         }
-        offset += segment.length;
+        if (a < 0) text(line, left, y + size, font, ink);
+        else {
+          const before = line.slice(0,a), hit = line.slice(a,b), after = line.slice(b);
+          const attr = emphasis === "marker" ? "" : emphasis === "underline" ? 'text-decoration="underline"' :
+            emphasis === "bold" ? 'font-weight="700"' : 'font-style="italic"';
+          if (emphasis === "marker") svg.push(`<rect x="${left + measure(font,before)}" y="${y+size*.32}" width="${measure(font,hit)}" height="${size*.82}" rx="3" fill="${accent}" opacity=".24"/>`);
+          svg.push(`<text x="${left}" y="${y+size}" fill="${ink}" style="font:${font}">${escapeXml(before)}${before.endsWith(" ") ? " " : ""}<tspan ${attr}>${escapeXml(hit)}</tspan>${after.startsWith(" ") ? " " : ""}${escapeXml(after)}</text>`);
+        }
+        y += leading;
       }
-      if (a < 0) text(line, left, y + size, font, ink);
-      else {
-        const before = line.slice(0,a), hit = line.slice(a,b), after = line.slice(b);
-        const attr = emphasis === "marker" ? "" : emphasis === "underline" ? 'text-decoration="underline"' :
-          emphasis === "bold" ? 'font-weight="700"' : 'font-style="italic"';
-        if (emphasis === "marker") svg.push(`<rect x="${left + measure(font,before)}" y="${y+size*.32}" width="${measure(font,hit)}" height="${size*.82}" rx="3" fill="${accent}" opacity=".24"/>`);
-        svg.push(`<text x="${left}" y="${y+size}" fill="${ink}" style="font:${font}">${escapeXml(before)}${before.endsWith(" ") ? " " : ""}<tspan ${attr}>${escapeXml(hit)}</tspan>${after.startsWith(" ") ? " " : ""}${escapeXml(after)}</text>`);
+    }
+    if (slide.note.length) {
+      y += gap;
+      svg.push(`<rect x="${bodyLeft}" y="${y}" width="4" height="${slide.note.length * 46}" fill="${accent}"/>`);
+      for (const line of slide.note) {
+        text(line, bodyLeft + 32, y + 34, noteFont, muted);
+        y += 46;
       }
-      y += leading;
     }
-  }
-  if (slide.note.length) {
-    y += gap;
-    svg.push(`<rect x="${bodyLeft}" y="${y}" width="4" height="${slide.note.length * 46}" fill="${accent}"/>`);
-    for (const line of slide.note) {
-      text(line, bodyLeft + 32, y + 34, noteFont, muted);
-      y += 46;
-    }
-  }
 
+  }
   if (signature) svg.push(`<path d="M${x} ${bottom-195} q60 -26 128 -4 t160 -12" fill="none" stroke="${accent}" stroke-width="4"/>`);
   else if (template !== "Minimal") svg.push(`<path d="M${x} ${bottom - 186}h${width}" stroke="${muted}" stroke-opacity=".38" stroke-width="2"/>`);
   if (cover && !inset) {
@@ -305,7 +391,7 @@ export function renderQuote(
   const labelX = cover && !inset ? x + 130 : x;
   const counter = slides.length > 1 ? `${index + 1} / ${slides.length}` : "";
   const available = w - labelX - x - (counter ? measure(labelFont, counter) + 30 : 0);
-  text(fitLabel(data.bookTitle, available, titleFont, measure), labelX, bottom - 82, titleFont, ink);
+  text(fitLabel(data.bookTitle, available, titleFont, measure), labelX, bottom - (recapSlide && !data.bookAuthor ? 56 : 82), titleFont, ink);
   text(fitLabel(data.bookAuthor, available, authorFont, measure), labelX, bottom - 30, authorFont, muted);
   text(counter, w - x, bottom - 32, labelFont, muted, true);
   svg.push("</svg>");

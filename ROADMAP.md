@@ -12,6 +12,12 @@ See the [changelog](CHANGELOG.md) for work already implemented.
 - [ ] Review dependency advisories and document signing status and known limitations.
 - [x] Publish checksums, installation instructions and release notes alongside the downloads.
 
+## Your Reading Journey
+
+- [x] Preserve reading history across rereads and distinguish reading time from listening and study.
+- [x] Add a reading calendar, per-book timelines, goals, challenges and focus sessions.
+- [x] Generate recap cards locally with optional book titles and covers.
+
 ## Reading and portability
 
 - [ ] Add regression samples for books with complex layouts, scanned pages and unusual fonts.

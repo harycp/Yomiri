@@ -18,6 +18,26 @@ The stable serialized identifiers web_dav, s3_r2 and local_folder remain support
 
 Catalog metadata comes from OPDS feeds and an Indonesian Wikisource adapter. Permission checks occur in the host. The UI groups results per selected provider. Each book download sends byte counts through its own IPC channel. History stays in the library database and is excluded from personal sync.
 
+### Reading history in SQLite v7
+
+- The current position in `reading_progress` points to a pass in `book_reading_cycles`. A transaction advances the furthest percentage and saves the latest anchor independently. An explicit finish preserves that anchor. Resetting creates a tombstone and the next save starts another pass.
+- `reading_session_events` stores cumulative millisecond counters per interval UUID. A retry updates that row only when counters have not decreased. Distinct intervals from different devices add together. The `reading_daily` view combines reading time with the v6 daily ledger without manufacturing historical sessions. The local day changes at midnight.
+- Full ZIPs and snapshots retain the entire database. HDZ and personal library sync carry cycles and intervals. The 512 local checkpoints in `reading_progress_history` and 20 automatic return points in `resume_history` serve separate purposes. Neither list participates in manual sync.
+
 Snapshots and full ZIP exports stream data through temporary files. Restore prepares the database and files before replacement and attempts rollback on I/O failure. The file system and SQLite do not share a crash-atomic transaction. See the [validation checklist](PHASE_4.md) before release.
 
 [Reader and backup guide](OFFLINE_GUIDE.md) · [Permissions](../PRIVACY.md) · [CI](CI_CD.md)
+
+### Statistics and local plans in SQLite v8
+
+- Period statistics use an inclusive local date range of up to 1,095 days and one optional book ID. The comparison period ends the day before the selected range and has the same length. Active days, per-format totals, the calendar and rankings share the same reading ledger. Completed books count distinct book IDs across passes. The in-progress count uses the current status of books read during the period.
+- Reading dates come from the recording device. The current device converts timestamps for annotations, completion events and session start hours to local time. Daily totals from older versions have no session start time.
+- The latest row of reading_goal_history controls weekly minutes, reading days, monthly and annual completions, and the optional challenge. The daily preference remains in user settings. One transaction updates both. A book deadline belongs to the local book ID and is removed on permanent deletion. Snapshot and full ZIP restores include local plans.
+- The journey query returns up to 30 activity entries at a time, omitting private note text. Recent pace requires at least three forward reading intervals of 30 seconds or more. A projected finish date also requires three active days in the past 28 days. Predictions never change progress or mark a book finished.
+- Focus uses the existing foreground reading clock. Tab switches retain a timer in memory. Ending a timer does not create a second activity record.
+
+### Recap cards and loading
+
+- The library ranks saved positions from the existing progress index. The show_continue_reading preference defaults to true for older libraries. No additional background job or history table is required.
+- Recaps request the existing inclusive calendar range on demand. The card studio receives a snapshot of the chosen totals and optional featured book. The same SVG renderer and PNG, sharing and archive paths serve quote and recap cards. A single image is validated before opening the picker and staged in the destination directory. Android document providers receive a copy from a temporary file in the validated vault cache.
+- Secondary workspaces, the PDF viewer and the two script conversion directions load separately. Conversion tables ship locally and are prepared before the synchronous reading aids and highlight pipeline runs.

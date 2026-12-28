@@ -13,6 +13,7 @@ const singular = {
   kata: "word",
   hari: "day",
   "hari aktif": "active day",
+  pencapaian: "milestone",
   catatan: "note",
   penanda: "bookmark",
   hasil: "result",

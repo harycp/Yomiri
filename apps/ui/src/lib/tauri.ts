@@ -94,7 +94,17 @@ export interface BookSearchMatch {
   occurrence_in_section: number;
 }
 
+export interface ReadingCycle {
+  id: string;
+  book_id: string;
+  started_at: string | null;
+  finished_at: string | null;
+  furthest_percentage: number;
+  updated_at: string;
+}
+
 export interface ReadingProgress {
+  cycle?: ReadingCycle | null;
   book_id: string;
   user_id?: string | null;
   cfi?: string | null;
@@ -116,6 +126,7 @@ export interface OpenedBookSession {
   toc: TocNode[];
   sections: SectionInfo[];
   progress?: ReadingProgress | null;
+  reading_pace?: number | null;
   page_dimensions?: [number, number][];
 }
 
@@ -394,6 +405,7 @@ export interface UserSettings {
   auto_snapshot_limit: number;
   sidebar_collapsed: boolean;
   daily_goal_minutes: number;
+  show_continue_reading: boolean;
   custom_app_css: string;
   custom_book_css: string;
   note_tags: string[];
@@ -609,7 +621,68 @@ export interface BookReadingStat {
   total_seconds: number;
 }
 
+export interface ReadingGoals {
+  weekly_minutes: number;
+  weekly_days: number;
+  monthly_books: number;
+  yearly_books: number;
+  challenge_start: string | null;
+  challenge_days: number;
+}
+
+export interface GoalStatus {
+  goals: ReadingGoals;
+  today_seconds: number;
+  week_seconds: number;
+  week_days: number;
+  month_finished: number;
+  year_finished: number;
+  challenge_count: number;
+  challenge_end: string | null;
+}
+
+export interface JourneyEntry {
+  at: string;
+  kind: string;
+  reading_seconds: number;
+  listening_seconds: number;
+  study_seconds: number;
+  start_percentage: number | null;
+  end_percentage: number | null;
+}
+
+export interface BookJourney {
+  percentage: number;
+  finished: boolean;
+  first_day: string | null;
+  last_day: string | null;
+  total_seconds: number;
+  session_count: number;
+  notes: number;
+  highlights: number;
+  bookmarks: number;
+  pace_per_hour: number | null;
+  remaining_seconds: number | null;
+  remaining_sessions: number | null;
+  estimated_finish: string | null;
+  due_day: string | null;
+  daily_minutes: number | null;
+  daily_pages: number | null;
+  timeline: JourneyEntry[];
+  has_more: boolean;
+}
+
 export interface ReadingStatsSummary {
+  session_count: number;
+  session_average_seconds: number;
+  listening_seconds: number;
+  study_seconds: number;
+  previous_seconds: number;
+  peak_hour: number | null;
+  peak_weekday: number | null;
+  formats: Record<string, number>;
+  idle_book_id: string | null;
+  idle_days: number;
   books_finished: number;
   books_in_progress: number;
   books_total: number;
@@ -850,6 +923,7 @@ export const DEFAULT_USER_SETTINGS: UserSettings = {
   auto_snapshot_limit: 30,
   sidebar_collapsed: false,
   daily_goal_minutes: 30,
+  show_continue_reading: true,
   custom_app_css: "",
   custom_book_css: "",
   note_tags: ["Penting", "Kutipan", "Ide", "Riset"],
@@ -1023,9 +1097,9 @@ export async function listAllProgress(): Promise<ReadingProgress[]> {
 
 export async function saveReadingProgress(
   progress: ReadingProgress,
-): Promise<void> {
-  if (!isTauriRuntime()) return;
-  await invoke<void>("save_reading_progress", { progress });
+): Promise<ReadingCycle | null> {
+  if (!isTauriRuntime()) return progress.cycle ?? null;
+  return invoke("save_reading_progress", { progress });
 }
 
 export type NoteDraft = Pick<Note, "note_content" | "content_format" | "highlight_style" | "color_hex" | "tags">;
@@ -1203,19 +1277,53 @@ export async function deleteCustomFont(fontId: string): Promise<void> {
   await invoke<void>("delete_custom_font", { fontId });
 }
 
-export async function recordReadingHeartbeat(
-  bookId: string,
-  dateYmd: string,
-  deltaSeconds: number,
-  deviceId = "desktop",
-): Promise<number> {
-  if (!isTauriRuntime() || deltaSeconds <= 0) return 0;
-  return invoke<number>("record_reading_heartbeat", {
-    bookId,
-    dateYmd,
-    deltaSeconds,
-    deviceId,
-  });
+export interface ReadingActivity {
+  id: string;
+  book_id: string;
+  date_ymd: string;
+  started_at: string;
+  updated_at: string;
+  reading_ms: number;
+  listening_ms: number;
+  study_ms: number;
+  start_percentage: number;
+  end_percentage: number;
+}
+
+export async function recordReadingActivity(activity: ReadingActivity): Promise<void> {
+  if (isTauriRuntime()) await invoke("record_reading_activity", { activity });
+}
+
+let previewGoals: ReadingGoals = {
+  weekly_days: 0, weekly_minutes: 0, monthly_books: 0, yearly_books: 0,
+  challenge_days: 0, challenge_start: null,
+};
+const previewDeadlines = new Map<string, string>();
+
+export async function getReadingGoals(todayYmd: string): Promise<GoalStatus> {
+  if (isTauriRuntime()) return invoke("get_reading_goals", { todayYmd });
+  return { goals: previewGoals, today_seconds: 0, week_seconds: 0, week_days: 0,
+    month_finished: 0, year_finished: 0, challenge_count: 0, challenge_end: null };
+}
+
+export async function saveReadingGoals(goals: ReadingGoals, dailyMinutes: number): Promise<void> {
+  if (isTauriRuntime()) return invoke("save_reading_goals", { goals, dailyMinutes });
+  previewGoals = goals;
+}
+
+export async function getBookJourney(bookId: string, todayYmd: string, offset: number): Promise<BookJourney> {
+  if (isTauriRuntime()) return invoke("get_book_journey", { bookId, todayYmd, offset });
+  return { percentage: 0, finished: false, first_day: null, last_day: null, total_seconds: 0,
+    session_count: 0, notes: 0, highlights: 0, bookmarks: 0, pace_per_hour: null,
+    remaining_seconds: null, remaining_sessions: null, estimated_finish: null,
+    due_day: previewDeadlines.get(bookId) ?? null, daily_minutes: null, daily_pages: null,
+    timeline: [], has_more: false };
+}
+
+export async function setBookDeadline(bookId: string, dueDay: string | null): Promise<void> {
+  if (isTauriRuntime()) return invoke("set_book_deadline", { bookId, dueDay });
+  if (dueDay) previewDeadlines.set(bookId, dueDay);
+  else previewDeadlines.delete(bookId);
 }
 
 export async function getReadingStats(
@@ -1227,6 +1335,16 @@ export async function getReadingStats(
 ): Promise<ReadingStatsSummary> {
   if (!isTauriRuntime()) {
     return {
+      session_count: 0,
+      session_average_seconds: 0,
+      listening_seconds: 0,
+      study_seconds: 0,
+      previous_seconds: 0,
+      peak_hour: null,
+      peak_weekday: null,
+      formats: {},
+      idle_book_id: null,
+      idle_days: 0,
       books_finished: 0,
       books_in_progress: 0,
       books_total: 0,
@@ -1257,7 +1375,7 @@ export async function getReadingStats(
 
 export async function markBookStatus(
   bookId: string,
-  status: "unread" | "finished",
+  status: "unread" | "finished" | "reread",
 ): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke<void>("mark_book_status", { bookId, status });

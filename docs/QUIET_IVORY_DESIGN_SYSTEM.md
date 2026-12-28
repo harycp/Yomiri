@@ -248,7 +248,7 @@ Konsistensi bentuk di **Quiet Ivory** mengikuti tingkat kedekatan dan ukuran ele
 ### 6.3 Sub-Halaman Workspace (`NotesWorkspace`, `StatsDashboard`, `SettingsPanel`, `QuoteCardModal`)
 
 - **Catatan & Sorotan (`NotesWorkspace.tsx`)**: Top bar menyatu dengan `.hr-segment` tipe anotasi, tombol cepat **Obsidian** & **Anki**, panel ekspor lipat di dalam `.hr-card` dengan sakelar `.hr-switch`, pencarian kapsul, filter tag berbentuk pil, dan kartu catatan `.hr-card rounded-2xl`.
-- **Statistik Baca (`StatsDashboard.tsx`)**: 5 kartu ringkasan `.hr-card rounded-2xl` (grid `2 → 3 → 5` seimbang) dengan angka `tabular-nums`, keterangan target harian eksplisit, grafik batang/garis SVG monokrom berlabel bahasa Indonesia (*Harian / Mingguan / Bulanan*), **Kalender Membaca (1 Tahun Terakhir)** lengkap dengan legenda intensitas (*Sedikit → Banyak*), serta daftar **Buku Paling Lama Dibaca** dengan bilah progres visual.
+- **Statistik Baca (`StatsDashboard.tsx`)** memakai lima kartu ringkasan, grafik batang atau garis, kalender interaktif dengan legenda intensitas, dan daftar buku berdasarkan durasi. Filter buku dan periode berlaku untuk seluruh ringkasan. Pisahkan panel target semua buku untuk periode berjalan. Buka perjalanan lengkap dari menu buku atau peringkat. Ringkasan sesi fokus tetap memberi akses ke buku dan tidak menutup pembaca.
 - **Pengaturan Global (`SettingsPanel.tsx` & `Phase5SettingsSections.tsx`)**: Dikelompokkan menjadi **4 tab 1-kata** (`.hr-segment-full`: **`Umum | Baca | Data | Integrasi`**) agar tidak menumpuk dalam satu guliran panjang:
   - `Umum`: 3 kartu tema berdeskripsi singkat, target baca harian 1-klik (`15 | 30 | 45 | 60 mnt`), pencarian web dengan alamat kustom terlipat, **Kunci Aplikasi** (form PIN/sandi hanya muncul saat dibuka/aktif), dan pembaruan aplikasi.
   - `Baca`: font kustom, kamus offline (`.hr-switch`), pintasan keyboard terlipat, dan gaya tampilan lanjutan terlipat (tanpa istilah *"CSS"*).
@@ -307,3 +307,9 @@ Setiap perubahan UI di **Yomiri** wajib lolos pemeriksaan berikut sebelum diangg
 5. **Single-Line Navigation & Symmetric Segments**: Seluruh `.hr-nav-item` tampil 1 baris utuh tanpa memotong ekor huruf (`line-height: 1.45`) dan seluruh kontrol segmented selebar penuh memakai `.hr-segment-full`.
 6. **Three-Theme Verification**: Setiap komponen baru terbaca jelas dan harmonis di ketiga tema: **Obsidian Dark**, **Paper Light**, dan **Warm Sepia**.
 7. **Brand Leak Check**: Nilai pemindaian nama merek pihak ketiga (sesuai daftar larangan di `AGENTS.md`) adalah `0` di seluruh file UI, CSS, dan dokumentasi.
+
+## 9. Rekap dan akses baca
+
+- Tampilkan **Lanjut membaca** sebagai satu baris ringkas yang dapat digeser di pustaka utama tanpa filter. Gunakan sampul kecil, judul, posisi baca, dan satu garis progres. Pembaca bisa menyembunyikannya.
+- Panel **Rekap baca** dibuka sesuai permintaan. Tampilkan periode kalender secara eksplisit. Gunakan stempel untuk pencapaian yang sudah diraih dan pertahankan area aman di atas serta bawah Story.
+- Pratinjau dan ekspor kartu memakai komposisi yang sama. Mulai setiap rekap tanpa judul dan sampul buku. Gunakan angka agregat untuk anotasi dan pertahankan isi catatan tetap pribadi.

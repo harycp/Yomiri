@@ -590,7 +590,25 @@ mod tests {
         );
         storage.upsert_book(&book1).unwrap();
 
+        storage.mark_book_status(&book1.id, "finished").unwrap();
+        storage
+            .record_reading_activity(crate::reading_activity::sample_activity(&book1.id))
+            .unwrap();
+        storage
+            .set_book_deadline(&book1.id, Some("2027-01-09"))
+            .unwrap();
+        storage
+            .save_reading_goals(
+                &yomiri_models::ReadingGoals {
+                    weekly_days: 3,
+                    ..Default::default()
+                },
+                25,
+            )
+            .unwrap();
         let snap = storage.create_snapshot(2).unwrap();
+        storage.set_book_deadline(&book1.id, None).unwrap();
+        storage.save_reading_goals(&Default::default(), 0).unwrap();
         assert!(snap.size_bytes > 0);
 
         let book2 = Book::new("Second Book", "Author B", "md5-2", BookFormat::Epub);
@@ -619,6 +637,30 @@ mod tests {
         let device = storage2.get_or_create_device_id().unwrap();
         storage2.restore_full_vault_backup(&backup_zip).unwrap();
         assert_eq!(storage2.get_or_create_device_id().unwrap(), device);
+        let stats = storage2.get_reading_stats("2026-12-28", 7, None).unwrap();
+        assert_eq!(stats.today_seconds, 30);
+        // Completion uses the real local date. Fixture activity uses a fixed historical day.
+        let completed = storage2
+            .get_reading_stats(&chrono::Local::now().date_naive().to_string(), 7, None)
+            .unwrap();
+        assert_eq!(completed.books_finished, 1);
+        assert_eq!(
+            storage2
+                .reading_goals("2026-12-28")
+                .unwrap()
+                .goals
+                .weekly_days,
+            3
+        );
+        assert_eq!(storage2.get_settings().unwrap().daily_goal_minutes, 25);
+        assert_eq!(
+            storage2
+                .book_journey(&book1.id, "2026-12-28", 0)
+                .unwrap()
+                .due_day
+                .as_deref(),
+            Some("2027-01-09")
+        );
         let restored = storage2
             .get_book(&book1.id)
             .unwrap()

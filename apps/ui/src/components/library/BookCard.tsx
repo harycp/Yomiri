@@ -1,6 +1,7 @@
 import { displayAuthor, tr } from "../../lib/i18n";
 import { useEffect, useState } from "react";
 import {
+  ChartNoAxesColumn,
   CheckCircle2,
   FileEdit,
   Folder,
@@ -18,7 +19,7 @@ import {
   type Shelf,
   buildYomiriUrl,
 } from "../../lib/tauri";
-import type { LibraryViewMode } from "../../store/useYomiriStore";
+import { useYomiriStore, type LibraryViewMode } from "../../store/useYomiriStore";
 import { EmptyCover } from "./EmptyCover";
 
 interface BookCardProps {
@@ -31,7 +32,7 @@ interface BookCardProps {
   onOpen: (bookId: string) => void;
   onToggleFavorite: (book: Book) => void;
   onTogglePinned: (book: Book) => void;
-  onToggleFinished?: (bookId: string, currentlyFinished: boolean) => void;
+  onReadStatus?: (bookId: string, status: "finished" | "unread" | "reread") => void;
   onEditMetadata?: (book: Book) => void;
   onSendToKindle?: (book: Book) => void;
   onExportHdz?: (bookId: string) => void;
@@ -75,7 +76,7 @@ export function BookCard({
   onOpen,
   onToggleFavorite,
   onTogglePinned,
-  onToggleFinished,
+  onReadStatus,
   onEditMetadata,
   onSendToKindle,
   onExportHdz,
@@ -96,12 +97,12 @@ export function BookCard({
   }, [coverUrl]);
 
   const rawPct = Math.min(100, Math.max(0, progress?.percentage ?? 0));
-  const isFinished = rawPct >= 99.5;
+  const isFinished = Boolean(progress?.cycle?.finished_at);
   const progressLabel = isTrash
     ? formatFileSize(book.file_size)
     : isFinished
       ? tr("Selesai")
-      : rawPct > 0
+      : progress
         ? `${rawPct.toFixed(rawPct < 10 ? 2 : 1)}%`
         : tr("Baru");
 
@@ -128,6 +129,12 @@ export function BookCard({
           onSelect: () => onOpen(book.id),
         },
         {
+          key: "journey",
+          label: tr("Perjalanan baca"),
+          icon: <ChartNoAxesColumn className="h-4 w-4" />,
+          onSelect: () => useYomiriStore.getState().showJourney(book.id),
+        },
+        {
           key: "fav",
           label: book.is_favorite
             ? tr("Hapus dari Favorit")
@@ -141,18 +148,18 @@ export function BookCard({
           icon: <Pin className="h-4 w-4" />,
           onSelect: () => onTogglePinned(book),
         },
-        ...(onToggleFinished
-          ? [
-              {
-                key: "done",
-                label: isFinished
-                  ? tr("Tandai Belum Dibaca")
-                  : tr("Tandai Selesai"),
-                icon: <CheckCircle2 className="h-4 w-4" />,
-                onSelect: () => onToggleFinished(book.id, isFinished),
-              },
-            ]
-          : []),
+        ...(onReadStatus && isFinished ? [{
+          key: "reread",
+          label: tr("Baca ulang dari awal"),
+          icon: <RotateCcw className="h-4 w-4" />,
+          onSelect: () => onReadStatus(book.id, "reread"),
+        }] : []),
+        ...(onReadStatus ? [{
+          key: "done",
+          label: isFinished ? tr("Tandai Belum Dibaca") : tr("Tandai Selesai"),
+          icon: <CheckCircle2 className="h-4 w-4" />,
+          onSelect: () => onReadStatus(book.id, isFinished ? "unread" : "finished"),
+        }] : []),
         ...(onEditMetadata
           ? [
               {
@@ -241,7 +248,7 @@ export function BookCard({
       />
       <div
         className="hr-menu fixed z-50 w-[236px]"
-        style={{ left: menu.x, top: menu.y }}
+        style={{ left: menu.x, top: menu.y, maxHeight: "calc(100dvh - 16px)", overflowY: "auto" }}
       >
         {entries.map((entry) => (
           <button
