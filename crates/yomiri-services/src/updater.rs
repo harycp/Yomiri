@@ -99,6 +99,12 @@ pub async fn check_github_updates(current: &str, pre: bool) -> Result<UpdateChec
         release_url: format!("https://github.com/{REPO}/releases/tag/{}", r.tag_name),
         published_at: r.published_at,
         is_prerelease: r.prerelease,
+        download_sizes: r
+            .assets
+            .iter()
+            .filter(|a| a.expected_digest().is_ok())
+            .map(|a| (a.name.clone(), a.size))
+            .collect(),
         downloads: r
             .assets
             .iter()
@@ -120,13 +126,12 @@ impl Asset {
             })
             .ok_or_else(|| "Ukuran atau SHA-256 unduhan tidak valid.".into())
     }
-    fn verify(&self, size: u64, hash: Sha256) -> Result<(), String> {
-        if self.size != size
-            || !hex::encode(hash.finalize()).eq_ignore_ascii_case(self.expected_digest()?)
-        {
+    fn verify(&self, size: u64, hash: Sha256) -> Result<[u8; 32], String> {
+        let digest: [u8; 32] = hash.finalize().into();
+        if self.size != size || !hex::encode(digest).eq_ignore_ascii_case(self.expected_digest()?) {
             return Err("Verifikasi SHA-256 gagal. Berkas tidak disimpan.".into());
         }
-        Ok(())
+        Ok(digest)
     }
 }
 pub fn installer_name(version: &str, ext: &str) -> Result<String, String> {
@@ -145,6 +150,51 @@ pub fn installer_name(version: &str, ext: &str) -> Result<String, String> {
     }
 }
 
+/// Metadata used to restore a Tauri update from an already verified download.
+/// The installer name and signature address are derived here, never supplied by a WebView.
+pub async fn windows_manifest(
+    current: &str,
+    version: &str,
+    ext: &str,
+    pre: bool,
+) -> Result<serde_json::Value, String> {
+    if !matches!(ext, "exe" | "msi") {
+        return Err("unsupported".into());
+    }
+    let name = installer_name(version, ext)?;
+    let (r, v) = release(pre).await?;
+    if !newer(&v, current) || v.to_string() != version {
+        return Err("release_changed".into());
+    }
+    let sig = format!("{name}.sig");
+    let asset = r
+        .assets
+        .iter()
+        .find(|a| a.name == sig && a.size <= 8192)
+        .ok_or("signature_missing")?;
+    asset.expected_digest()?;
+    let url = format!("https://github.com/{REPO}/releases/download/v{v}/{name}");
+    let mut response = request(&client()?, format!("{url}.sig"), 30).await?;
+    let mut data = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| "signature_invalid")? {
+        if data.len() + chunk.len() > asset.size as usize {
+            return Err("signature_invalid".into());
+        }
+        data.extend_from_slice(&chunk);
+    }
+    asset.verify(data.len() as u64, Sha256::new().chain_update(&data))?;
+    let signature = std::str::from_utf8(&data)
+        .map_err(|_| "signature_invalid")?
+        .trim();
+    Ok(serde_json::json!({"version":version,"url":url,"signature":signature}))
+}
+
+/// Digest of the verified stream, retained for revalidation at installation time.
+pub struct VerifiedDownload {
+    pub size: u64,
+    pub digest: [u8; 32],
+}
+
 pub async fn download(
     current: &str,
     version: &str,
@@ -153,7 +203,7 @@ pub async fn download(
     sink: &mut impl std::io::Write,
     budget: Option<u64>,
     progress: impl Fn(u64),
-) -> Result<u64, String> {
+) -> Result<VerifiedDownload, String> {
     let name = installer_name(version, ext)?;
     let (r, v) = release(pre).await?;
     if !newer(&v, current) || v.to_string() != version {
@@ -194,9 +244,12 @@ pub async fn download(
             last = percent;
         }
     }
-    asset.verify(received, hash)?;
+    let digest = asset.verify(received, hash)?;
     sink.flush().map_err(|_| "Gagal menyimpan installer.")?;
-    Ok(received)
+    Ok(VerifiedDownload {
+        size: received,
+        digest,
+    })
 }
 
 #[cfg(test)]

@@ -121,7 +121,7 @@ export class ActivityClock {
 export function createActivityWriter(save: (row: ReadingActivity) => Promise<void>) {
   const pending = new Map<string, ReadingActivity>();
   let chain = Promise.resolve();
-  return (rows: ReadingActivity[]) => {
+  return (rows: ReadingActivity[], strict = false) => {
     for (const row of rows) pending.set(row.id, row);
     chain = chain.then(async () => {
       for (const [id, row] of [...pending]) {
@@ -133,6 +133,8 @@ export function createActivityWriter(save: (row: ReadingActivity) => Promise<voi
         }
       }
     });
-    return chain;
+    return chain.then(() => {
+      if (strict && pending.size) throw new Error("activity_pending");
+    });
   };
 }

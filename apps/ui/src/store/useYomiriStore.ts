@@ -163,7 +163,7 @@ interface YomiriState {
   refreshLibrary: () => Promise<void>;
   importViaDialog: () => Promise<void>;
   importPaths: (paths: string[]) => Promise<void>;
-  openBookInTab: (bookId: string) => Promise<void>;
+  openBookInTab: (bookId: string, background?: boolean) => Promise<void>;
   openBookAtLocation: (
     bookId: string,
     target: {
@@ -524,10 +524,10 @@ export const useYomiriStore = create<YomiriState>((set, get) => ({
     }
   },
 
-  openBookInTab: async (bookId) => {
+  openBookInTab: async (bookId, background = false) => {
     const existing = get().openTabs.find((t) => t.bookId === bookId);
     if (existing) {
-      set({ activeTabId: bookId });
+      if (!background) set({ activeTabId: bookId });
       return;
     }
     try {
@@ -547,13 +547,15 @@ export const useYomiriStore = create<YomiriState>((set, get) => ({
         pendingJump: null,
       };
       set((s) => ({
-        openTabs: [...s.openTabs, nextTab],
-        activeTabId: bookId,
+        openTabs: s.openTabs.some((tab) => tab.bookId === bookId)
+          ? s.openTabs
+          : [...s.openTabs, nextTab],
+        activeTabId: background ? s.activeTabId : bookId,
         progressByBookId: session.progress
           ? { ...s.progressByBookId, [bookId]: session.progress }
           : s.progressByBookId,
       }));
-      void get().refreshLibrary();
+      if (!background) void get().refreshLibrary();
     } catch (err) {
       set({ statusMessage: tr("Gagal membuka buku: {0}", String(err)) });
     }

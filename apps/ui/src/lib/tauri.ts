@@ -588,6 +588,7 @@ export interface AppLockStatus extends AppLockConfig {
 
 export interface UpdateCheckResult {
   downloads: string[];
+  download_sizes: Record<string, number>;
   current_version: string;
   latest_version: string;
   has_update: boolean;
@@ -2114,6 +2115,74 @@ async function requestAccess(feature: "sync" | "mail" | "progress" | "anki") {
 export async function openWebSearch(url: string) {
   requireNativeService();
   await invoke<void>("open_web_search", { url });
+}
+
+export interface UpdatePreferences {
+  check_on_settings: boolean;
+  download: boolean;
+  wifi_only: boolean;
+}
+
+export interface UpdateContext {
+  version: string;
+  extension: string;
+  books: string[];
+  active_book: string | null;
+  notes: string;
+}
+
+export async function updateContext(): Promise<UpdateContext | null> {
+  return isTauriRuntime() ? invoke<UpdateContext>("update_context") : null;
+}
+
+export async function updatePreferences(
+  value: UpdatePreferences | null = null,
+): Promise<UpdatePreferences> {
+  if (!isTauriRuntime())
+    return (
+      value ?? { check_on_settings: false, download: false, wifi_only: false }
+    );
+  return invoke<UpdatePreferences>("update_preferences", { value });
+}
+
+export async function stageUpdate(
+  version: string,
+  includePrerelease: boolean,
+  wifiOnly: boolean,
+  onProgress: (value: number) => void,
+  signal: AbortSignal,
+) {
+  requireNativeService();
+  const stop = await listen<number>("yomiri://stage-progress", (e) =>
+    onProgress(e.payload),
+  );
+  try {
+    if (signal.aborted) throw new Error("cancelled");
+    await invoke<void>("stage_update", {
+      version,
+      includePrerelease,
+      wifiOnly,
+    });
+  } finally {
+    stop();
+  }
+}
+export async function discardUpdate() {
+  if (isTauriRuntime()) await invoke<void>("discard_update");
+}
+export async function installUpdate(
+  version: string,
+  books: string[],
+  activeBook: string | null,
+  notes: string,
+) {
+  requireNativeService();
+  return invoke<"permission" | "ok">("install_update", {
+    version,
+    books,
+    activeBook,
+    notes,
+  });
 }
 
 export async function downloadUpdate(

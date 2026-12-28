@@ -30,9 +30,9 @@ export function formatEtaMinutes(minutes: number | null): string {
 const active = new Set<ActiveReadingTracker>();
 const writeActivity = createActivityWriter(recordReadingActivity);
 
-export async function flushReadingActivity() {
+export async function flushReadingActivity(strict = false) {
   await Promise.all([...active].map(tracker => tracker.flush()));
-  await writeActivity([]);
+  await writeActivity([], strict);
 }
 
 export class ActiveReadingTracker {

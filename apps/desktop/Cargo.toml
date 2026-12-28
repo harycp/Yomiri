@@ -16,6 +16,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 base64 = "0.22"
+sha2 = "0.10"
 tempfile.workspace = true
 chrono.workspace = true
 directories.workspace = true
@@ -37,3 +38,7 @@ zip.workspace = true
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service"] }
+
+[target.'cfg(windows)'.dependencies]
+tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["rustls-tls"] }
+windows = { version = "0.62", features = ["Networking_Connectivity"] }

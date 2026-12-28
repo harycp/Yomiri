@@ -260,7 +260,7 @@ Konsistensi bentuk di **Quiet Ivory** mengikuti tingkat kedekatan dan ukuran ele
 
 - **Penyimpanan** memakai tiga tab Lokal, Sinkronisasi dan Email. Gunakan kartu untuk ukuran berkas lokal, daftar buku yang hilang, snapshot dan cadangan lengkap. Aksi sinkronisasi dijalankan manual.
 - **Privasi** memakai sakelar per layanan beserta keterangan data yang dibagikan. Sediakan tombol Matikan semua.
-- **Pembaruan** menawarkan pemeriksaan manual, format yang sesuai, progres dan hasil verifikasi. Jangan membuka installer secara otomatis.
+- **Pembaruan** menampilkan versi, ukuran, progres, pembatalan dan hasil verifikasi. Tawarkan pemasangan hanya pada paket yang sudah diverifikasi. Tunggu ketukan **Pasang** atau **Pasang dan mulai ulang**. Tampilkan opsi jaringan dan simpan manual di bagian yang bisa dilipat.
 - **Katalog** menampilkan direktori lokal yang bisa dicari sebelum pengguna memilih sumber. Pencarian lintas koleksi dibuka sesuai kebutuhan dengan pilihan maksimal tiga sumber. Riwayat unduhan berada dalam bagian terlipat. Tampilkan kategori, nama dan deskripsi setiap sumber. Tampilkan sampul otomatis saat hasil mendekati layar. Gunakan sampul tipografi saat gambar tidak tersedia.
 - **Edit & Cari Metadata (`BookMetadataModal.tsx`)**:
   - Modal `.hr-popover rounded-2xl` dua kolom berisi form edit detail buku (`.hr-input`) + pratinjau sampul dan panel pencarian online berdasarkan ISBN, judul, atau penulis.

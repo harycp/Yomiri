@@ -642,7 +642,6 @@ export function SettingsPanel({
           <UpdatesSettingsCard
             settings={settings}
             onUpdateSettings={onUpdateSettings}
-            onStatus={onStatus}
           />
         </div>
       )}

@@ -24,9 +24,17 @@ See the [Phase 4 report](PHASE_4.md) for tested conditions and device checks.
 2. Test the [offline and restore checklist](OFFLINE_GUIDE.md) on a disposable library. Check network traffic at startup, when idle, after closing a book and after permission revocation. Include an old backup and documents referencing external resources.
 3. Merge develop into master through review. Wait for the push workflow on that exact commit.
 4. With release authorization, run **Windows and Android release** from master using the matching vX.Y.Z tag. Leave publication disabled to review a draft. Dispatch from master so the signing job can use the protected environment.
-5. The workflow validates version and commit, tests the NSIS and WiX bundles, signs the Android ARM64 package and compares downloads against the draft before publication. Check Latest, the tag commit and all three public digests. Windows packages remain unsigned.
+5. The workflow validates version and commit, tests the NSIS and WiX bundles, signs both Windows update packages and the Android ARM64 package and compares all six downloads against the draft before publication. Check Latest, the tag commit and SHA256SUMS.txt. Windows Authenticode signing remains separate.
 
 Keep asset names Yomiri_X.Y.Z_x64-setup.exe, Yomiri_X.Y.Z_x64.msi and Yomiri_X.Y.Z_arm64.apk. The client accepts published assets up to 96 MiB with a GitHub SHA-256 digest. Never auto-execute downloaded packages.
+
+### Windows update signatures
+
+Restrict the GitHub environment `windows-updater` to master and configure `TAURI_SIGNING_PRIVATE_KEY` (the encrypted Tauri key file contents) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (the matching password). The workflow fails before publication if signing or verification fails. Keep an encrypted offline backup of the key and password. Windows DPAPI recovery depends on the originating Windows profile. Never upload a DPAPI blob as a password, print secrets in logs or commit the private key.
+
+The signing job uses the locked Tauri CLI and includes the target version in the signed comment. It verifies both detached `.sig` files with the public key in `apps/desktop/tauri.conf.json`. Publish these exact files alongside the EXE and MSI. Changing the key without a transition release prevents installed clients from accepting future updates.
+
+Before publishing, test a previous installation of each bundle type against a newer signed build on a disposable Windows machine and an Android ARM64 device. Check cancellation, a failed signature, insufficient space, OS confirmation, and reopening a book after the upgrade. The first client with in-app installation is v0.4.1.
 
 ### Android signing
 

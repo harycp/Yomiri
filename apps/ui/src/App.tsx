@@ -1,3 +1,4 @@
+import { UpdateNotice } from "./components/library/UpdateNotice";
 import { flushDrafts } from "./lib/noteDrafts";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { appLocale, countLabel, tr, type Message } from "./lib/i18n";
@@ -1401,6 +1402,8 @@ export function App() {
           </div>
         </header>
       ) : null}
+
+      {appBootReady && !appLocked && appLockStatus && <UpdateNotice />}
 
       {/* Reader or Library */}
       {activeBookTab ? (

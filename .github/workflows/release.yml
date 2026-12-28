@@ -88,6 +88,60 @@ jobs:
           overwrite: true
           retention-days: 7
 
+  windows-signatures:
+    name: Sign verified Windows packages for in-app updates
+    needs: windows
+    runs-on: ubuntu-24.04
+    environment: windows-updater
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows-x64
+          path: assets
+      - name: Prepare pinned CLI and check the installer hashes
+        run: |
+          set -euo pipefail
+          (cd assets && sha256sum --check --strict SHA256SUMS.txt)
+          npm install --global pnpm@12.9.1
+          pnpm --dir apps/ui install --frozen-lockfile --ignore-scripts
+          sudo apt-get update -qq
+          sudo apt-get install -y minisign
+          jq -er '.plugins.updater.pubkey' apps/desktop/tauri.conf.json | base64 --decode > updater.pub
+      - name: Sign the version and both installers
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$TAURI_SIGNING_PRIVATE_KEY"
+          test -n "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD"
+          for file in "assets/Yomiri_${TAG#v}_x64-setup.exe" "assets/Yomiri_${TAG#v}_x64.msi"; do
+            apps/ui/node_modules/.bin/tauri signer sign --app-version "${TAG#v}" "$file"
+          done
+      - name: Verify against the public key embedded in the app
+        run: |
+          set -euo pipefail
+          for file in "assets/Yomiri_${TAG#v}_x64-setup.exe" "assets/Yomiri_${TAG#v}_x64.msi"; do
+            sig="$RUNNER_TEMP/installer.minisig"
+            base64 --decode "$file.sig" > "$sig"
+            minisign -Vm "$file" -x "$sig" -p updater.pub
+            grep '^trusted comment:' "$sig" | tr '\t' '\n' | grep -Fx "version:${TAG#v}"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows-signatures
+          path: assets/*.sig
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
   android:
     name: Build Android ARM64
     needs: verify
@@ -119,6 +173,12 @@ jobs:
           ../ui/node_modules/.bin/tauri android init --ci --skip-targets-install
           # Install our inset-aware activity before Gradle schedules Kotlin compilation.
           install -D -m 644 android/MainActivity.kt gen/android/app/src/main/java/app/yomiri/reader/MainActivity.kt
+          manifest=gen/android/app/src/main/AndroidManifest.xml
+          for permission in REQUEST_INSTALL_PACKAGES ACCESS_NETWORK_STATE; do
+            if ! grep -Fq "android.permission.$permission" "$manifest"; then
+              sed -i "/<application/i\\    <uses-permission android:name=\"android.permission.$permission\" />" "$manifest"
+            fi
+          done
           node ../ui/scripts/generate-icons.mjs
           ../ui/node_modules/.bin/tauri android build --ci --apk --split-per-abi --target aarch64
           git diff --exit-code -- ../../Cargo.lock
@@ -147,6 +207,9 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"
           echo "$ANDROID_HOME/build-tools/36.0.0" >> "$GITHUB_PATH"
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging unsigned.apk > manifest.txt
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions unsigned.apk > permissions.txt
+          grep -F 'android.permission.REQUEST_INSTALL_PACKAGES' permissions.txt
+          grep -F 'android.permission.ACCESS_NETWORK_STATE' permissions.txt
           grep -F "package: name='app.yomiri.reader'" manifest.txt
           grep -F "versionName='${TAG#v}'" manifest.txt
           grep -Fx "native-code: 'arm64-v8a'" manifest.txt
@@ -185,7 +248,7 @@ jobs:
 
   release:
     name: Verify and publish Windows and Android assets
-    needs: [windows, sign]
+    needs: [windows, windows-signatures, sign]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -194,6 +257,10 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: windows-x64
+          path: assets
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows-signatures
           path: assets
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
@@ -214,7 +281,7 @@ jobs:
           exe="Yomiri_${TAG#v}_x64-setup.exe"
           msi="Yomiri_${TAG#v}_x64.msi"
           apk="Yomiri_${TAG#v}_arm64.apk"
-          (cd assets && sha256sum "$apk" >> SHA256SUMS.txt)
+          (cd assets && sha256sum "$apk" "$exe.sig" "$msi.sig" >> SHA256SUMS.txt)
           (cd assets && sha256sum --check --strict SHA256SUMS.txt)
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "::error::A release or draft already exists for $TAG. Review it before proceeding."
@@ -226,9 +293,9 @@ jobs:
           fi
           gh release create "$TAG" --target "$GITHUB_SHA" --draft \
             --title "Yomiri $TAG — Windows x64 and Android ARM64" --notes-file notes/notes.md \
-            "assets/$exe" "assets/$msi" "assets/$apk" assets/SHA256SUMS.txt
+            "assets/$exe" "assets/$msi" "assets/$apk" "assets/$exe.sig" "assets/$msi.sig" assets/SHA256SUMS.txt
           gh release download "$TAG" --dir verify
-          for asset in "$exe" "$msi" "$apk" SHA256SUMS.txt; do
+          for asset in "$exe" "$msi" "$apk" "$exe.sig" "$msi.sig" SHA256SUMS.txt; do
             cmp "assets/$asset" "verify/$asset"
           done
           if [[ "$PUBLISH" == true ]]; then
