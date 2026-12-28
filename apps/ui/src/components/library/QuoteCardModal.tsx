@@ -6,7 +6,7 @@ import { displayAuthor, tr } from "../../lib/i18n";
 import {
   templates, coverPalette, type Template, type Emphasis,
   formats,
-  layoutQuote,
+  layoutQuote, layoutRecap, recapFooter, type ReadingRecap,
   palettes,
   renderQuote,
   type CardFormat,
@@ -20,8 +20,10 @@ import "./quoteCard.css";
 
 export type { QuoteCardData } from "../../lib/quoteCard";
 
-interface QuoteCardModalProps {
-  data: QuoteCardData;
+type QuoteCardModalProps = (
+  | { data: QuoteCardData; recap?: never }
+  | { recap: ReadingRecap; data?: never }
+) & {
   onClose: () => void;
   onStatus?: (msg: string) => void;
 }
@@ -97,14 +99,16 @@ function Toggle({ label, checked, onChange }: {
   );
 }
 
-export function QuoteCardModal({ data, onClose, onStatus }: QuoteCardModalProps) {
+export function QuoteCardModal({ data: quote, recap, onClose, onStatus }: QuoteCardModalProps) {
+  const [includeBook, setIncludeBook] = useState(false);
+  const data = recap ? recapFooter(recap, includeBook) : quote!;
   const theme = useYomiriStore((s) => s.theme);
   const [palette, setPalette] = useState<Palette>(() =>
     theme === "obsidian_dark" ? "Obsidian" : theme === "warm_sepia" ? "Sepia" : "Editorial",
   );
   const [format, setFormat] = useState<CardFormat>("4:5");
   const [showNote, setShowNote] = useState(false);
-  const [showCover, setShowCover] = useState(true);
+  const [showCover, setShowCover] = useState(!recap);
   const [showProgress, setShowProgress] = useState(true);
   const [scale, setScale] = useState(1);
   const [page, setPage] = useState(0);
@@ -120,7 +124,7 @@ export function QuoteCardModal({ data, onClose, onStatus }: QuoteCardModalProps)
   const start = useRef<{ x: number; y: number } | null>(null);
   const swiped = useRef(false);
   const colours = adaptive && art ? art.colours : palettes[palette];
-  const cover = showCover && art ? art.png : null;
+  const cover = data.coverUrl && showCover && art ? art.png : null;
   const style = (template === "Bookish" || template === "Cinematic") && !cover ? "Editorial" : template;
   const phrase = data.quote.includes(input.trim()) ? input.trim() : "";
   const bold = !!phrase && emphasis === "bold";
@@ -152,13 +156,14 @@ export function QuoteCardModal({ data, onClose, onStatus }: QuoteCardModalProps)
   }, []);
   const note = showNote ? data.noteContent ?? "" : "";
   const layout = useMemo(
-    () => layoutQuote(format, data.quote, note, measure, style, bold),
-    [format, data.quote, note, measure, style, bold],
+    () => recap ? layoutRecap(format, recap, measure, style) : layoutQuote(format, data.quote, note, measure, style, bold),
+    [format, recap, data.quote, note, measure, style, bold],
   );
   const { w, h, slides } = layout;
   const index = Math.min(page, slides.length - 1);
   const renderSlide = (index: number) => renderQuote(layout, {
-    data: { ...data, bookAuthor: displayAuthor(data.bookAuthor) },
+    recapSlide: recap?.slides[index],
+    data: recap ? data : { ...data, bookAuthor: displayAuthor(data.bookAuthor) },
     palette,
     showProgress,
     cover, colours, phrase, emphasis,
@@ -182,6 +187,7 @@ export function QuoteCardModal({ data, onClose, onStatus }: QuoteCardModalProps)
       onStatus?.(msg);
     }
     try {
+      const active = () => !!dialog.current?.open;
       if (action === "zip") {
         const payload: string[] = [];
         let total = 0;
@@ -193,6 +199,7 @@ export function QuoteCardModal({ data, onClose, onStatus }: QuoteCardModalProps)
           const item = await base64(await rasterize(url, w * scale, h * scale));
           total += item.length;
           if (total > 32 * 1024 * 1024 || item.length > 16 * 1024 * 1024) { notify(tooLarge); return; }
+          if (!active()) return;
           payload.push(item);
         }
         if (await saveQuoteArchive(payload)) notify(tr("Semua slide disimpan."));
@@ -200,15 +207,19 @@ export function QuoteCardModal({ data, onClose, onStatus }: QuoteCardModalProps)
         return;
       }
       if (action === "share") {
-        await shareQuotePng(await base64(await rasterize(src, w * scale, h * scale)));
+        const png = await base64(await rasterize(src, w * scale, h * scale));
+        if (active()) await shareQuotePng(png);
         return;
       }
       if (action === "copy") {
         try {
           const png = await rasterize(src, w * scale, h * scale);
+          if (!active()) return;
           await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
-          notify(tr("Gambar kartu kutipan disalin ke clipboard."));
+          notify(tr("Gambar kartu disalin."));
         } catch {
+          if (!active()) return;
+          if (recap) { notify(tr("Gambar tidak bisa disalin. Coba simpan PNG.")); return; }
           await navigator.clipboard.writeText(`“${data.quote}” — ${data.bookTitle}`);
           notify(tr("Teks kutipan disalin ke clipboard."));
         }
@@ -217,16 +228,18 @@ export function QuoteCardModal({ data, onClose, onStatus }: QuoteCardModalProps)
       const blob = action === "svg"
         ? new Blob([svg], { type: "image/svg+xml" })
         : await rasterize(src, w * scale, h * scale);
-      const title = data.bookTitle.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 32) || "Yomiri";
+      const title = recap ? "Yomiri" : data.bookTitle.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 32) || "Yomiri";
       const factor = action === "png" ? scale : 1;
       const suffix = multiple ? "_" + String(index + 1).padStart(2, "0") : "";
+      const payload = await base64(blob);
+      if (!active()) return;
       const saved = await saveBinaryExport(
-        `${title}_quote_${w * factor}x${h * factor}${suffix}.${action}`,
+        `${title}_${recap ? "recap" : "quote"}_${w * factor}x${h * factor}${suffix}.${action}`,
         action,
-        await base64(blob),
+        payload,
       );
       if (saved) {
-        notify(action === "svg"
+        notify(recap ? tr("Rekap disimpan.") : action === "svg"
           ? tr("Kartu kutipan SVG vektor berhasil disimpan.")
           : tr("Kartu kutipan PNG ({0}x) berhasil disimpan.", scale));
       }
@@ -242,6 +255,7 @@ export function QuoteCardModal({ data, onClose, onStatus }: QuoteCardModalProps)
       ref={dialog}
       className="hr-quote-dialog hr-popover"
       aria-labelledby="hr-quote-title"
+      onClose={() => { if (!dialog.current?.open) onClose(); }}
       data-expanded={expanded}
       onCancel={(event) => {
         event.preventDefault();
@@ -253,7 +267,7 @@ export function QuoteCardModal({ data, onClose, onStatus }: QuoteCardModalProps)
       onKeyDown={(event) => event.stopPropagation()}
     >
       <header className="flex items-center justify-between gap-3 px-5 py-2">
-        <h2 id="hr-quote-title" className="text-sm font-semibold">{tr("Kartu Kutipan")}</h2>
+        <h2 id="hr-quote-title" className="text-sm font-semibold">{recap ? tr("Kartu rekap") : tr("Kartu Kutipan")}</h2>
         <button type="button" className="hr-icon-btn ml-auto"
           aria-label={expanded ? tr("Perkecil pratinjau") : tr("Perbesar pratinjau")}
           aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
@@ -303,6 +317,14 @@ export function QuoteCardModal({ data, onClose, onStatus }: QuoteCardModalProps)
       </section>
 
       <div className="hr-quote-settings hr-no-scrollbar" hidden={expanded}>
+        {recap?.featured && (
+          <div>
+            <Toggle label={tr("Sertakan judul buku")} checked={includeBook}
+              onChange={value => { setIncludeBook(value); setAdaptive(false); setShowCover(false); setTemplate("Editorial"); }} />
+            {includeBook && art && <Toggle label={tr("Tampilkan sampul buku")} checked={showCover} onChange={setShowCover} />}
+            <p className="text-xs text-[var(--hr-text-muted)]">{tr("Pilihan berlaku untuk semua slide. Isi catatan tetap pribadi.")}</p>
+          </div>
+        )}
         <fieldset>
           <legend className="sr-only">{tr("Rasio aspek")}</legend>
           <div className="mb-3 flex flex-wrap items-baseline justify-between gap-1">
@@ -360,7 +382,7 @@ export function QuoteCardModal({ data, onClose, onStatus }: QuoteCardModalProps)
               {templates.map(t => <option key={t} disabled={!cover && (t === "Bookish" || t === "Cinematic")}>{t}</option>)}
             </select>
           </label>
-          <details className="mt-3">
+          {!recap && <details className="mt-3">
             <summary className="cursor-pointer py-1">{tr("Penekanan")}</summary>
             <input className="hr-input my-2 h-9 w-full px-2" value={input} maxLength={160}
               onChange={e => setInput(e.target.value)} placeholder={tr("Tulis frasa dari kutipan")} />
@@ -371,7 +393,7 @@ export function QuoteCardModal({ data, onClose, onStatus }: QuoteCardModalProps)
               <option value="italic">{tr("Miring")}</option>
               <option value="underline">{tr("Garis bawah")}</option>
             </select>
-          </details>
+          </details>}
         </div>
 
         <div>
@@ -379,7 +401,7 @@ export function QuoteCardModal({ data, onClose, onStatus }: QuoteCardModalProps)
             <Toggle label={tr("Sertakan catatan pribadi")} checked={showNote}
               onChange={(value) => { setShowNote(value); setPage(0); }} />
           )}
-          {art && <Toggle label={tr("Tampilkan sampul buku")} checked={showCover} onChange={setShowCover} />}
+          {!recap && art && <Toggle label={tr("Tampilkan sampul buku")} checked={showCover} onChange={setShowCover} />}
           {Number.isFinite(data.percentage) && (
             <Toggle label={tr("Tampilkan progres")} checked={showProgress} onChange={setShowProgress} />
           )}

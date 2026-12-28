@@ -429,6 +429,14 @@ fn merge_delta_bundles(
             |v| v.updated_at,
             strategy,
         ),
+        reading_activities: merge_list_by_key(
+            &local.reading_activities,
+            &remote.reading_activities,
+            |a| format!("{}::{}", a.book_id, a.id),
+            |a| a.updated_at,
+            ConflictStrategy::LastWriteWins,
+        ),
+        reading_cycles: merge_cycles(local, remote),
         reading_sessions: merge_list_by_key(
             &local.reading_sessions,
             &remote.reading_sessions,
@@ -459,6 +467,26 @@ fn merge_delta_bundles(
             strategy,
         ),
     }
+}
+
+fn merge_cycles(
+    local: &SyncDeltaBundle,
+    remote: &SyncDeltaBundle,
+) -> Vec<yomiri_models::ReadingCycle> {
+    let mut cycles = HashMap::new();
+    for c in local.reading_cycles.iter().chain(&remote.reading_cycles) {
+        let item = cycles
+            .entry((&c.book_id, &c.id))
+            .or_insert_with(|| c.clone());
+        item.started_at = item.started_at.min(c.started_at);
+        item.finished_at = match (item.finished_at, c.finished_at) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        item.updated_at = item.updated_at.max(c.updated_at);
+        item.furthest_percentage = item.furthest_percentage.max(c.furthest_percentage);
+    }
+    cycles.into_values().collect()
 }
 
 fn merge_list_by_key<T: Clone, FKey, FTime>(

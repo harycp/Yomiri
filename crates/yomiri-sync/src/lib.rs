@@ -155,6 +155,42 @@ mod tests {
         assert_eq!(synced_book.title, "Laskar Pelangi");
         assert!(synced_book.local_path.is_some());
         assert!(storage_b.vault().find_cover_file(&book.id).is_some());
+
+        // Two offline devices read the same book on the same local day.
+        let now = Utc::now();
+        for (db, id) in [
+            (&storage_a, "00000000-0000-4000-8000-000000000001"),
+            (&storage_b, "00000000-0000-4000-8000-000000000002"),
+        ] {
+            db.record_reading_activity(yomiri_models::ReadingActivity {
+                id: id.into(),
+                book_id: book.id.clone(),
+                date_ymd: "2026-12-28".into(),
+                started_at: now - Duration::seconds(40),
+                updated_at: now,
+                reading_ms: 32_000,
+                study_ms: 5_000,
+                listening_ms: 3_000,
+                start_percentage: 31.0,
+                end_percentage: 33.0,
+                device_id: String::new(),
+                platform: String::new(),
+            })
+            .unwrap();
+        }
+        storage_a.mark_book_status(&book.id, "finished").unwrap();
+        for db in [&storage_a, &storage_b, &storage_a, &storage_b] {
+            run_byo_store_sync(db, &store, &cfg).await.unwrap();
+        }
+        for db in [&storage_a, &storage_b] {
+            let stats = db.get_reading_stats("2026-12-28", 7, None).unwrap();
+            assert_eq!(stats.today_seconds, 64);
+            // Completion uses the real local date. Fixture activity uses a fixed historical day.
+            let completed = db
+                .get_reading_stats(&chrono::Local::now().date_naive().to_string(), 7, None)
+                .unwrap();
+            assert_eq!(completed.books_finished, 1);
+        }
     }
 
     struct FailingPutStore {

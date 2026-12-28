@@ -62,6 +62,9 @@ function readerAssets(): Plugin {
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), readerAssets()],
+  // Discover both optional conversions during dev startup. Otherwise Vite
+  // can restart the page while the first conversion is in progress.
+  optimizeDeps: { include: ["opencc-js/cn2t", "opencc-js/t2cn"] },
   clearScreen: false,
   server: {
     host: "127.0.0.1",

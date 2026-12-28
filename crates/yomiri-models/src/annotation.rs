@@ -261,6 +261,8 @@ pub struct VocabWord {
 /// Unified location & progress record (compatible with EPUB CFI, XPath, KOReader, PDF page).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReadingProgress {
+    #[serde(default)]
+    pub cycle: Option<ReadingCycle>,
     pub book_id: String,
     pub user_id: Option<String>,
     pub cfi: Option<String>,
@@ -301,7 +303,7 @@ pub struct StatBucketPoint {
     pub duration_seconds: i64,
 }
 
-/// Per-day cell for the 52-week reading activity heatmap.
+/// Per-day cell for the selected reading activity heatmap.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HeatmapDay {
     pub date_ymd: String,
@@ -324,9 +326,74 @@ pub struct BookReadingStat {
     pub total_seconds: i64,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ReadingGoals {
+    pub weekly_minutes: u32,
+    pub weekly_days: u32,
+    pub monthly_books: u32,
+    pub yearly_books: u32,
+    pub challenge_start: Option<String>,
+    pub challenge_days: u32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct GoalStatus {
+    pub goals: ReadingGoals,
+    pub today_seconds: i64,
+    pub week_seconds: i64,
+    pub week_days: u32,
+    pub month_finished: u32,
+    pub year_finished: u32,
+    pub challenge_count: u32,
+    pub challenge_end: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct JourneyEntry {
+    pub at: String,
+    pub kind: String,
+    pub reading_seconds: i64,
+    pub listening_seconds: i64,
+    pub study_seconds: i64,
+    pub start_percentage: Option<f64>,
+    pub end_percentage: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BookJourney {
+    pub percentage: f64,
+    pub finished: bool,
+    pub first_day: Option<String>,
+    pub last_day: Option<String>,
+    pub total_seconds: i64,
+    pub session_count: u32,
+    pub notes: u32,
+    pub highlights: u32,
+    pub bookmarks: u32,
+    pub pace_per_hour: Option<f64>,
+    pub remaining_seconds: Option<i64>,
+    pub remaining_sessions: Option<i64>,
+    pub estimated_finish: Option<String>,
+    pub due_day: Option<String>,
+    pub daily_minutes: Option<i64>,
+    pub daily_pages: Option<i64>,
+    pub timeline: Vec<JourneyEntry>,
+    pub has_more: bool,
+}
+
 /// Complete reading statistics summary calculated natively in Rust.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReadingStatsSummary {
+    pub session_count: u32,
+    pub session_average_seconds: i64,
+    pub listening_seconds: i64,
+    pub study_seconds: i64,
+    pub previous_seconds: i64,
+    pub peak_hour: Option<u32>,
+    pub peak_weekday: Option<u32>,
+    pub formats: std::collections::BTreeMap<String, i64>,
+    pub idle_book_id: Option<String>,
+    pub idle_days: i64,
     pub books_finished: u64,
     pub books_in_progress: u64,
     pub books_total: u64,
@@ -380,4 +447,35 @@ pub struct SnapshotInfo {
     pub file_name: String,
     pub created_at: String,
     pub size_bytes: u64,
+}
+
+/// Each pass through a book is independent of its latest resume anchor.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ReadingCycle {
+    pub book_id: String,
+    pub id: String,
+    /// Unknown for positions migrated from the old daily ledger.
+    pub started_at: Option<DateTime<Utc>>,
+    pub finished_at: Option<DateTime<Utc>>,
+    pub furthest_percentage: f64,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// Cumulative snapshot of a foreground interval. Retries share the same UUID.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReadingActivity {
+    pub id: String,
+    pub book_id: String,
+    pub date_ymd: String,
+    pub started_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub reading_ms: i64,
+    pub listening_ms: i64,
+    pub study_ms: i64,
+    pub start_percentage: f64,
+    pub end_percentage: f64,
+    #[serde(default)]
+    pub device_id: String,
+    #[serde(default)]
+    pub platform: String,
 }

@@ -391,6 +391,7 @@ pub async fn sync_koreader_books(
                 );
                 let ts = DateTime::from_timestamp(remote.timestamp, 0).unwrap_or_else(Utc::now);
                 let next = ReadingProgress {
+                    cycle: None,
                     book_id: book.id.clone(),
                     user_id: book.user_id.clone(),
                     cfi: None,

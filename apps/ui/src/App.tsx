@@ -6,6 +6,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -46,16 +47,12 @@ import {
 } from "lucide-react";
 import { BrandMark } from "./components/brand/BrandMark";
 import { SplashIntro } from "./components/brand/SplashIntro";
-import { StorageWorkspace } from "./components/library/StorageWorkspace";
 import { CommandPalette } from "./components/command/CommandPalette";
+import { ContinueReading } from "./components/library/ContinueReading";
 import { BookCard } from "./components/library/BookCard";
 import { BookMetadataModal } from "./components/library/BookMetadataModal";
-import { NotesWorkspace } from "./components/library/NotesWorkspace";
-import { OpdsCatalogWorkspace } from "./components/library/OpdsCatalogWorkspace";
 import { SendToKindleModal } from "./components/library/SendToKindleModal";
-import { SettingsPanel } from "./components/library/SettingsPanel";
-import { StatsDashboard } from "./components/library/StatsDashboard";
-import { VocabWorkspace } from "./components/library/VocabWorkspace";
+import { flushReadingActivity } from "./lib/readingTracker";
 import { AppLockOverlay } from "./components/security/AppLockOverlay";
 import { useIsMobile } from "./lib/useIsMobile";
 import {
@@ -119,6 +116,13 @@ function filterSupportedDropPaths(paths: string[]): string[] {
     return SUPPORTED_DROP_EXTENSIONS.has(ext);
   });
 }
+
+const StatsDashboard = lazy(() => import("./components/library/StatsDashboard").then(m => ({ default: m.StatsDashboard })));
+const StorageWorkspace = lazy(() => import("./components/library/StorageWorkspace").then(m => ({ default: m.StorageWorkspace })));
+const NotesWorkspace = lazy(() => import("./components/library/NotesWorkspace").then(m => ({ default: m.NotesWorkspace })));
+const VocabWorkspace = lazy(() => import("./components/library/VocabWorkspace").then(m => ({ default: m.VocabWorkspace })));
+const OpdsCatalogWorkspace = lazy(() => import("./components/library/OpdsCatalogWorkspace").then(m => ({ default: m.OpdsCatalogWorkspace })));
+const SettingsPanel = lazy(() => import("./components/library/SettingsPanel").then(m => ({ default: m.SettingsPanel })));
 
 const ReaderWorkspace = lazy(async () => {
   const reader = await import("./components/reader/ReaderWorkspace");
@@ -235,6 +239,7 @@ export function App() {
   const progressByBookId = useYomiriStore((s) => s.progressByBookId);
   const openTabs = useYomiriStore((s) => s.openTabs);
   const activeTabId = useYomiriStore((s) => s.activeTabId);
+  const journeyOpen = useYomiriStore((s) => s.activeNav === "stats" && Boolean(s.journeyBookId));
   const importing = useYomiriStore((s) => s.importing);
   const statusMessage = useYomiriStore((s) => s.statusMessage);
   const syncConfigView = useYomiriStore((s) => s.syncConfigView);
@@ -256,6 +261,7 @@ export function App() {
   const setCoverSize = useYomiriStore((s) => s.setCoverSize);
   const setSortBy = useYomiriStore((s) => s.setSortBy);
   const setStatusFilter = useYomiriStore((s) => s.setStatusFilter);
+  const commandPaletteOpen = useYomiriStore(s => s.commandPaletteOpen);
   const setCommandPaletteOpen = useYomiriStore((s) => s.setCommandPaletteOpen);
   const setSearchQuery = useYomiriStore((s) => s.setSearchQuery);
   const setActiveTab = useYomiriStore((s) => s.setActiveTab);
@@ -400,6 +406,10 @@ export function App() {
     null,
   );
   const [appLocked, setAppLocked] = useState(false);
+  useLayoutEffect(() => {
+    // A native modal sits above even the lock overlay. Dismiss it before paint.
+    if (appLocked) document.querySelector<HTMLDialogElement>("dialog.hr-quote-dialog[open]")?.close();
+  }, [appLocked]);
   const lastActivityRef = useRef<number>(Date.now());
 
   useEffect(() => {
@@ -450,7 +460,7 @@ export function App() {
   }, [appLockStatus, appLocked]);
 
   useEffect(() => {
-    const flush = () => void Promise.all([readingProgress.flushAll(), flushDrafts()]);
+    const flush = () => void Promise.all([readingProgress.flushAll(), flushReadingActivity(), flushDrafts()]);
     const onVisibility = () => {
       if (document.hidden) flush();
     };
@@ -468,7 +478,7 @@ export function App() {
   useEffect(() => {
     if (!isTauriRuntime() || appInfo?.platform !== "windows") return;
     const listener = getCurrentWindow().onCloseRequested(
-      async () => { await Promise.all([readingProgress.flushAll(), flushDrafts()]); },
+      async () => { await Promise.all([readingProgress.flushAll(), flushReadingActivity(), flushDrafts()]); },
     );
     return () => {
       void listener.then((unlisten) => unlisten());
@@ -583,6 +593,7 @@ export function App() {
     Boolean(activeHdzConflict) ||
     mobileDrawerOpen ||
     mobileSearchOpen ||
+    journeyOpen ||
     activeTabId !== "library";
 
   const pushedBackSentinelRef = useRef(false);
@@ -594,11 +605,17 @@ export function App() {
     } else if (!hasBackLayer) {
       pushedBackSentinelRef.current = false;
     }
-  }, [hasBackLayer, isMobile]);
+  }, [hasBackLayer, isMobile, activeTabId, journeyOpen]);
 
   useEffect(() => {
     if (!isMobile) return;
     const onPop = () => {
+      const card = document.querySelector<HTMLDialogElement>("dialog.hr-quote-dialog[open]");
+      if (card) {
+        window.history.pushState({ yomiriBack: true }, "");
+        card.dispatchEvent(new Event("cancel", { cancelable: true }));
+        return;
+      }
       if (metadataModalBook) {
         setMetadataModalBook(null);
       } else if (kindleModalBook) {
@@ -611,6 +628,8 @@ export function App() {
         setMobileSearchOpen(false);
       } else if (activeTabId !== "library") {
         setActiveTab("library");
+      } else if (journeyOpen) {
+        useYomiriStore.getState().showJourney(null);
       } else {
         pushedBackSentinelRef.current = false;
         return;
@@ -622,6 +641,7 @@ export function App() {
   }, [
     activeHdzConflict,
     activeTabId,
+    journeyOpen,
     isMobile,
     kindleModalBook,
     metadataModalBook,
@@ -656,10 +676,10 @@ export function App() {
     let list = baseBooks;
     if (activeNav !== "trash" && statusFilter !== "all") {
       list = list.filter((b) => {
-        const pct = progressByBookId[b.id]?.percentage ?? 0;
-        if (statusFilter === "unread") return pct <= 0;
-        if (statusFilter === "finished") return pct >= 99.5;
-        return pct > 0 && pct < 99.5;
+        const progress = progressByBookId[b.id];
+        if (statusFilter === "unread") return !progress;
+        if (statusFilter === "finished") return Boolean(progress?.cycle?.finished_at);
+        return Boolean(progress && !progress.cycle?.finished_at);
       });
     }
     if (activeNav === "recent" && !activeShelfId) return list;
@@ -889,9 +909,7 @@ export function App() {
       onOpen={(id) => void openBookInTab(id)}
       onToggleFavorite={(b) => void toggleFavorite(b)}
       onTogglePinned={(b) => void togglePinned(b)}
-      onToggleFinished={(id, done) =>
-        void setBookReadStatus(id, done ? "unread" : "finished")
-      }
+      onReadStatus={(id, status) => void setBookReadStatus(id, status)}
       onEditMetadata={(b) => setMetadataModalBook(b)}
       onSendToKindle={(b) => setKindleModalBook(b)}
       onExportHdz={(id) => void exportHdzPackage(id)}
@@ -1399,6 +1417,7 @@ export function App() {
           <ReaderWorkspace
             key={activeBookTab.bookId}
             tab={activeBookTab}
+            suspended={appLocked || commandPaletteOpen || mobileDrawerOpen || mobileSearchOpen || Boolean(metadataModalBook || kindleModalBook || activeHdzConflict)}
             webSearchUrl={settings.web_search_url}
           />
         </Suspense>
@@ -1647,6 +1666,7 @@ export function App() {
               </div>
             )}
 
+            <Suspense fallback={<p className="p-5 text-sm" role="status">{tr("Memuat…")}</p>}>
             {activeNav === "notes" && !activeShelfId ? (
               <NotesWorkspace
                 books={books}
@@ -1736,6 +1756,8 @@ export function App() {
                     : "flex-1 overflow-y-auto px-7 pt-3 pb-8"
                 }
               >
+                {settings.show_continue_reading !== false && activeNav === "all" &&
+                  !activeShelfId && !searchQuery.trim() && statusFilter === "all" && <ContinueReading />}
                 <div
                   className={
                     viewMode === "list" ? "flex flex-col gap-1" : "grid"
@@ -1766,6 +1788,8 @@ export function App() {
                 </div>
               </div>
             )}
+
+            </Suspense>
 
             {!isMobile && showGridChrome && (
               <div className="flex h-12 shrink-0 items-center justify-end gap-5 px-6">

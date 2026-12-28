@@ -686,11 +686,24 @@ fn list_all_progress(state: State<'_, AppState>) -> Result<Vec<ReadingProgress>,
 #[tauri::command]
 fn save_reading_progress(
     state: State<'_, AppState>,
-    progress: ReadingProgress,
-) -> Result<(), String> {
+    mut progress: ReadingProgress,
+) -> Result<Option<yomiri_models::ReadingCycle>, String> {
+    validate_record_id(&progress.book_id)?;
+    progress.device_id = Some(
+        state
+            .storage
+            .get_or_create_device_id()
+            .map_err(|e| e.to_string())?,
+    );
+    progress.deleted_at = None;
     state
         .storage
         .save_reading_progress(&progress)
+        .map_err(|e| e.to_string())?;
+    state
+        .storage
+        .get_reading_progress(&progress.book_id)
+        .map(|p| p.and_then(|v| v.cycle))
         .map_err(|e| e.to_string())
 }
 
@@ -964,16 +977,14 @@ fn delete_custom_font(state: State<'_, AppState>, font_id: String) -> Result<(),
 }
 
 #[tauri::command]
-fn record_reading_heartbeat(
+fn record_reading_activity(
     state: State<'_, AppState>,
-    book_id: String,
-    date_ymd: String,
-    delta_seconds: i64,
-    device_id: Option<String>,
-) -> Result<i64, String> {
+    activity: yomiri_models::ReadingActivity,
+) -> Result<(), String> {
+    validate_record_id(&activity.book_id)?;
     state
         .storage
-        .record_reading_heartbeat(&book_id, &date_ymd, delta_seconds, device_id.as_deref())
+        .record_reading_activity(activity)
         .map_err(|e| e.to_string())
 }
 
@@ -986,6 +997,9 @@ fn get_reading_stats(
     custom_start_ymd: Option<String>,
     custom_end_ymd: Option<String>,
 ) -> Result<ReadingStatsSummary, String> {
+    if let Some(id) = &book_id {
+        validate_record_id(id)?;
+    }
     state
         .storage
         .get_reading_stats_with_range(
@@ -999,11 +1013,62 @@ fn get_reading_stats(
 }
 
 #[tauri::command]
+fn get_reading_goals(
+    state: State<'_, AppState>,
+    today_ymd: String,
+) -> Result<yomiri_models::GoalStatus, String> {
+    state
+        .storage
+        .reading_goals(&today_ymd)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_reading_goals(
+    state: State<'_, AppState>,
+    goals: yomiri_models::ReadingGoals,
+    daily_minutes: u32,
+) -> Result<(), String> {
+    state
+        .storage
+        .save_reading_goals(&goals, daily_minutes)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_book_journey(
+    state: State<'_, AppState>,
+    book_id: String,
+    today_ymd: String,
+    offset: u32,
+) -> Result<yomiri_models::BookJourney, String> {
+    validate_record_id(&book_id)?;
+    state
+        .storage
+        .book_journey(&book_id, &today_ymd, offset)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_book_deadline(
+    state: State<'_, AppState>,
+    book_id: String,
+    due_day: Option<String>,
+) -> Result<(), String> {
+    validate_record_id(&book_id)?;
+    state
+        .storage
+        .set_book_deadline(&book_id, due_day.as_deref())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn mark_book_status(
     state: State<'_, AppState>,
     book_id: String,
     status: String,
 ) -> Result<(), String> {
+    validate_record_id(&book_id)?;
     state
         .storage
         .mark_book_status(&book_id, &status)
@@ -1191,6 +1256,61 @@ async fn save_quote_archive(
     Ok(true)
 }
 
+fn card_bytes(name: &str, extension: &str, data: &str) -> Result<Vec<u8>, String> {
+    if name.len() > 128
+        || !name.ends_with(&format!(".{extension}"))
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+        || name.starts_with('.')
+        || !matches!(extension, "png" | "svg")
+        || data.len() > 32 * 1024 * 1024
+    {
+        return Err("Berkas kartu tidak valid.".into());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(|_| "Gambar tidak valid.")?;
+    let valid = match extension {
+        "png" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+        "svg" => bytes.starts_with(b"<svg ") && bytes.ends_with(b"</svg>"),
+        _ => false,
+    };
+    valid
+        .then_some(bytes)
+        .ok_or_else(|| "Gambar tidak valid.".into())
+}
+
+fn write_card(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    let dir = path.parent().ok_or("Folder tidak ditemukan.")?;
+    yomiri_storage::space::ensure(dir, bytes.len() as u64).map_err(|e| e.to_string())?;
+    let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+    temp.write_all(bytes).map_err(|e| e.to_string())?;
+    temp.as_file().sync_all().map_err(|e| e.to_string())?;
+    temp.persist(path).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn card_export_validates_before_replacing_a_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("Yomiri_recap.png");
+    fs::write(&file, b"previous").unwrap();
+    let save = |name, extension, payload| {
+        let bytes = card_bytes(name, extension, payload)?;
+        write_card(&file, &bytes)
+    };
+    let png = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\n");
+    assert!(save("../invalid.png", "png", &png).is_err());
+    assert!(save("bad.svg", "svg", &png).is_err());
+    assert!(save("bad.png", "png", "not base64").is_err());
+    assert_eq!(fs::read(&file).unwrap(), b"previous");
+    save("Yomiri_recap.png", "png", &png).unwrap();
+    assert_eq!(fs::read(&file).unwrap(), b"\x89PNG\r\n\x1a\n");
+}
+
 #[tauri::command]
 async fn save_binary_export(
     app: AppHandle,
@@ -1199,13 +1319,11 @@ async fn save_binary_export(
     extension: String,
     data_base64: String,
 ) -> Result<bool, String> {
+    let bytes = card_bytes(&default_name, &extension, &data_base64)?;
+    drop(data_base64);
     let dest = save_file_async(
         &app,
-        dialog_text(
-            &app,
-            ("Simpan kartu kutipan", "Gambar"),
-            ("Save quote card", "Image"),
-        ),
+        dialog_text(&app, ("Simpan kartu", "Gambar"), ("Save card", "Image")),
         &default_name,
         &[extension.as_str()],
     )
@@ -1215,18 +1333,8 @@ async fn save_binary_export(
         return Ok(false);
     };
 
-    if !matches!(extension.as_str(), "png" | "svg") {
-        return Err("Format tidak didukung.".into());
-    }
-    let raw_b64 = data_base64
-        .split_once(',')
-        .map(|(_, b)| b)
-        .unwrap_or(&data_base64);
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(raw_b64.trim())
-        .map_err(|e| format!("Gagal decode gambar: {e}"))?;
     export_to_picked_dest(&app, &state.storage, fp, &extension, |path| {
-        fs::write(path, bytes).map_err(|e| format!("Gagal menyimpan berkas: {e}"))
+        write_card(path, &bytes)
     })?;
     Ok(true)
 }
@@ -2720,8 +2828,12 @@ pub fn run() {
             list_custom_fonts,
             pick_and_import_font,
             delete_custom_font,
-            record_reading_heartbeat,
+            record_reading_activity,
             get_reading_stats,
+            get_reading_goals,
+            save_reading_goals,
+            get_book_journey,
+            set_book_deadline,
             mark_book_status,
             export_annotations,
             pick_and_import_annotations,

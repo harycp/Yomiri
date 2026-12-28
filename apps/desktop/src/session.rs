@@ -32,6 +32,7 @@ pub struct OpenedBookSession {
     pub toc: Vec<TocNode>,
     pub sections: Vec<SectionInfo>,
     pub progress: Option<ReadingProgress>,
+    pub reading_pace: Option<f64>,
     pub page_dimensions: Vec<(u32, u32)>,
 }
 
@@ -250,6 +251,7 @@ pub fn open_book_session(
         toc: doc.toc().to_vec(),
         sections: doc.sections().to_vec(),
         progress,
+        reading_pace: storage.recent_reading_pace(book_id)?,
         page_dimensions: doc.page_dimensions(),
     })
 }

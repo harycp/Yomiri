@@ -39,6 +39,20 @@ If you installed a debug build, export a full backup to a separate location
 and verify it before uninstalling that build. Install the release and restore
 your backup. Future signed releases can update the app in place.
 
+## Your Reading Journey in v0.4.0
+
+Resume one of your three most recent unfinished books from the library. Open
+**Reading stats** to explore your calendar or choose a book to see its history.
+Set a finish date to get a daily reading plan as Yomiri learns your pace.
+
+- **[Focus sessions](docs/OFFLINE_GUIDE.md#reading-stats-and-focus)** track active reading. Pause for a break and review your pages, highlights and notes when you finish.
+- **[Reading goals](docs/OFFLINE_GUIDE.md#reading-stats-and-focus)** let you choose minutes, reading days or books finished. Try a 7-day or 30-day challenge.
+- **[Recap cards](docs/OFFLINE_GUIDE.md#continue-reading-and-recaps)** turn a week, month, year or finished book into a shareable image. Titles and covers start hidden.
+
+**Upgrading from v0.3.1?** Save a full ZIP outside the app first. Update every
+device before syncing so older builds cannot overwrite the new history.
+[Read the upgrade guide](docs/OFFLINE_GUIDE.md#finish-or-reread-a-book).
+
 ## Inside the reader
 
 | When you want to… | Yomiri lets you… |

@@ -3,6 +3,8 @@ import { usePageSwipe } from "../../lib/usePageSwipe";
 import { appLocale, tr } from "../../lib/i18n";
 import { openWebSearch as launchSearch } from "../../lib/tauri";
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -43,6 +45,7 @@ import {
 } from "../../lib/readAloudEngine";
 import { paperSound } from "../../lib/paperAudio";
 import { eventMatchesAction } from "../../lib/shortcuts";
+import { useFocusSession } from "./FocusSession";
 import { useIsMobile } from "../../lib/useIsMobile";
 import {
   type FriendlyVoiceOption,
@@ -50,11 +53,6 @@ import {
   type SleepTimerMode,
   discoverLocalVoices,
 } from "../../lib/speechController";
-import {
-  acquirePdfDocument,
-  hasPageSizedImage,
-  renderPdfPageToPngBytes,
-} from "../../lib/pdfDocumentCache";
 import {
   analyzePdfDocumentProfile,
   selectPdfText,
@@ -86,6 +84,7 @@ import {
   type RsvpToken,
   extractRsvpTokensFromProse,
   findPaperPreset,
+  prepareConversion,
   runReadingAidsPipeline,
 } from "../../lib/readingAids";
 import {
@@ -139,7 +138,7 @@ import { FixedDocumentViewer } from "./FixedDocumentViewer";
 import { FootnotePopover } from "./FootnotePopover";
 import { NoteEditorDrawer } from "./NoteEditorDrawer";
 import { PaperTurnOverlay, type PaperTurnSnapshot } from "./PaperTurnOverlay";
-import { PdfCanvasViewer, type PdfSelectionPayload } from "./PdfCanvasViewer";
+import type { PdfSelectionPayload } from "./PdfCanvasViewer";
 import { ReadAloudBar } from "./ReadAloudBar";
 import { ReadingRulerOverlay } from "./ReadingRulerOverlay";
 import { RsvpOverlay } from "./RsvpOverlay";
@@ -150,8 +149,13 @@ import {
 import { TocTree, collectSectionTocNodes, filterTocTree } from "./TocTree";
 import { TypographyInspector } from "./TypographyInspector";
 
+const PdfCanvasViewer = lazy(() =>
+  import("./PdfCanvasViewer").then(m => ({ default: m.PdfCanvasViewer })),
+);
+
 interface ReaderWorkspaceProps {
   tab: OpenBookTab;
+  suspended: boolean;
   webSearchUrl?: string;
 }
 
@@ -204,7 +208,7 @@ function measureContentColumnCount(
   return Math.max(1, Math.round((contentSpan + colGap) / Math.max(colStep, 1)));
 }
 
-export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
+export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspaceProps) {
   const theme = useYomiriStore((s) => s.theme);
   const globalTypography = useYomiriStore((s) => s.settings.typography);
   const globalNoteTags = useYomiriStore((s) => s.settings.note_tags);
@@ -247,7 +251,11 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   const [sectionError, setSectionError] = useState<string | null>(null);
   const [pdfPageCount, setPdfPageCount] = useState<number | null>(null);
   const [pdfOutline, setPdfOutline] = useState<TocNode[] | null>(null);
-  const [pdfViewMode, setPdfViewMode] = useState<"fixed" | "reflow">("fixed");
+  const [pdfViewMode, setPdfViewMode] = useState<"fixed" | "reflow">(
+    () => session.book.format.toLowerCase() === "pdf" && session.progress?.cfi && !pendingJump ? "reflow" : "fixed",
+  );
+  const [rsvpPlaying, setRsvpPlaying] = useState(false);
+  const [inkActive, setInkActive] = useState(false);
   const [pdfReflowMeta, setPdfReflowMeta] = useState({
     usedOcr: false,
     hasDigital: false,
@@ -401,7 +409,6 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   const isReflowable = (!isPdf && !isComic && !isFixedDoc) || isPdfReflow;
 
   useEffect(() => {
-    setPdfViewMode("fixed");
     setPdfSource(null);
     attemptedScans.current.clear();
   }, [bookId]);
@@ -698,9 +705,10 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     void reloadBookData();
   }, [reloadBookData]);
 
-  // Active Reading Tracker (20s heartbeat, 90s idle timeout, midnight split)
+  // Track only the foreground reader and flush before leaving this book.
   useEffect(() => {
     const tracker = new ActiveReadingTracker(bookId, {
+      pace: session.reading_pace,
       onSessionTick: (secs) => setSessionSeconds(secs),
     });
     trackerRef.current = tracker;
@@ -710,10 +718,6 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
       trackerRef.current = null;
     };
   }, [bookId]);
-
-  useEffect(() => {
-    trackerRef.current?.setKeepAlive(autoScrollActive || Boolean(rsvpState));
-  }, [autoScrollActive, rsvpState]);
 
   // Compute pixel-exact multi-column pagination geometry with responsive margins
   // and optimal editorial book measure (~66-74 chars/line at default settings).
@@ -813,7 +817,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
       saved &&
       !pendingJump &&
       saved.chapter_index === currentSection &&
-      !isPdf
+      (!isPdf || isPdfReflow)
     ) {
       pendingRestoreXPathRef.current = saved.xpath ?? null;
       resumePageRef.current = saved.page;
@@ -821,7 +825,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     } else {
       pendingRestoreXPathRef.current = null;
     }
-  }, [bookId, currentSection, isPdf, pendingJump, session.progress]);
+  }, [bookId, currentSection, isPdf, isPdfReflow, pendingJump, session.progress]);
 
   // Clean up CSS highlights and animation frame on unmount
   useEffect(() => {
@@ -1179,6 +1183,9 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
       });
       void (async () => {
         try {
+          const { acquirePdfDocument, hasPageSizedImage, renderPdfPageToPngBytes } =
+            await import("../../lib/pdfDocumentCache");
+          if (cancelled) return;
           const acquired = await acquirePdfDocument(bookId, protocolOrigin);
           if (cancelled) {
             acquired.release();
@@ -1332,8 +1339,26 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     setNoteBadges(pins);
   }, [isReflowable]);
 
-  // Run the strict 5-Stage Anti-Drift Pipeline (zhConvert -> textRules -> CSS.highlights -> textColor -> bionic)
+  // Load just the selected local dictionary before running the synchronous
+  // pipeline. Highlights must be anchored only after conversion settles.
+  const mode = typography.zh_convert;
+  const [prepared, setPrepared] = useState<typeof mode>("none");
+  useEffect(() => {
+    if (!isReflowable || mode === "none") return;
+    let live = true;
+    void prepareConversion(mode).then(() => {
+      if (live) setPrepared(mode);
+    }).catch(() => {
+      if (live) {
+        setPrepared(mode);
+        setStatusMessage(tr("Konversi tulisan tidak tersedia. Teks asli ditampilkan."));
+      }
+    });
+    return () => { live = false; };
+  }, [mode, isReflowable, setStatusMessage]);
+
   useLayoutEffect(() => {
+    if (mode !== "none" && prepared !== mode) return;
     if (!isReflowable || loadingSection || sectionError || !sectionPayload) {
       return;
     }
@@ -1343,7 +1368,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     runReadingAidsPipeline({
       proseRoot: prose,
       bookId,
-      zhConvert: typography.zh_convert,
+      zhConvert: mode,
       textRules,
       textColor: typography.text_color,
       bionicReading: typography.bionic_reading,
@@ -1392,7 +1417,8 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     textRules,
     typography.bionic_reading,
     typography.text_color,
-    typography.zh_convert,
+    mode,
+    prepared,
   ]);
 
   // Update note badge positions on page turn or scroll
@@ -1522,6 +1548,12 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     typography.auto_scroll_speed,
   ]);
 
+  // Retain the last settled text anchor across layout-only changes, even when
+  // a delayed measurement runs before a pending IPC save has returned.
+  const settledAnchor = useRef<{
+    section: number; page: number; xpath: string; snippet: string | null;
+  } | null>(null);
+
   // Recompute total column/spread count & execute pending jump (XPath / anchor / search / end-of-chapter)
   useLayoutEffect(() => {
     if (!isReflowable || loadingSection || sectionError || !sectionPayload) {
@@ -1578,6 +1610,14 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
         }
       }
 
+      const previous = settledAnchor.current;
+      if (previous && previous.section === currentSection &&
+          !pendingPageGoalRef.current && !pendingRestoreXPathRef.current &&
+          resumePageRef.current === null && returnTop.current === null && !peek.current) {
+        pendingRestoreXPathRef.current = previous.xpath;
+        excerptRef.current = previous.snippet;
+        resumePageRef.current = previous.page;
+      }
       const savedPage = resumePageRef.current;
       const block = resolveXPath(pendingRestoreXPathRef.current, prose);
       const exact = resumeRange(block, excerptRef.current);
@@ -1697,10 +1737,8 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   }, [currentPage, isPaginated, isReflowable, scrollRatio, totalPages]);
 
   const computedProgressPct = useMemo(() => {
-    if (isPdfReflow)
-      return Number(
-        (((currentSection + intraSectionRatio) / totalUnits) * 100).toFixed(1),
-      );
+    // The same physical PDF page has the same percentage in both renderers.
+    if (isPdf) return Number((((currentSection + 1) / totalUnits) * 100).toFixed(2));
     if (isReflowable && session.sections.length > 0) {
       return calculateByteWeightedProgress(
         session.sections,
@@ -1713,19 +1751,11 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   }, [
     currentSection,
     intraSectionRatio,
-    isPdfReflow,
+    isPdf,
     isReflowable,
     session.sections,
     totalUnits,
   ]);
-
-  // Update EWMA ETA whenever progress advances
-  useEffect(() => {
-    const nextEta = trackerRef.current?.updateProgressPct(computedProgressPct);
-    if (nextEta !== undefined) {
-      setEtaMinutes(nextEta);
-    }
-  }, [computedProgressPct]);
 
   useLayoutEffect(() => {
     return () => {
@@ -1737,6 +1767,41 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   const resumeReady = isReflowable
     ? positionedSection != null && positionedSection === sectionPayload
     : !isPdf || Boolean(pdfPageCount);
+  const readingReady = resumeReady && (!isReflowable ||
+    (!loadingSection && !sectionError && sectionPayload?.index === currentSection));
+  const focus = useFocusSession(tab,sessionSeconds,bookNotes,readingReady&&!suspended);
+  const trackerMode = suspended || focus.panel || quoteCard || !readingReady || inspectorOpen ||
+    (isMobile && tocOpen) ? "paused"
+    : editingNote || inkActive ? "study"
+    : readAloudPlaying ? "listening"
+    : rsvpState ? (rsvpPlaying ? "automatic" : "paused")
+    : autoScrollActive ? "automatic" : "reading";
+  useEffect(() => {
+    trackerRef.current?.setMode(trackerMode);
+  }, [trackerMode]);
+
+  const previousPage = useRef<{section:number; page:number} | null>(null);
+  useEffect(() => {
+    if (!readingReady || pendingJump || returnBanner) return;
+    const page = isPaginated ? currentPage : currentSection;
+    const prior = previousPage.current;
+    previousPage.current = {section: currentSection, page};
+    if (prior && (!isReflowable || isPaginated)) {
+      const step = isPdf || !isReflowable
+        ? currentSection - prior.section
+        : currentSection===prior.section ? page-prior.page
+        : currentSection===prior.section+1 && page===0 ? 1 : 0;
+      const subpage = isPdfReflow && currentSection===prior.section ? page-prior.page : 0;
+      if (Math.abs(step)===1 || Math.abs(subpage)===1) {
+        trackerRef.current?.pageTurn();
+        if ((step===1 || subpage===1) && focus.active) focus.advance();
+      }
+    }
+    const nextEta = trackerRef.current?.updateProgressPct(computedProgressPct);
+    if (nextEta !== undefined) setEtaMinutes(nextEta);
+  }, [readingReady, pendingJump, returnBanner, currentPage, currentSection,
+    isPaginated, isReflowable, isPdf, isPdfReflow, computedProgressPct]);
+
   useEffect(() => {
     if (!resumeNotice) return;
     const dismiss = () => {
@@ -1788,6 +1853,9 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
         if (visible) {
           xpath = visible.xpath;
           snippet = visible.snippet;
+          settledAnchor.current = {
+            section: currentSection, page: currentPage + 1, xpath, snippet,
+          };
           cfi = buildLocationCfi(
             currentSection,
             visible.xpath,
@@ -1809,7 +1877,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
         percentage: computedProgressPct,
         page: isPaginated ? currentPage + 1 : currentSection + 1,
         snippet_text: snippet,
-        device_id: "desktop",
+        device_id: null,
         updated_at: new Date().toISOString(),
       };
     });
@@ -2291,6 +2359,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
               lang,
             );
           } else {
+            const { acquirePdfDocument } = await import("../../lib/pdfDocumentCache");
             const acquired = await acquirePdfDocument(bookId, protocolOrigin);
             try {
               const page = await acquired.doc.getPage(currentSection + 1);
@@ -2395,6 +2464,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   // Keyboard shortcuts: Page stepping + Search + Bookmark + Read Aloud + Escape dismiss
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (focus.panel) return;
       if (eventMatchesAction(e, "reader_search", userShortcuts)) {
         e.preventDefault();
         setTocOpen(true);
@@ -2473,6 +2543,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
+    focus.panel,
     handlePatchTypography,
     handleToggleBookmark,
     handleToggleReadAloud,
@@ -3229,8 +3300,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   const etaLabel = formatEtaMinutes(etaMinutes);
 
   const chromeShown =
-    !isMobile ||
-    mobileChromeVisible ||
+    (!focus.hidden && (!isMobile || mobileChromeVisible)) ||
     tocOpen ||
     inspectorOpen ||
     Boolean(editingNote) ||
@@ -3238,6 +3308,12 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
 
   return (
     <div className="hr-open-reader relative flex min-h-0 flex-1 flex-col overflow-hidden">
+      {focus.overlay}
+      {focus.active && !chromeShown && (
+        <div className="flex min-h-10 shrink-0 items-center justify-end px-3">
+          {focus.button}
+        </div>
+      )}
       {chromeShown && <div className="hr-progress-line pointer-events-none absolute inset-x-0 bottom-0 z-20 h-0.5"
         aria-hidden="true" style={{ transformOrigin: isRtl ? "right" : "left", background: "var(--hr-accent)", opacity: .42,
           transform: "scaleX(" + Math.min(1, Math.max(0, computedProgressPct / 100)) + ")" }} />}
@@ -3666,6 +3742,18 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                   </select>
                 </div>
                 <div className="flex-1 overflow-y-auto px-2.5 pb-3">
+                  {session.progress?.cycle && !bookmarkFilter && (
+                    <div className="px-3 py-2 text-xs tabular-nums text-[var(--hr-text-muted)]">
+                      {tr("Posisi terjauh {0}%", session.progress.cycle.furthest_percentage.toFixed(1))}
+                      {session.progress.cycle.finished_at && (
+                        <div className="mt-1">
+                          {session.progress.cycle.started_at
+                            ? tr("Selesai pada {0}", new Date(session.progress.cycle.finished_at).toLocaleDateString(appLocale))
+                            : tr("Selesai")}
+                        </div>
+                      )}
+                    </div>
+                  )}
                   {history.length > 0 && !bookmarkFilter && (
                     <details className="hr-card-inset mb-3 text-xs">
                       <summary className="cursor-pointer p-3 font-medium">{tr("Riwayat otomatis")} · {history.length}</summary>
@@ -3837,6 +3925,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
 
         {/* Format-Specific Viewport */}
         {isPdf && !isPdfReflow ? (
+          <Suspense fallback={<p className="m-auto text-sm">{tr("Memuat…")}</p>}>
           <PdfCanvasViewer
             motion={pageTurnMode}
             rtl={isRtl}
@@ -3845,6 +3934,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
             currentPage={currentSection}
             hasCover={Boolean(session.book.cover_hash)}
             notes={visibleBookNotes}
+            onInkActive={setInkActive}
             onSwitchToReflow={() => setPdfViewMode("reflow")}
             onTotalPagesLoaded={setPdfPageCount}
             onOutlineLoaded={setPdfOutline}
@@ -3857,6 +3947,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
             }}
             onStatus={setStatusMessage}
           />
+          </Suspense>
         ) : isComic ? (
           <ComicViewer
             motion={pageTurnMode}
@@ -4430,6 +4521,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
             color: "var(--hr-text-muted)",
           }}
         >
+          {focus.button}
           <span className="shrink-0 font-medium tabular-nums">
             {computedProgressPct.toFixed(1)}%
           </span>
@@ -4651,6 +4743,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
       {rsvpState && (
         <RsvpOverlay
           tokens={rsvpState.tokens}
+          onPlayingChange={setRsvpPlaying}
           initialWpm={typography.rsvp_wpm}
           onChangeWpm={(wpm) => handlePatchTypography({ rsvp_wpm: wpm })}
           onClose={handleCloseRsvp}

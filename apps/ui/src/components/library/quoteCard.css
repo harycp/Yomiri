@@ -68,11 +68,11 @@
   min-width: 0;
 }
 
-.hr-quote-settings fieldset:nth-child(2) legend {
+.hr-quote-settings fieldset:nth-of-type(2) legend {
   float: left;
 }
 
-.hr-quote-settings fieldset:nth-child(2) div {
+.hr-quote-settings fieldset:nth-of-type(2) div {
   clear: both;
 }
 
@@ -212,4 +212,15 @@
 @keyframes hr-card-in {
   from { opacity: .65; transform: translateY(3px); }
   to { opacity: 1; transform: translateY(0); }
+}
+
+.hr-quote-actions .hr-pill-btn {
+  white-space: nowrap;
+  padding-inline: 8px;
+}
+.hr-quote-actions .hr-pill-btn:first-child:not(:only-child) {
+  flex-grow: 1.55;
+}
+@media (max-width: 360px), (max-height: 500px) {
+  .hr-quote-actions .hr-pill-btn { font-size: 12px; }
 }

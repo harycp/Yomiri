@@ -18,7 +18,6 @@
  * - Visual line & vertical-rl column clusterer for the stepped Reading Ruler
  */
 
-import * as OpenCC from "opencc-js";
 import type { TextColorConfig, TextRule } from "./tauri";
 
 export type ZhConvertMode = "none" | "s2t" | "t2s" | "s2tw" | "s2twp" | "s2hk";
@@ -189,12 +188,9 @@ const CONVERTER_CACHE = new Map<
 >();
 const ORIGINAL_TEXT_CACHE = new WeakMap<Text, string>();
 
-function getOpenCcConverter(
-  mode: Exclude<ZhConvertMode, "none">,
-): (s: string) => string {
-  const cached = CONVERTER_CACHE.get(mode);
-  if (cached) return cached;
-
+export async function prepareConversion(mode: Exclude<ZhConvertMode, "none">) {
+  if (CONVERTER_CACHE.has(mode)) return;
+  const OpenCC = mode === "t2s" ? await import("opencc-js/t2cn") : await import("opencc-js/cn2t");
   let converter: (s: string) => string;
   switch (mode) {
     case "s2t":
@@ -214,7 +210,6 @@ function getOpenCcConverter(
       break;
   }
   CONVERTER_CACHE.set(mode, converter);
-  return converter;
 }
 
 function shouldSkipAidsElement(el: Element | null, root: HTMLElement): boolean {
@@ -301,7 +296,8 @@ export function applyZhConvertStage(
   mode: ZhConvertMode,
 ): void {
   if (mode === "none") return;
-  const convert = getOpenCcConverter(mode);
+  const convert = CONVERTER_CACHE.get(mode);
+  if (!convert) return;
   const cjkRegex = /[\u3400-\u9fff\uf900-\ufaff]/;
 
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);

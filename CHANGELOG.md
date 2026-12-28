@@ -3,6 +3,28 @@
 This log tracks changes readers and people running the Gateway will notice.
 Published builds will appear on [GitHub Releases](https://github.com/harycp/Yomiri/releases).
 
+## 0.4.0
+
+### Your Reading Journey
+
+- Pick up one of your three most recent unfinished books from the library. Hide the row whenever you like and bring it back in General settings.
+- Open a book’s reading journey to see your sessions, furthest position, annotations and completions. Mark it finished without moving your bookmark, or read it again while keeping past completions.
+- Compare periods, explore your reading calendar and see which books and formats took the most time. Reading, listening and study time are tracked separately on your device.
+
+### Make time for a book
+
+- Set daily or weekly targets, plan how many books to finish, or try a 7-day or 30-day challenge. Set a deadline for one book to see a daily plan based on your pace.
+- Start a [focus session](docs/OFFLINE_GUIDE.md#reading-stats-and-focus) with a timer or read without a time limit. Review pages advanced, highlights and notes at the end.
+
+### Share a milestone
+
+- Create [weekly, monthly, yearly and book completion cards](docs/OFFLINE_GUIDE.md#continue-reading-and-recaps). Titles and covers start hidden. Your note text stays private.
+- Save PNG or SVG, export a carousel as a ZIP or share a PNG directly on Android. The reader now loads the PDF viewer and script conversion tools on demand.
+
+### Upgrading your library
+
+Save a full ZIP outside the app before updating. Upgrade all devices before syncing. Older versions may discard new activity and completion records. Existing reading positions and daily totals carry over. Earlier daily totals cannot reconstruct individual sessions, and completion dates for previously finished books are approximate. [Upgrade guide](docs/OFFLINE_GUIDE.md#finish-or-reread-a-book)
+
 ## 0.3.1
 
 ### Pick up where you left off

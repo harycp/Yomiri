@@ -196,6 +196,10 @@ pub struct SyncDeltaBundle {
     #[serde(default)]
     pub reading_sessions: Vec<ReadingSession>,
     #[serde(default)]
+    pub reading_activities: Vec<crate::ReadingActivity>,
+    #[serde(default)]
+    pub reading_cycles: Vec<crate::ReadingCycle>,
+    #[serde(default)]
     pub user_settings: Option<UserSettings>,
     #[serde(default)]
     pub book_style_overrides: Vec<BookStyleOverride>,
@@ -218,6 +222,8 @@ impl SyncDeltaBundle {
             + self.bookmarks.len()
             + self.vocab_words.len()
             + self.reading_sessions.len()
+            + self.reading_activities.len()
+            + self.reading_cycles.len()
             + usize::from(self.user_settings.is_some())
             + self.book_style_overrides.len()
             + self.text_rules.len()
