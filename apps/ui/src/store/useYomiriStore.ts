@@ -38,7 +38,6 @@ import {
   restoreBook,
   saveReadingProgress,
   saveSettings,
-  searchBooks,
   syncNow,
   toggleBookFavorite,
   toggleBookPinned,
@@ -92,6 +91,7 @@ export interface PendingJumpTarget {
 }
 
 export interface OpenBookTab {
+  focusMinutes?:number;
   focus?: import("../lib/focusSession").FocusRun;
   bookId: string;
   session: OpenedBookSession;
@@ -374,7 +374,7 @@ export const useYomiriStore = create<YomiriState>((set, get) => ({
   },
 
   setActiveNav: (activeNav) => {
-    set({ activeNav, activeShelfId: null, activeTabId: "library", journeyBookId: null });
+    set({ activeNav, searchQuery:"", activeShelfId: null, activeTabId: "library", journeyBookId: null });
     if (activeNav === "trash") {
       void listDeletedBooks().then((deletedBooks) => set({ deletedBooks }));
     }
@@ -418,9 +418,7 @@ export const useYomiriStore = create<YomiriState>((set, get) => ({
   setActiveTab: (activeTabId) => set({ activeTabId }),
 
   setSearchQuery: async (q) => {
-    set({ searchQuery: q, activeShelfId: null });
-    const results = q.trim() ? await searchBooks(q) : await listBooks(false);
-    set({ books: results });
+    set({ searchQuery: q.slice(0, 200) });
   },
 
   bootstrap: async () => {
@@ -563,6 +561,7 @@ export const useYomiriStore = create<YomiriState>((set, get) => ({
 
   openBookAtLocation: async (bookId, target) => {
     await get().openBookInTab(bookId);
+    if (!get().openTabs.some(t=>t.bookId===bookId)) return;
     const jump: PendingJumpTarget = {
       ...target,
       nonce: Date.now(),

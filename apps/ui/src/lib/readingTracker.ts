@@ -36,6 +36,7 @@ export async function flushReadingActivity(strict = false) {
 }
 
 export class ActiveReadingTracker {
+  set layout(value: string) { this.clock.setLayout(value); }
   private clock: ActivityClock;
   private mode: ReadingMode = "paused";
   private visible = false;

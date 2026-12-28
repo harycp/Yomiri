@@ -43,6 +43,13 @@ your backup. Future signed releases can update the app in place.
 
 Install v0.4.1 manually if you use an older version. For the next release, open **Settings → General → App updates**, check for updates and choose **Update**. You can keep reading during the download. When you are ready, choose **Install and restart** on Windows or **Install** on Android and follow any system prompts. [How updates work](docs/OFFLINE_GUIDE.md#updates)
 
+## Find your next read in v0.5.0
+
+- **Search your library** by title, author, series or ISBN. Find a quote, note or word across books and include previously recognized pages when needed.
+- **Smart shelves** adapt to changes in your collection. Save a rule such as unread Indonesian books available on this device. Set a series and volume number from a result.
+- **Pick a book** for a short focus session or an open-ended read. Suggestions and time estimates run locally.
+- **Explore** two Indonesian reading paths with six books from [Penerbit BRIN](https://penerbit.brin.go.id/press/openaccess). Compare editions, save a wishlist and download one file at a time. See [coverage and attribution](docs/CATALOG_SOURCES.md) and [how to use discovery](docs/OFFLINE_GUIDE.md#find-and-save-books).
+
 ## Your Reading Journey in v0.4.0
 
 Resume one of your three most recent unfinished books from the library. Open
@@ -107,7 +114,7 @@ The 0.2 development line opens your local library without a Yomiri account, host
 - **Storage** shows estimated vault usage and lists missing book files. Snapshots include the database. A full ZIP adds local books, covers, fonts and dictionaries.
 - **Personal sync** runs on request. Choose a desktop folder, WebDAV or S3-compatible storage. Connected folders may be uploaded by another application.
 - **App language** defaults to Bahasa Indonesia. Choose English under **Pengaturan → Umum → Bahasa aplikasi** on Windows or Android. Both languages work offline.
-- **Catalogs** include 11 collections. Browse [Wikisumber Indonesia](https://id.wikisource.org/) alongside Project Gutenberg, Wikisource in four other languages, Unglue.it, ManyBooks, Wolne Lektury, Bibliothèque numérique romande and The Anarchist Library. Search up to three saved collections together, or add your own OPDS feed. Available covers load automatically as you browse. See the [directory](apps/ui/src/lib/catalogs.json). Availability and reuse rights vary by title and country.
+- **Catalogs** include 11 online collections alongside the bundled BRIN reading paths. Browse [Wikisumber Indonesia](https://id.wikisource.org/) alongside Project Gutenberg, Wikisource in four other languages, Unglue.it, ManyBooks, Wolne Lektury, Bibliothèque numérique romande and The Anarchist Library. Search up to three saved collections together, or add your own OPDS feed. Available covers load automatically as you browse. See the [directory](apps/ui/src/lib/catalogs.json). Availability and reuse rights vary by title and country.
 - **Updates** use GitHub Releases. Checks are manual by default. Installing a verified update always requires your confirmation.
 
 See [offline use and recovery](docs/OFFLINE_GUIDE.md) and [privacy and permissions](PRIVACY.md). The old self-hosted service remains available at [v0.1.1](https://github.com/harycp/Yomiri/tree/v0.1.1).

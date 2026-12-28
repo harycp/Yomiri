@@ -1797,10 +1797,11 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
         if ((step===1 || subpage===1) && focus.active) focus.advance();
       }
     }
+    if (trackerRef.current) trackerRef.current.layout = [isReflowable ? "text" : "page",isPaginated,typography.font_size_px,window.innerWidth,window.innerHeight].join("-");
     const nextEta = trackerRef.current?.updateProgressPct(computedProgressPct);
     if (nextEta !== undefined) setEtaMinutes(nextEta);
   }, [readingReady, pendingJump, returnBanner, currentPage, currentSection,
-    isPaginated, isReflowable, isPdf, isPdfReflow, computedProgressPct]);
+    typography.font_size_px, isPaginated, isReflowable, isPdf, isPdfReflow, computedProgressPct]);
 
   useEffect(() => {
     if (!resumeNotice) return;

@@ -37,7 +37,27 @@ async fn live_catalogs() {
                     .iter()
                     .filter(|e| e.navigation_href.is_some() || !e.acquisitions.is_empty())
                     .count();
-                println!("{url} {usable} usable of {}", feed.entries.len());
+                let direct = feed
+                    .entries
+                    .iter()
+                    .filter(|e| {
+                        e.acquisitions
+                            .iter()
+                            .any(|a| yomiri_services::opds::access(a, &url, false) == "download")
+                    })
+                    .count();
+                let covers = feed
+                    .entries
+                    .iter()
+                    .filter(|e| e.thumbnail_url.is_some())
+                    .count();
+                let lang = feed.entries.iter().find_map(|e| e.language.as_ref());
+                println!(
+                    "{url} {usable}/{} search={} next={} direct={direct} covers={covers} lang={lang:?}",
+                    feed.entries.len(),
+                    feed.search_url.is_some(),
+                    feed.next_url.is_some()
+                );
                 if usable == 0 {
                     failures.push(url);
                 }

@@ -31,6 +31,7 @@ export class ActivityClock {
   private segment: ReadingActivity | null = null;
   private dirty = new Map<string, ReadingActivity>();
   private position = 0;
+  private layout = "";
   readingMs = 0;
   idleMs = 90_000;
 
@@ -64,7 +65,15 @@ export class ActivityClock {
     this.lastPage = this.lastInput = now;
   }
 
+  setLayout(layout: string) {
+    if (this.segment && layout !== this.layout) this.segment.layout = "";
+    this.layout = layout;
+  }
+
   setPosition(pct: number) {
+    // Keep the time for rereads and navigation, but skip those segments in finish estimates.
+    if (this.segment && (pct < this.position || pct - this.position > 5))
+      this.segment.layout = "";
     if (Number.isFinite(pct)) this.position = Math.min(100, Math.max(0, pct));
     if (this.segment) this.segment.end_percentage = this.position;
   }
@@ -88,6 +97,7 @@ export class ActivityClock {
       const end = Math.min(until, midnight);
       if (this.segment?.date_ymd !== day) {
         this.segment = {
+          ...(this.layout ? { layout: this.layout } : {}),
           id: segmentId(), book_id: this.bookId, date_ymd: day,
           started_at: date.toISOString(), updated_at: date.toISOString(),
           reading_ms: 0, listening_ms: 0, study_ms: 0,

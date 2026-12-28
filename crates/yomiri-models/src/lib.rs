@@ -1,6 +1,7 @@
 pub mod annotation;
 pub mod book;
 pub mod config;
+pub mod discovery;
 pub mod ecosystem;
 pub mod error;
 pub mod ocr;

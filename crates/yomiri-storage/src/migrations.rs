@@ -367,6 +367,14 @@ pub fn run_migrations(conn: &Connection) -> YomiriResult<()> {
             .and_then(|()| tx.commit())
             .map_err(|e| YomiriError::StorageError(format!("Migration v8 failed: {e}")))?;
     }
+    if !is_migration_applied(conn, 9)? {
+        let tx = conn
+            .unchecked_transaction()
+            .map_err(crate::reading_activity::db)?;
+        tx.execute_batch(include_str!("discovery_v9.sql"))
+            .and_then(|()| tx.commit())
+            .map_err(crate::reading_activity::db)?;
+    }
     Ok(())
 }
 
@@ -611,4 +619,24 @@ fn upgrade_preserves_v6_anchors_daily_totals_and_tombstones() {
             expected
         );
     }
+}
+
+#[test]
+fn discovery_migrates_an_existing_v8_library_atomically() {
+    let db = Connection::open_in_memory().unwrap();
+    migrate_through_v6(&db).unwrap();
+    db.execute_batch(include_str!("reading_v7.sql")).unwrap();
+    db.execute_batch(include_str!("reading_v8.sql")).unwrap();
+    db.execute_batch("INSERT INTO books(id,title,md5,format,added_at,updated_at) VALUES('a','Laut','m','pdf','date','date');
+      INSERT INTO shelves(id,name,created_at,updated_at) VALUES('r','Shelf','date','date');
+      INSERT INTO shelf_books(shelf_id,book_id,updated_at) VALUES('r','a','date');
+      INSERT INTO notes(id,book_id,quote_text,created_at,updated_at) VALUES('n','a','text','date','date');
+      INSERT INTO reading_progress(book_id,page,updated_at) VALUES('a',49,'date');
+      CREATE TABLE discovery_series(conflict TEXT);").unwrap();
+    assert!(run_migrations(&db).is_err());
+    assert!(!is_migration_applied(&db, 9).unwrap());
+    db.execute_batch("DROP TABLE discovery_series").unwrap();
+    run_migrations(&db).unwrap();
+    run_migrations(&db).unwrap();
+    assert_eq!(db.query_row("SELECT page FROM reading_state p JOIN notes n ON p.book_id=n.book_id JOIN shelf_books sb ON sb.book_id=n.book_id WHERE n.quote_text='text' AND sb.shelf_id='r'",[],|r|r.get::<_,i64>(0)).unwrap(),49);
 }

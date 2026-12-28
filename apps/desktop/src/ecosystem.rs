@@ -121,7 +121,18 @@ pub fn delete_opds_catalog_entry(storage: &StorageEngine, catalog_id: &str) -> Y
     Ok(())
 }
 
-fn find_catalog(storage: &StorageEngine, catalog_id: &str) -> YomiriResult<OpdsCatalog> {
+pub(crate) fn find_catalog(storage: &StorageEngine, catalog_id: &str) -> YomiriResult<OpdsCatalog> {
+    if catalog_id == crate::discovery::BRIN {
+        return Ok(OpdsCatalog {
+            id: catalog_id.into(),
+            name: "Penerbit BRIN".into(),
+            url: "https://penerbit.brin.go.id/press/catalog".into(),
+            username: String::new(),
+            allow_local_network: false,
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        });
+    }
     storage
         .list_opds_catalogs()?
         .into_iter()
@@ -134,6 +145,11 @@ pub async fn browse_opds_catalog_feed(
     catalog_id: &str,
     feed_url: Option<String>,
 ) -> YomiriResult<OpdsFeed> {
+    if catalog_id == crate::discovery::BRIN {
+        return Err(YomiriError::ValidationError(
+            "Gunakan daftar pilihan penerbit.".into(),
+        ));
+    }
     let cat = find_catalog(storage, catalog_id)?;
     let pw = keyring_vault::load_opds_password(&cat.id);
     let target = feed_url
@@ -156,6 +172,11 @@ pub async fn search_opds_catalog_feed(
     search_url: &str,
     query: &str,
 ) -> YomiriResult<OpdsFeed> {
+    if catalog_id == crate::discovery::BRIN {
+        return Err(YomiriError::ValidationError(
+            "Gunakan daftar pilihan penerbit.".into(),
+        ));
+    }
     let cat = find_catalog(storage, catalog_id)?;
     let pw = keyring_vault::load_opds_password(&cat.id);
     let auth = OpdsAuth {
@@ -169,14 +190,15 @@ pub async fn search_opds_catalog_feed(
 
 pub async fn download_and_import_opds_book(
     storage: &StorageEngine,
-    catalog_id: &str,
-    acquisition_url: &str,
-    title_hint: &str,
-    format_ext: Option<&str>,
+    offer: &crate::discovery::Offer,
     progress: impl Fn(u64, Option<u64>),
 ) -> YomiriResult<(Book, bool)> {
-    let cat = find_catalog(storage, catalog_id)?;
-    let pw = keyring_vault::load_opds_password(&cat.id);
+    let cat = find_catalog(storage, &offer.source)?;
+    let pw = if cat.username.is_empty() {
+        None
+    } else {
+        keyring_vault::load_opds_password(&cat.id)
+    };
     let auth = OpdsAuth {
         catalog_root_url: &cat.url,
         username: &cat.username,
@@ -184,10 +206,14 @@ pub async fn download_and_import_opds_book(
         allow_local_network: cat.allow_local_network,
     };
 
-    let safe_ext = format_ext
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric()))
-        .unwrap_or("epub");
+    let safe_ext = &offer.ext;
+    let title_hint = &offer.item.title;
+    let acquisition_url = &offer.href;
+    if cat.url != offer.root {
+        return Err(YomiriError::ValidationError(
+            "Katalog telah berubah.".into(),
+        ));
+    }
     let tmp_name = format!("opds-{}.{safe_ext}", Uuid::new_v4());
     let cache = storage
         .vault()
@@ -200,10 +226,30 @@ pub async fn download_and_import_opds_book(
     // Temporary download and permanent library copy briefly coexist.
     let budget = yomiri_storage::space::available(&cache)
         .map(|bytes| bytes.saturating_sub(yomiri_storage::space::RESERVE) / 2);
-    opds::download_opds_book_to_path(acquisition_url, &auth, &temp.path, budget, progress).await?;
+    let written =
+        opds::download_opds_book_to_path(acquisition_url, &auth, &temp.path, budget, progress)
+            .await?;
+    if offer.bytes.is_some_and(|n| n != written)
+        || (matches!(safe_ext.as_str(), "pdf" | "epub")
+            && crate::session::sniff_book_extension(&temp.path) != Some(safe_ext.as_str()))
+    {
+        return Err(YomiriError::ValidationError(
+            "Berkas tidak sesuai dengan edisi yang dipilih.".into(),
+        ));
+    }
+    yomiri_storage::space::ensure(&cache, written)?;
     let (mut book, duplicate) = import_with_status(storage, &temp.path)?;
-    if !duplicate && book.title.starts_with("opds-") && !title_hint.trim().is_empty() {
+    if !duplicate
+        && (book.title.starts_with("opds-") || offer.source == crate::discovery::BRIN)
+        && !title_hint.trim().is_empty()
+    {
         book.title = title_hint.trim().to_string();
+        if offer.source == crate::discovery::BRIN {
+            book.publisher = Some(cat.name.clone());
+            book.author = offer.item.author.clone();
+            book.language = Some("id".into());
+            book.rights = Some("CC BY-NC-SA 4.0".into());
+        }
         book.updated_at = Utc::now();
         storage.upsert_book(&book)?;
     }

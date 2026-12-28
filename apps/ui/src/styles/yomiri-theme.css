@@ -1073,3 +1073,39 @@ input[type="range"]::-webkit-slider-thumb {
   from { transform: translateY(-100%); }
   to { transform: translateY(0); }
 }
+
+/* Library discovery. Keep secondary controls quiet at large text sizes. */
+.hr-discovery {
+  font-size: .875rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.hr-discovery :is(button, .hr-input,summary) {
+  min-height: 40px;
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
+}
+.hr-discovery .hr-input { padding: .45rem .7rem; }
+.hr-discovery input[type=checkbox],.hr-discovery progress {accent-color:var(--hr-accent)}
+.hr-discovery :is(button,summary,input,select):focus-visible { outline: 2px solid var(--hr-accent);outline-offset:-2px; }
+.hr-discovery .hr-pill-btn[aria-pressed=true] { background:var(--hr-accent);color:var(--hr-accent-fg); }
+.hr-discovery button:disabled {opacity:.55}
+.hr-editions {
+  width:min(30rem,100%);
+  max-width:100%;
+  max-height:calc(100dvh - env(safe-area-inset-top,0px) - 1rem);
+  margin:auto 0 auto auto;
+  padding:1.25rem;
+  color:var(--hr-text);
+  background:var(--hr-elevated);
+  border:1px solid var(--hr-border);
+  border-radius:1.25rem 0 0 1.25rem;
+  overflow-y:auto;
+}
+.hr-editions::backdrop {background:rgb(0 0 0 / .34)}
+@media(max-width: 700px) {
+ .hr-discovery :is(button,.hr-input,summary) {min-height:44px}
+ .hr-editions {margin:auto auto 0;border-radius:1.25rem 1.25rem 0 0;padding-bottom:calc(1rem + env(safe-area-inset-bottom,0px))}
+}

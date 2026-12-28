@@ -3,6 +3,16 @@
 This log tracks changes readers and people running the Gateway will notice.
 Published builds will appear on [GitHub Releases](https://github.com/harycp/Yomiri/releases).
 
+## 0.5.0
+
+### Find a book and make time to read
+
+- Search books, authors, series, quotes, notes and vocabulary together. Include previously recognized pages when you need them. Local search stays on the device.
+- Save rules as Smart shelves, correct series order and find gaps. Ask for up to three reading suggestions and start a focus session for 5, 15, 30 minutes or an open-ended read.
+- Explore two Indonesian reading paths with six open access books from Penerbit BRIN. [Sources, licenses and coverage](docs/CATALOG_SOURCES.md).
+- Search up to three chosen catalogs. Each reports results and pagination independently. Compare editions, save a wishlist and queue downloads one at a time. Interrupted downloads require a new action.
+- Schema 9 adds local tables. Create a full ZIP before upgrading. Keep each edition’s reading history and notes with its original file.
+
 ## 0.4.1
 
 ### Updates while you read
