@@ -1,6 +1,6 @@
 # Yomiri privacy and permissions
 
-This notice describes version 0.4.0. The maintainer is Hary Capri. For private questions see [Security](SECURITY.md).
+This notice describes version 0.4.1. The maintainer is Hary Capri. For private questions see [Security](SECURITY.md).
 
 ## Reading locally
 
@@ -32,6 +32,8 @@ Cover colours and quote cards are generated on your device. Personal notes are e
 | Email a book | Your email service and the receiving service process the book, sender and recipient. |
 | Other integrations | The configured progress service receives book identifiers and progress. AnkiConnect receives selected notes or vocabulary. Folder export writes Markdown to the selected location. |
 | Check or download updates | [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement) and its download infrastructure receive release or asset requests, including the client version. |
+
+If you enable update checks in Settings, opening General settings can contact GitHub once per session. You can separately enable in-app downloads after a check. These options stay on this device. Wi-Fi detection uses local network status. Android asks for permission to install from this source only after you select Install. Yomiri shares the verified APK with the system installer through a temporary read grant. Open book IDs and release notes for resuming after an upgrade stay in the local app cache.
 
 External services can observe connection details including the IP address. Their own policies, licenses and charges apply. Check providers before using private documents. Operating system updates, browser behavior and file providers are controlled separately.
 

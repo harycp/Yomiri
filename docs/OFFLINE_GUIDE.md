@@ -92,4 +92,13 @@ Under **Penyimpanan → Sinkronisasi** choose a separate desktop folder or a per
 
 ### Updates
 
-For manual updates, open **Pengaturan → Umum → Pembaruan Aplikasi**. Select a channel and check GitHub. Save a compatible package under a new filename. Verification checks the GitHub digest and size, not the publisher identity. Windows x64 supports EXE and MSI. Android ARM64 requires a published APK. Never install an unexpected package. If the app is offline, continue using the installed version.
+Install v0.4.1 manually once if your version is older. Keep a full ZIP backup outside the app. From v0.4.1 onward, use **Pengaturan → Umum → Pembaruan Aplikasi**.
+
+1. Choose **Periksa Sekarang** to check the official GitHub releases. Select **Perbarui** to download the matching package. You can leave Settings and read while Yomiri is running. Closing the app ends the session and discards the staged file.
+2. You can cancel, skip a version, or choose **Nanti saja** and return to Settings later in this session. In-app downloads verify the size and SHA-256 digest, then check the Windows signature and signed version or the installed Android signing certificate, package ID and version.
+3. Finish any import or sync. Choose **Pasang dan mulai ulang** for Windows x64. Windows may ask for confirmation. On Android ARM64, choose **Pasang**. If Android opens source permissions, review the permission, return to Yomiri and tap **Pasang** again. Confirm in the system installer, then reopen Yomiri.
+4. Installation stops if unsaved work or a database snapshot cannot be written. The snapshot excludes book files. On the next launch of the intended version, Yomiri tries to reopen up to 32 available book tabs after unlock and shows the release summary.
+
+Under **Pilihan pembaruan**, you can opt into one check when you first open General settings per session, automatic downloads after a check, and Wi-Fi only for in-app downloads. Checks and manual file exports can use other networks. Switching networks can interrupt an in-app download. Retry it on Wi-Fi. Nothing runs at launch or when closing a book.
+
+**Simpan berkas manual** saves a file after a size and SHA-256 check. Review the file before opening it. Windows installers do not have Authenticode signatures. When automatic verification fails, keep the installed version and check the official release details.

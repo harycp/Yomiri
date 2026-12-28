@@ -31,8 +31,9 @@ export async function flushDraft(id: string) {
   return task;
 }
 
-export async function flushDrafts() {
+export async function flushDrafts(strict = false) {
   await Promise.all([...new Set([...pending.keys(), ...queue.keys()])].map(flushDraft));
+  if (strict && pending.size) throw new Error("draft_pending");
 }
 
 export async function recoverDraft(id: string) {

@@ -325,6 +325,8 @@ pub struct AppLockStatus {
 pub struct UpdateCheckResult {
     #[serde(default)]
     pub downloads: Vec<String>,
+    #[serde(default)]
+    pub download_sizes: std::collections::BTreeMap<String, u64>,
     pub current_version: String,
     pub latest_version: String,
     pub has_update: bool,

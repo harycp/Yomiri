@@ -1,5 +1,17 @@
-import { countLabel, tr, appLocale } from "../../lib/i18n";
 import { useYomiriStore } from "../../store/useYomiriStore";
+import {
+  checkUpdates,
+  fetchUpdate,
+  installReady,
+  saveManually,
+  savePreference,
+  cancelUpdate,
+  visitUpdates,
+  useUpdates,
+} from "../../store/useUpdates";
+
+import { canStage, updateFile, releaseSummary } from "../../lib/updatePlan";
+import { countLabel, tr, appLocale } from "../../lib/i18n";
 import { useCallback, useEffect, useState } from "react";
 import {
   ArrowDownCircle,
@@ -32,9 +44,7 @@ import {
   type IntegrationsConfigView,
   type KoreaderConfigView,
   type LocalDictionary,
-  type UpdateCheckResult,
   type UserSettings,
-  checkAppUpdates,
   configureAppLock,
   deleteLocalDictionary,
   disableAppLock,
@@ -42,7 +52,6 @@ import {
   getIntegrationsConfig,
   getKoreaderConfig,
   listLocalDictionaries,
-  downloadUpdate,
   networkLabels,
   networkPermissions,
   setNetworkPermission,
@@ -355,227 +364,281 @@ export function AppLockSettingsCard({
 export function UpdatesSettingsCard({
   settings,
   onUpdateSettings,
-  onStatus,
 }: {
   settings: UserSettings;
   onUpdateSettings: (patch: Partial<UserSettings>) => void;
-  onStatus: (msg: string) => void;
 }) {
-  const [checkingUpdate, setCheckingUpdate] = useState(false);
-  const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(
-    null,
-  );
-
-  const [percent, setPercent] = useState<number | null>(null);
-  const [notice, setNotice] = useState("");
-  const handleDownload = async (version: string, ext: string) => {
-    setPercent(0);
-    setNotice("");
-    try {
-      const saved = await downloadUpdate(
-        version,
-        ext,
-        settings.update_channel === "prerelease",
-        setPercent,
-      );
-      setNotice(
-        saved
-          ? tr(
-              "SHA-256 cocok. Buka installer yang Anda simpan untuk melanjutkan.",
-            )
-          : tr("Unduhan dibatalkan."),
-      );
-    } catch (error) {
-      setNotice(String(error));
-    } finally {
-      setPercent(null);
-    }
-  };
   const platform = useYomiriStore((s) => s.appInfo?.platform);
+  const { phase, result, prefs, context, percent, message, savingPrefs } =
+    useUpdates();
+  useEffect(() => {
+    void visitUpdates();
+  }, []);
+  const extension = context?.extension ?? "";
+  const isAndroid = platform === "android";
   const available = (
-    platform === "windows"
-      ? ["exe", "msi"]
-      : platform === "android"
-        ? ["apk"]
-        : []
-  ).filter((ext) => {
-    const v = updateResult?.latest_version;
-    return updateResult?.downloads.includes(
-      "Yomiri_" +
-        v +
-        { exe: "_x64-setup.exe", msi: "_x64.msi", apk: "_arm64.apk" }[ext],
-    );
-  });
-  const handleCheckUpdates = async () => {
-    setCheckingUpdate(true);
-    setUpdateResult(null);
-    setNotice("");
-    try {
-      const res = await checkAppUpdates(
-        settings.update_channel === "prerelease",
-      );
-      setUpdateResult(res);
-      onStatus(
-        res.has_update
-          ? tr("Versi baru {0} tersedia.", res.latest_version)
-          : tr(
-              "Aplikasi sudah menggunakan versi terbaru ({0}).",
-              res.current_version,
-            ),
-      );
-    } catch (err) {
-      onStatus(String(err));
-    } finally {
-      setCheckingUpdate(false);
-    }
+    isAndroid ? ["apk"] : platform === "windows" ? ["exe", "msi"] : []
+  ).filter((e) =>
+    result?.downloads.includes(updateFile(result.latest_version, e)),
+  );
+  const size =
+    result?.download_sizes?.[updateFile(result.latest_version, extension)];
+  const ready = phase === "ready";
+  const working = phase !== "idle";
+  const downloading = phase === "downloading" || phase === "saving";
+  const skipped =
+    !!result && settings.skipped_update_version === result.latest_version;
+  const direct = result && canStage(result, extension);
+  const labels = {
+    check_on_settings: tr("Periksa saat membuka Pengaturan"),
+    download: tr("Unduh setelah pemeriksaan"),
+    wifi_only: tr("Unduh pembaruan dalam aplikasi hanya lewat Wi-Fi"),
   };
-
   return (
-    <section className="hr-card space-y-4 rounded-2xl p-5">
+    <section id="app-updates" className="hr-card space-y-4 rounded-2xl p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="flex items-center gap-2 text-sm font-semibold">
-            <ArrowDownCircle
-              className="h-4 w-4"
-              style={{ color: "var(--hr-text-muted)" }}
-            />
-            <span>{tr("Pembaruan Aplikasi")}</span>
+            <ArrowDownCircle size={16} />
+            {tr("Pembaruan Aplikasi")}
           </h2>
-          <p
-            className="mt-0.5 text-xs"
-            style={{ color: "var(--hr-text-muted)" }}
-          >
-            {tr(
-              "Periksa GitHub saat diperlukan. Instalasi tetap Anda kendalikan.",
-            )}
+          <p className="mt-1 text-xs text-[var(--hr-text-muted)]">
+            {tr("Versi terpasang {0}", context?.version ?? "—")}
           </p>
         </div>
         <button
           type="button"
-          disabled={checkingUpdate || percent !== null}
-          onClick={() => void handleCheckUpdates()}
           className="hr-pill-btn disabled:opacity-50"
+          disabled={working || savingPrefs}
+          onClick={() => void checkUpdates()}
         >
           <RefreshCw
-            className={`h-3.5 w-3.5 ${checkingUpdate ? "animate-spin" : ""}`}
+            size={14}
+            className={phase === "checking" ? "animate-spin" : ""}
           />
-          <span>
-            {checkingUpdate ? tr("Memeriksa…") : tr("Periksa Sekarang")}
-          </span>
+          {phase === "checking" ? tr("Memeriksa…") : tr("Periksa Sekarang")}
         </button>
       </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
-        <div className="hr-segment">
-          <button
-            type="button"
-            disabled={checkingUpdate || percent !== null}
-            onClick={() => {
-              setUpdateResult(null);
-              onUpdateSettings({ update_channel: "stable" });
-            }}
-            className="hr-segment-btn"
-            data-active={(settings.update_channel ?? "stable") === "stable"}
-          >
-            {tr("Stabil")}
-          </button>
-          <button
-            type="button"
-            disabled={checkingUpdate || percent !== null}
-            onClick={() => {
-              setUpdateResult(null);
-              onUpdateSettings({ update_channel: "prerelease" });
-            }}
-            className="hr-segment-btn"
-            data-active={settings.update_channel === "prerelease"}
-          >
-            {tr("Pratinjau")}
-          </button>
-        </div>
-      </div>
-
-      {updateResult && (
-        <div className="hr-card-inset space-y-2.5 rounded-xl p-4 text-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <div className="text-[13px] font-semibold">
-                {updateResult.has_update
-                  ? tr("Versi {0} tersedia", updateResult.latest_version)
-                  : tr(
-                      "Anda menggunakan versi terbaru ({0})",
-                      updateResult.current_version,
-                    )}
-              </div>
-              {updateResult.published_at && (
-                <div
-                  className="mt-0.5 text-[11px]"
-                  style={{ color: "var(--hr-text-faint)" }}
-                >
-                  {tr("Dirilis")}{" "}
-                  {new Date(updateResult.published_at).toLocaleDateString(
-                    appLocale,
+      {result && (
+        <div className="hr-card-inset space-y-3 rounded-xl p-4 text-xs">
+          <div className="flex flex-wrap justify-between gap-1">
+            <h3 className="text-sm font-semibold">
+              {result.has_update
+                ? tr("Versi {0} tersedia", result.latest_version)
+                : tr(
+                    "Anda menggunakan versi terbaru ({0})",
+                    result.current_version,
                   )}
-                </div>
-              )}
-            </div>
-
-            {updateResult.has_update && (
-              <div className="flex flex-wrap gap-2">
-                {available.length === 0 && (
-                  <span className="text-xs">
-                    {tr("Belum ada paket untuk perangkat ini.")}
-                  </span>
-                )}
-                {available.map((ext) => (
-                  <button
-                    key={ext}
-                    type="button"
-                    className="hr-btn-primary-sm"
-                    disabled={checkingUpdate || percent !== null}
-                    onClick={() =>
-                      void handleDownload(updateResult.latest_version, ext)
-                    }
-                  >
-                    <ArrowDownCircle className="h-4 w-4" />
-                    {tr("Unduh")} {ext.toUpperCase()}
-                  </button>
-                ))}
-              </div>
+            </h3>
+            {!!size && result.has_update && (
+              <span className="tabular-nums">
+                {(size / 1048576).toLocaleString(appLocale, {
+                  maximumFractionDigits: 1,
+                })}{" "}
+                MiB
+              </span>
             )}
           </div>
-
-          {updateResult.has_update && available.length > 0 && (
-            <p className="text-xs text-[var(--hr-text-muted)]">
-              {tr(
-                "Unduhan diperiksa dengan SHA-256. Installer Windows belum ditandatangani.",
-              )}
-            </p>
+          {result.release_notes && (
+            <details>
+              <summary className="cursor-pointer py-1">
+                {tr("Yang baru")}
+              </summary>
+              <p className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words leading-relaxed text-[var(--hr-text-muted)]">
+                {releaseSummary(result.release_notes)}
+              </p>
+            </details>
           )}
-          {percent !== null && (
-            <div role="status">
-              <progress
-                className="w-full accent-[var(--hr-accent)]"
-                value={percent}
-                max={100}
-              />
-              {percent === 0 ? tr("Menunggu unduhan…") : percent + "%"}
+          {downloading && (
+            <div className="space-y-1">
+              <div className="flex justify-between tabular-nums">
+                <span>{tr("Mengunduh…")}</span>
+                {percent}%
+              </div>
+              <div
+                role="progressbar"
+                aria-label={tr("Mengunduh…")}
+                aria-valuenow={percent}
+                className="h-1.5 overflow-hidden rounded-full bg-[var(--hr-border)]"
+              >
+                <div
+                  className="h-full bg-[var(--hr-accent)]"
+                  style={{ width: percent + "%" }}
+                />
+              </div>
             </div>
           )}
-          {notice && (
-            <p role="status" className="text-sm">
-              {notice}
-            </p>
-          )}
-          {updateResult.release_notes && (
-            <p
-              className="line-clamp-4 whitespace-pre-wrap text-[12px] leading-relaxed"
-              style={{ color: "var(--hr-text-muted)" }}
-            >
-              {updateResult.release_notes}
-            </p>
+          {result.has_update && (
+            <>
+              {skipped && !working && <p>{tr("Versi ini dilewati.")}</p>}
+              {ready && (
+                <p className="leading-relaxed">
+                  {isAndroid
+                    ? tr(
+                        "Paket terverifikasi. Android akan meminta konfirmasi pemasangan.",
+                      )
+                    : tr(
+                        "Paket terverifikasi. Yomiri akan menyimpan sesi dan memulai ulang. Windows mungkin meminta konfirmasi.",
+                      )}
+                </p>
+              )}
+              {phase === "installing" && (
+                <p role="status">
+                  {tr("Menyimpan sesi dan membuat titik pemulihan…")}
+                </p>
+              )}
+              {phase === "cancelling" && <p>{tr("Membatalkan…")}</p>}
+              <div className="flex flex-wrap gap-2">
+                {direct && !working && (
+                  <button
+                    className="hr-btn-primary"
+                    onClick={() => {
+                      if (skipped)
+                        onUpdateSettings({ skipped_update_version: "" });
+                      void fetchUpdate();
+                    }}
+                  >
+                    {tr("Perbarui")}
+                  </button>
+                )}
+                {ready && (
+                  <button
+                    className="hr-btn-primary"
+                    onClick={() => void installReady()}
+                  >
+                    {isAndroid ? tr("Pasang") : tr("Pasang dan mulai ulang")}
+                  </button>
+                )}
+                {phase === "downloading" && (
+                  <button
+                    className="hr-btn"
+                    onClick={() => void cancelUpdate()}
+                  >
+                    {tr("Batalkan unduhan")}
+                  </button>
+                )}
+                {ready && (
+                  <button
+                    className="hr-btn"
+                    onClick={() => {
+                      useUpdates.setState({ later: true });
+                      useYomiriStore.getState().setActiveNav("all");
+                    }}
+                  >
+                    {tr("Nanti saja")}
+                  </button>
+                )}
+                {ready && (
+                  <button
+                    className="hr-btn-ghost"
+                    onClick={() => void cancelUpdate()}
+                  >
+                    {tr("Buang unduhan")}
+                  </button>
+                )}
+                {!working && (
+                  <button
+                    className="hr-btn-ghost"
+                    onClick={() => {
+                      onUpdateSettings({
+                        skipped_update_version: skipped
+                          ? ""
+                          : result.latest_version,
+                      });
+                      useUpdates.setState({ later: !skipped, message: "" });
+                    }}
+                  >
+                    {skipped ? tr("Ingatkan lagi") : tr("Lewati versi ini")}
+                  </button>
+                )}
+              </div>
+              {!working && !direct && (
+                <p>
+                  {available.length
+                    ? tr(
+                        "Untuk rilis ini, simpan paket lalu buka secara manual.",
+                      )
+                    : tr("Belum ada paket untuk perangkat ini.")}
+                </p>
+              )}
+              {!working && available.length > 0 && (
+                <details open={!direct}>
+                  <summary className="cursor-pointer py-1">
+                    {tr("Simpan berkas manual")}
+                  </summary>
+                  <p className="my-2 leading-relaxed text-[var(--hr-text-muted)]">
+                    {isAndroid
+                      ? tr("Unduhan diperiksa dengan SHA-256.")
+                      : tr(
+                          "Berkas diperiksa dengan SHA-256. Windows mungkin menampilkan peringatan karena belum ada tanda tangan Authenticode.",
+                        )}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {available.map((ext) => (
+                      <button
+                        className="hr-pill-btn"
+                        key={ext}
+                        onClick={() => void saveManually(ext)}
+                      >
+                        {tr("Unduh")} {ext.toUpperCase()}
+                      </button>
+                    ))}
+                  </div>
+                </details>
+              )}
+            </>
           )}
         </div>
       )}
+      {message && (
+        <p className="text-xs leading-relaxed" role="status">
+          {message}
+        </p>
+      )}
+      <details className="border-t border-[var(--hr-border-subtle)] pt-3 text-xs">
+        <summary className="cursor-pointer py-1 font-medium">
+          {tr("Pilihan pembaruan")}
+        </summary>
+        <fieldset
+          className="mt-3 space-y-1 disabled:opacity-60"
+          disabled={working || savingPrefs}
+        >
+          <div className="hr-segment-full">
+            {(["stable", "prerelease"] as const).map((channel) => (
+              <button
+                type="button"
+                className="hr-segment-btn"
+                key={channel}
+                data-active={(settings.update_channel ?? "stable") === channel}
+                onClick={() => {
+                  useUpdates.setState({ result: null, message: "" });
+                  onUpdateSettings({ update_channel: channel });
+                }}
+              >
+                {channel === "stable" ? tr("Stabil") : tr("Pratinjau")}
+              </button>
+            ))}
+          </div>
+          {(Object.keys(labels) as (keyof typeof labels)[]).map((key) => (
+            <label
+              className="flex min-h-11 items-center justify-between gap-3"
+              key={key}
+            >
+              {labels[key]}
+              <QuietSwitch
+                label={labels[key]}
+                checked={prefs[key]}
+                onChange={(v) => void savePreference({ [key]: v })}
+              />
+            </label>
+          ))}
+        </fieldset>
+        <p className="leading-relaxed text-[var(--hr-text-muted)]">
+          {tr(
+            "Pemeriksaan otomatis hanya sekali per sesi saat membuka Pengaturan. Pemasangan selalu menunggu keputusan Anda.",
+          )}
+        </p>
+      </details>
     </section>
   );
 }

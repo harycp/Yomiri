@@ -69,8 +69,8 @@ async fn live_installer() {
         )
         .await
         .unwrap();
-        assert!(result > 0);
-        println!("Verified {ext} {} bytes", result);
+        assert!(result.size > 0);
+        println!("Verified {ext} {} bytes", result.size);
     }
 }
 

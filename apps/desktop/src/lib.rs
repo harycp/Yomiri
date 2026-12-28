@@ -8,6 +8,7 @@ mod protocol;
 use permissions::{Feature, Permissions};
 mod session;
 mod sync_manager;
+mod updates;
 
 use std::{
     fs,
@@ -2696,8 +2697,12 @@ pub fn run() {
     let protocol_state: Arc<OnceLock<AppState>> = Arc::new(OnceLock::new());
     let protocol_state_ref = Arc::clone(&protocol_state);
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    builder
         .manage(Permissions::default())
+        .manage(updates::UpdateManager::default())
         .plugin(
             tauri::plugin::Builder::<tauri::Wry>::new("reader-actions")
                 .setup(|_app, _api| {
@@ -2729,6 +2734,7 @@ pub fn run() {
         .setup(move |app| {
             let handle = app.handle().clone();
             let (vault_dir, app_data_dir) = resolve_default_vault_dir(&handle)?;
+            updates::clean_cache(&handle);
             keyring_vault::init_mobile_secrets_dir(&app_data_dir);
 
             let storage = Arc::new(
@@ -2908,6 +2914,11 @@ pub fn run() {
             verify_app_lock_secret,
             disable_app_lock,
             check_app_updates,
+            updates::stage_update,
+            updates::discard_update,
+            updates::install_update,
+            updates::update_context,
+            updates::update_preferences,
             download_update,
             list_system_speech_voices,
             synthesize_system_speech,

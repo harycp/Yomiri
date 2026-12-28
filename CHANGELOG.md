@@ -3,6 +3,17 @@
 This log tracks changes readers and people running the Gateway will notice.
 Published builds will appear on [GitHub Releases](https://github.com/harycp/Yomiri/releases).
 
+## 0.4.1
+
+### Updates while you read
+
+- Choose **Update** in Settings and keep reading while Yomiri downloads the next release. See progress, cancel a download, skip a version or install later in the same session.
+- Windows checks the signed version and installer before offering **Install and restart**. Android verifies the package and signing certificate before asking you to confirm installation.
+- Before installing, Yomiri saves reading progress, drafts and activity and creates a database recovery point. After a successful upgrade it reopens available books and shows what changed.
+- Update checks remain manual by default. Optional checks when opening Settings, automatic downloads after a check and Wi-Fi restrictions stay on this device.
+
+**Coming from v0.4.0 or earlier?** Install v0.4.1 manually once. It enables in-app installation for future compatible releases. See the [update guide](docs/OFFLINE_GUIDE.md#updates).
+
 ## 0.4.0
 
 ### Your Reading Journey

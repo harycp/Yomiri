@@ -54,7 +54,8 @@ Choose one installer under **Assets**.
 | `Yomiri_{version}_x64.msi` | Windows Installer package for managed installations |
 | `SHA256SUMS.txt` | SHA-256 checksums for the Windows and Android packages |
 
-**These installers are unsigned.** Windows may show a warning or block the installer.
+The `.sig` files let Yomiri verify in-app updates. For a manual installation, choose the EXE or MSI.
+**Windows Authenticode signing is not available.** Windows may show a warning or block the installer.
 Keep your device's security protections enabled. To check the download for corruption,
 run this in PowerShell in the download folder and compare the result with `SHA256SUMS.txt`.
 

@@ -14,6 +14,10 @@ for forbidden in ("auth_login", "auth_register", "schedule_startup_sync",
 assert "checkAppUpdates(" not in app
 assert "auto_check_updates: true" not in read("apps/ui/src/lib/tauri.ts")
 assert "auto_check_updates: true" not in read("crates/yomiri-models/src/config.rs")
+updates = read("apps/desktop/src/updates.rs")
+assert "Feature::Updates" in updates.split("async fn stage_update(", 1)[1].split("\n}", 1)[0]
+assert "updater:" not in read("apps/desktop/capabilities/default.json")
+assert json.loads(read("apps/desktop/tauri.conf.json"))["plugins"]["updater"]["requireSignedVersion"]
 assert "opener:default" not in read("apps/desktop/capabilities/default.json")
 for token in policy.replace(";", " ").split():
     if token.startswith(("http:", "https:", "ws:", "wss:")):

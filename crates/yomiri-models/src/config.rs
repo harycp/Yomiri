@@ -304,7 +304,7 @@ pub struct UserSettings {
     /// Custom keyboard shortcut bindings keyed by canonical action id (e.g. `"command_palette": ["Mod+K"]`).
     #[serde(default)]
     pub shortcuts: HashMap<String, Vec<String>>,
-    /// Automatically check GitHub Releases for newer app versions on startup.
+    /// Legacy value only. Startup never contacts the update service.
     #[serde(default)]
     pub auto_check_updates: bool,
     /// `"stable"` | `"prerelease"`.

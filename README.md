@@ -30,7 +30,7 @@ The name pairs *yomi* (reading) with *shiori* (bookmark).
 
 **[Windows x64 downloads](https://github.com/harycp/Yomiri/releases)** · Open the
 latest release and choose the `.exe` for a personal computer or the `.msi` for
-a managed installation. Both installers are unsigned. Check the release notes
+a managed installation. Both installers lack Windows Authenticode signatures. Check the release notes
 for known limitations and compare the download with `SHA256SUMS.txt`.
 
 **[Android ARM64 downloads](https://github.com/harycp/Yomiri/releases/latest)** ·
@@ -38,6 +38,10 @@ Choose the signed `_arm64.apk` for Android 7.0 or newer on ARM64 devices.
 If you installed a debug build, export a full backup to a separate location
 and verify it before uninstalling that build. Install the release and restore
 your backup. Future signed releases can update the app in place.
+
+## In-app updates from v0.4.1
+
+Install v0.4.1 manually if you use an older version. For the next release, open **Settings → General → App updates**, check for updates and choose **Update**. You can keep reading during the download. When you are ready, choose **Install and restart** on Windows or **Install** on Android and follow any system prompts. [How updates work](docs/OFFLINE_GUIDE.md#updates)
 
 ## Your Reading Journey in v0.4.0
 
@@ -104,7 +108,7 @@ The 0.2 development line opens your local library without a Yomiri account, host
 - **Personal sync** runs on request. Choose a desktop folder, WebDAV or S3-compatible storage. Connected folders may be uploaded by another application.
 - **App language** defaults to Bahasa Indonesia. Choose English under **Pengaturan → Umum → Bahasa aplikasi** on Windows or Android. Both languages work offline.
 - **Catalogs** include 11 collections. Browse [Wikisumber Indonesia](https://id.wikisource.org/) alongside Project Gutenberg, Wikisource in four other languages, Unglue.it, ManyBooks, Wolne Lektury, Bibliothèque numérique romande and The Anarchist Library. Search up to three saved collections together, or add your own OPDS feed. Available covers load automatically as you browse. See the [directory](apps/ui/src/lib/catalogs.json). Availability and reuse rights vary by title and country.
-- **Updates** are manual. Check GitHub in Settings, choose a compatible installer and save it after SHA-256 verification. Review the installer before opening it.
+- **Updates** use GitHub Releases. Checks are manual by default. Installing a verified update always requires your confirmation.
 
 See [offline use and recovery](docs/OFFLINE_GUIDE.md) and [privacy and permissions](PRIVACY.md). The old self-hosted service remains available at [v0.1.1](https://github.com/harycp/Yomiri/tree/v0.1.1).
 
