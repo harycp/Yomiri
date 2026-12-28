@@ -9,10 +9,10 @@ use std::{
 };
 
 use chrono::Utc;
-use yomiri_formats::LocalDictionaryHandle;
-use yomiri_models::{DictionaryLookupResult, YomiriError, YomiriResult, LocalDictionary};
-use yomiri_storage::StorageEngine;
 use uuid::Uuid;
+use yomiri_formats::LocalDictionaryHandle;
+use yomiri_models::{DictionaryLookupResult, LocalDictionary, YomiriError, YomiriResult};
+use yomiri_storage::StorageEngine;
 
 const DICT_POOL_CAPACITY: usize = 6;
 
@@ -35,7 +35,9 @@ impl DictSessionPool {
     }
 
     pub fn clear(&self) {
-        if let Ok(mut cache) = self.cache.lock() { cache.clear(); }
+        if let Ok(mut cache) = self.cache.lock() {
+            cache.clear();
+        }
     }
 
     pub fn get_or_open(

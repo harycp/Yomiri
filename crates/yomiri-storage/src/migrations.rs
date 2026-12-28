@@ -1,6 +1,6 @@
-use yomiri_models::{YomiriError, YomiriResult};
 use rusqlite::Connection;
 use uuid::Uuid;
+use yomiri_models::{YomiriError, YomiriResult};
 
 const INITIAL_SCHEMA_SQL: &str = r#"
 PRAGMA foreign_keys = ON;
@@ -429,6 +429,27 @@ pub fn run_migrations(conn: &Connection) -> YomiriResult<()> {
         conn.execute(
             "INSERT INTO schema_migrations (version, applied_at) VALUES (5, datetime('now'))",
             [],
+        )
+        .map_err(|e| YomiriError::StorageError(e.to_string()))?;
+    }
+
+    if !is_migration_applied(conn, 6)? {
+        conn.execute_batch(
+            "BEGIN IMMEDIATE;
+             CREATE TABLE IF NOT EXISTS note_drafts (
+                note_id TEXT PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE,
+                payload TEXT NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS resume_history (
+                seq INTEGER PRIMARY KEY,
+                book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+                location TEXT NOT NULL,
+                payload TEXT NOT NULL,
+                UNIQUE(book_id,location)
+             );
+             CREATE INDEX IF NOT EXISTS history_by_book ON resume_history(book_id,seq);
+             INSERT INTO schema_migrations VALUES (6, datetime('now'));
+             COMMIT;",
         )
         .map_err(|e| YomiriError::StorageError(e.to_string()))?;
     }

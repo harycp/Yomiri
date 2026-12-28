@@ -1,3 +1,4 @@
+import { UndoNote } from "../reader/UndoNote";
 import { tr } from "../../lib/i18n";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -113,6 +114,7 @@ export function NotesWorkspace({
   const [discoveredTags, setDiscoveredTags] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
 
+  const [deletedNote, setDeletedNote] = useState<Note | null>(null);
   const [editingNote, setEditingNote] = useState<Note | null>(null);
   const [quoteCard, setQuoteCard] = useState<QuoteCardData | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
@@ -218,6 +220,7 @@ export function NotesWorkspace({
 
   const handleDeleteNote = async (noteId: string) => {
     await deleteNote(noteId);
+    setDeletedNote(editingNote);
     onStatus(tr("Catatan dihapus."));
     await loadData();
   };
@@ -810,9 +813,10 @@ export function NotesWorkspace({
         </div>
       </div>
 
+      {deletedNote && <UndoNote key={deletedNote.id} note={deletedNote} restore={handleSaveNote} dismiss={() => setDeletedNote(null)} />}
       {/* Inline Right Note Editor Drawer */}
       {editingNote && (
-        <NoteEditorDrawer
+        <NoteEditorDrawer key={editingNote.id}
           note={editingNote}
           availableTags={allTags}
           onSave={handleSaveNote}

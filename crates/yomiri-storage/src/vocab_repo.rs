@@ -2,9 +2,9 @@
 //! (strict UUIDv4 IDs, soft-delete tombstones, FTS5 search, and CSV/TSV export).
 
 use chrono::Utc;
-use yomiri_models::{YomiriError, YomiriResult, VocabQuery, VocabWord, VocabWordWithBook};
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
+use yomiri_models::{VocabQuery, VocabWord, VocabWordWithBook, YomiriError, YomiriResult};
 
 use crate::{StorageEngine, parse_dt};
 
@@ -276,8 +276,8 @@ fn map_vocab_with_book_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<VocabWor
 
 #[cfg(test)]
 mod tests {
-    use yomiri_models::{Book, BookFormat};
     use tempfile::tempdir;
+    use yomiri_models::{Book, BookFormat};
 
     use super::*;
 

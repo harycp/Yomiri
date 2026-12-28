@@ -14,8 +14,8 @@ pub mod media_util;
 pub mod sanitize;
 pub mod search;
 
-use yomiri_models::{BookFormat, BookMetadata, YomiriResult, LayoutMode, SectionInfo, TocNode};
 use serde::{Deserialize, Serialize};
+use yomiri_models::{BookFormat, BookMetadata, LayoutMode, SectionInfo, TocNode, YomiriResult};
 
 /// A raw stylesheet extracted from an EPUB/HTML section together with its archive base directory
 /// so relative `url(...)` references (fonts, backgrounds) can be rewritten to `yomiri://`.

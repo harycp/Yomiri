@@ -1,3 +1,5 @@
+import { flushDrafts } from "./lib/noteDrafts";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { appLocale, countLabel, tr, type Message } from "./lib/i18n";
 import {
   lazy,
@@ -71,6 +73,7 @@ import {
   type LibrarySort,
   type LibraryStatusFilter,
   type NavSection,
+  readingProgress,
   useYomiriStore,
 } from "./store/useYomiriStore";
 
@@ -445,6 +448,32 @@ export function App() {
       window.clearInterval(timer);
     };
   }, [appLockStatus, appLocked]);
+
+  useEffect(() => {
+    const flush = () => void Promise.all([readingProgress.flushAll(), flushDrafts()]);
+    const onVisibility = () => {
+      if (document.hidden) flush();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pagehide", flush);
+    window.addEventListener("blur", flush);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", flush);
+      window.removeEventListener("blur", flush);
+    };
+  }, []);
+
+  // Tauri waits for this promise before destroying the desktop WebView.
+  useEffect(() => {
+    if (!isTauriRuntime() || appInfo?.platform !== "windows") return;
+    const listener = getCurrentWindow().onCloseRequested(
+      async () => { await Promise.all([readingProgress.flushAll(), flushDrafts()]); },
+    );
+    return () => {
+      void listener.then((unlisten) => unlisten());
+    };
+  }, [appInfo?.platform]);
 
   // Personal sync status
   useEffect(() => {
@@ -1368,6 +1397,7 @@ export function App() {
           }
         >
           <ReaderWorkspace
+            key={activeBookTab.bookId}
             tab={activeBookTab}
             webSearchUrl={settings.web_search_url}
           />

@@ -1,7 +1,7 @@
 //! Local SQLite + FTS5 cache repository for per-page offline OCR results.
 
-use yomiri_models::{YomiriError, YomiriResult, OcrLine, OcrPageResult};
 use rusqlite::{OptionalExtension, params};
+use yomiri_models::{OcrLine, OcrPageResult, YomiriError, YomiriResult};
 
 use crate::{StorageEngine, parse_dt};
 
@@ -235,8 +235,8 @@ fn build_snippet(text: &str, needle_lower: &str) -> String {
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
-    use yomiri_models::{Book, BookFormat, OcrLine, OcrPageResult, OcrWord};
     use tempfile::tempdir;
+    use yomiri_models::{Book, BookFormat, OcrLine, OcrPageResult, OcrWord};
 
     use super::*;
 

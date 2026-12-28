@@ -197,7 +197,10 @@ pub async fn download_and_import_opds_book(
         path: cache.join(tmp_name),
         delete_on_drop: true,
     };
-    opds::download_opds_book_to_path(acquisition_url, &auth, &temp.path, progress).await?;
+    // Temporary download and permanent library copy briefly coexist.
+    let budget = yomiri_storage::space::available(&cache)
+        .map(|bytes| bytes.saturating_sub(yomiri_storage::space::RESERVE) / 2);
+    opds::download_opds_book_to_path(acquisition_url, &auth, &temp.path, budget, progress).await?;
     let (mut book, duplicate) = import_with_status(storage, &temp.path)?;
     if !duplicate && book.title.starts_with("opds-") && !title_hint.trim().is_empty() {
         book.title = title_hint.trim().to_string();

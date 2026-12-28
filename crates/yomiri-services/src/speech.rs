@@ -8,7 +8,7 @@
 //!   installed OneCore/Natural voice, streams crisp WAV bytes directly to `<audio>`, and stays
 //!   100% offline with zero external dependencies or API keys.
 
-use yomiri_models::{YomiriError, YomiriResult, SystemVoiceInfo};
+use yomiri_models::{SystemVoiceInfo, YomiriError, YomiriResult};
 
 const MAX_SPEECH_CHARS: usize = 4_000;
 
@@ -118,13 +118,13 @@ fn voice_lang_priority(lang: &str) -> u8 {
 mod winrt_speech {
     use std::sync::OnceLock;
 
-    use yomiri_models::{YomiriError, YomiriResult, SystemVoiceInfo};
     use windows::{
         Media::SpeechSynthesis::{SpeechSynthesizer, VoiceGender},
         Storage::Streams::DataReader,
         Win32::System::Com::{COINIT_MULTITHREADED, CoIncrementMTAUsage, CoInitializeEx},
         core::HSTRING,
     };
+    use yomiri_models::{SystemVoiceInfo, YomiriError, YomiriResult};
 
     use super::{clean_display_name, voice_lang_priority};
 

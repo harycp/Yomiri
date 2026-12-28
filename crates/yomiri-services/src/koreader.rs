@@ -9,10 +9,10 @@
 
 use std::time::Duration;
 
-use yomiri_models::{YomiriError, YomiriResult, LayoutMode};
 use md5::{Digest, Md5};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
+use yomiri_models::{LayoutMode, YomiriError, YomiriResult};
 
 const KOSYNC_ACCEPT: &str = "application/vnd.koreader.v1+json";
 

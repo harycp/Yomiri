@@ -151,6 +151,7 @@ pub async fn download(
     ext: &str,
     pre: bool,
     sink: &mut impl std::io::Write,
+    budget: Option<u64>,
     progress: impl Fn(u64),
 ) -> Result<u64, String> {
     let name = installer_name(version, ext)?;
@@ -164,6 +165,9 @@ pub async fn download(
         .find(|a| a.name == name)
         .ok_or("Installer tidak tersedia.")?;
     asset.expected_digest()?;
+    if budget.is_some_and(|max| asset.size > max) {
+        return Err("Ruang tidak cukup untuk pembaruan.".into());
+    }
     let mut res = request(
         &client()?,
         format!("https://github.com/{REPO}/releases/download/v{v}/{name}"),

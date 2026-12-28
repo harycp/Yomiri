@@ -3,10 +3,10 @@
 
 use std::time::Duration;
 
-use yomiri_models::{AnkiExportReport, YomiriError, YomiriResult, Note, VocabWord};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use yomiri_models::{AnkiExportReport, Note, VocabWord, YomiriError, YomiriResult};
 
 const MODEL_NOTE: &str = "Yomiri Note";
 const MODEL_VOCAB: &str = "Yomiri Vocab";

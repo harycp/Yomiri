@@ -1,14 +1,14 @@
 //! Transactional row-level Delta Sync repository, device identity, sync config, and LWW resolution.
 
 use chrono::{DateTime, Utc};
-use yomiri_models::{
-    BookStyleOverride, Bookmark, Collection, CollectionBookLink, ConflictStrategy, YomiriError,
-    YomiriResult, HighlightStyle, LayoutMode, Note, NoteContentFormat, PluginRecord, PluginType,
-    ReadingSession, Shelf, ShelfBookLink, SyncConfig, SyncCursor, SyncDeltaBundle, TextRule,
-    UserSettings, VocabWord,
-};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use uuid::Uuid;
+use yomiri_models::{
+    BookStyleOverride, Bookmark, Collection, CollectionBookLink, ConflictStrategy, HighlightStyle,
+    LayoutMode, Note, NoteContentFormat, PluginRecord, PluginType, ReadingSession, Shelf,
+    ShelfBookLink, SyncConfig, SyncCursor, SyncDeltaBundle, TextRule, UserSettings, VocabWord,
+    YomiriError, YomiriResult,
+};
 
 use crate::{StorageEngine, map_book_row, map_progress_row, parse_dt, refresh_book_fts};
 
@@ -1405,8 +1405,8 @@ fn _assert_conn_type(_: &Connection) {}
 #[cfg(test)]
 mod tests {
     use chrono::Duration;
-    use yomiri_models::{Book, BookFormat, NoteFilter};
     use tempfile::tempdir;
+    use yomiri_models::{Book, BookFormat, NoteFilter};
 
     use super::*;
 

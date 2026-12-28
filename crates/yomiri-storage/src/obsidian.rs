@@ -13,7 +13,7 @@ use std::{
 
 use chrono::Utc;
 use yomiri_models::{
-    Book, YomiriError, YomiriResult, Note, NoteContentFormat, NoteFilter, ObsidianExportReport,
+    Book, Note, NoteContentFormat, NoteFilter, ObsidianExportReport, YomiriError, YomiriResult,
 };
 
 use crate::StorageEngine;
@@ -248,8 +248,8 @@ fn sanitize_obsidian_filename(title: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use yomiri_models::{BookFormat, HighlightStyle};
     use tempfile::tempdir;
+    use yomiri_models::{BookFormat, HighlightStyle};
 
     use super::*;
 

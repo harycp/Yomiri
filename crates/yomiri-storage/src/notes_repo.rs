@@ -3,11 +3,11 @@
 use std::collections::BTreeSet;
 
 use chrono::Utc;
-use yomiri_models::{
-    YomiriError, YomiriResult, HighlightStyle, Note, NoteContentFormat, NoteFilter, PdfInkPage,
-};
 use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
+use yomiri_models::{
+    HighlightStyle, Note, NoteContentFormat, NoteFilter, PdfInkPage, YomiriError, YomiriResult,
+};
 
 use crate::{StorageEngine, parse_dt};
 
@@ -473,8 +473,8 @@ fn build_fts_query(raw: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use yomiri_models::{Book, BookFormat, InkLineStyle, InkObject, InkToolKind};
     use tempfile::tempdir;
+    use yomiri_models::{Book, BookFormat, InkLineStyle, InkObject, InkToolKind};
 
     use super::*;
 
@@ -506,6 +506,24 @@ mod tests {
             deleted_at: None,
         };
         let saved = storage.upsert_note(&note).unwrap();
+        let draft = crate::reading_memory::NoteDraft {
+            note_content: "Unpublished".into(),
+            content_format: saved.content_format,
+            highlight_style: saved.highlight_style,
+            color_hex: saved.color_hex.clone(),
+            tags: vec![],
+        };
+        storage.set_note_draft(&saved.id, Some(&draft)).unwrap();
+        assert_eq!(
+            storage.note_draft(&saved.id).unwrap().unwrap().note_content,
+            draft.note_content
+        );
+        assert_eq!(
+            storage.get_note(&saved.id).unwrap().unwrap().note_content,
+            note.note_content
+        );
+        storage.set_note_draft(&saved.id, None).unwrap();
+        assert!(storage.note_draft(&saved.id).unwrap().is_none());
         assert!(!saved.id.is_empty());
 
         let found = storage

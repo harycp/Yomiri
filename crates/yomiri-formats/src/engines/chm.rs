@@ -19,10 +19,10 @@ use std::{
     sync::Mutex,
 };
 
-use yomiri_models::{
-    BookFormat, BookMetadata, YomiriError, YomiriResult, LayoutMode, SectionInfo, TocNode,
-};
 use lzxd::{Lzxd, WindowSize};
+use yomiri_models::{
+    BookFormat, BookMetadata, LayoutMode, SectionInfo, TocNode, YomiriError, YomiriResult,
+};
 
 use crate::{
     AssetBytes, BookDocument, RenderedPage, SectionPayload, SectionStylesheet,

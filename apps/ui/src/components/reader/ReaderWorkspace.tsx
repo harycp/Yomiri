@@ -1,5 +1,6 @@
+import { UndoNote } from "../reader/UndoNote";
 import { usePageSwipe } from "../../lib/usePageSwipe";
-import { tr } from "../../lib/i18n";
+import { appLocale, tr } from "../../lib/i18n";
 import { openWebSearch as launchSearch } from "../../lib/tauri";
 import {
   useCallback,
@@ -77,6 +78,8 @@ import {
   findFirstVisibleBlock,
   resolveInternalLink,
   resolveXPath,
+  resumePageIndex,
+  resumeRange,
   splitHrefFragment,
 } from "../../lib/readerEngine";
 import {
@@ -104,6 +107,7 @@ import {
   type TocNode,
   buildYomiriUrl,
   createBookmark,
+  bookmarkFeedback,
   deleteBookStyleOverride,
   deleteBookmark,
   deleteNote,
@@ -112,6 +116,8 @@ import {
   getBookStyleOverride,
   getOcrPage,
   listBookmarks,
+  listResumePoints,
+  type ReadingProgress,
   listNotes,
   listTextRules,
   ocrPdfPageBytes,
@@ -121,7 +127,11 @@ import {
   upsertNote,
   upsertTextRule,
 } from "../../lib/tauri";
-import { type OpenBookTab, useYomiriStore } from "../../store/useYomiriStore";
+import {
+  type OpenBookTab,
+  readingProgress,
+  useYomiriStore,
+} from "../../store/useYomiriStore";
 import { type QuoteCardData, QuoteCardModal } from "../library/QuoteCardModal";
 import { ComicViewer } from "./ComicViewer";
 import { DictionaryPopover } from "./DictionaryPopover";
@@ -164,6 +174,8 @@ interface ReturnSnapshot {
   sectionIndex: number;
   page: number;
   scrollTop: number;
+  xpath?: string | null;
+  snippet?: string | null;
   label: string;
 }
 
@@ -211,11 +223,11 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   const setActiveNav = useYomiriStore((s) => s.setActiveNav);
   const setTabSection = useYomiriStore((s) => s.setTabSection);
   const clearPendingJump = useYomiriStore((s) => s.clearPendingJump);
-  const persistProgress = useYomiriStore((s) => s.persistProgress);
   const refreshLibrary = useYomiriStore((s) => s.refreshLibrary);
   const setStatusMessage = useYomiriStore((s) => s.setStatusMessage);
   const setKindleModalBook = useYomiriStore((s) => s.setKindleModalBook);
 
+  const { session, currentSection, bookId, pendingJump } = tab;
   const isMobile = useIsMobile();
   const [tocOpen, setTocOpen] = useState(() =>
     typeof window !== "undefined" ? window.innerWidth >= 768 : true,
@@ -262,6 +274,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   const [textRules, setTextRules] = useState<TextRule[]>([]);
   const [selectionState, setSelectionState] =
     useState<ActiveSelectionState | null>(null);
+  const [deletedNote, setDeletedNote] = useState<Note | null>(null);
   const [editingNote, setEditingNote] = useState<Note | null>(null);
   const [footnote, setFootnote] = useState<ExtractedFootnote | null>(null);
   const [quoteCard, setQuoteCard] = useState<QuoteCardData | null>(null);
@@ -300,6 +313,19 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   );
   const [noteBadges, setNoteBadges] = useState<NoteBadgePin[]>([]);
   const [returnBanner, setReturnBanner] = useState<ReturnSnapshot | null>(null);
+  const [history, setHistory] = useState<ReadingProgress[]>([]);
+  const [resumeNotice, setResumeNotice] = useState(() => pendingJump ? null : session.progress);
+  const excerptRef = useRef<string | null>(null);
+  const returnTop = useRef<number | null>(null);
+  const peek = useRef<ReturnSnapshot | null>(null);
+  useLayoutEffect(() => { peek.current = returnBanner; }, [returnBanner]);
+  useEffect(() => {
+    let active = true;
+    void listResumePoints(bookId).then((rows) => {
+      if (active && rows) setHistory(rows);
+    }).catch(() => setStatusMessage(tr("Riwayat baca gagal dimuat.")));
+    return () => { active = false; };
+  }, [bookId, setStatusMessage]);
   const [rsvpState, setRsvpState] = useState<{
     tokens: RsvpToken[];
     blocks: HTMLElement[];
@@ -341,7 +367,9 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   const savingSelectionRef = useRef(false);
   const zenBlocksRef = useRef<HTMLElement[]>([]);
 
-  const saveTimerRef = useRef<number | null>(null);
+  const [positionedSection, setPositionedSection] =
+    useState<SectionPayload | null>(null);
+  const resumePageRef = useRef<number | null>(null);
   const cancelAnimRef = useRef<(() => void) | null>(null);
   const lastWheelTurnRef = useRef<number>(0);
 
@@ -353,7 +381,6 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   const pendingHighlightNoteIdRef = useRef<string | null>(null);
   const restoredBookRef = useRef<string | null>(null);
 
-  const { session, currentSection, bookId, pendingJump } = tab;
   const format = session.book.format.toLowerCase();
   const isPdf = format === "pdf";
   const isPdfReflow = isPdf && pdfViewMode === "reflow";
@@ -782,12 +809,19 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     clearUserCssHighlights();
 
     const saved = session.progress;
-    if (saved && saved.xpath && saved.chapter_index === currentSection) {
-      pendingRestoreXPathRef.current = saved.xpath;
+    if (
+      saved &&
+      !pendingJump &&
+      saved.chapter_index === currentSection &&
+      !isPdf
+    ) {
+      pendingRestoreXPathRef.current = saved.xpath ?? null;
+      resumePageRef.current = saved.page;
+      excerptRef.current = saved.snippet_text ?? null;
     } else {
       pendingRestoreXPathRef.current = null;
     }
-  }, [bookId, currentSection, session.progress]);
+  }, [bookId, currentSection, isPdf, pendingJump, session.progress]);
 
   // Clean up CSS highlights and animation frame on unmount
   useEffect(() => {
@@ -943,14 +977,21 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
 
   const captureReturnPoint = useCallback(
     (label: string) => {
-      setReturnBanner({
+      if (peek.current) return;
+      void readingProgress.flush(bookId);
+      const scroller = scrollerRef.current;
+      const prose = proseRef.current;
+      const visible = scroller && prose ? findFirstVisibleBlock(scroller, prose, typography.view_mode) : null;
+      setReturnBanner((previous) => previous ?? ({
+        xpath: visible?.xpath,
+        snippet: visible?.snippet,
         sectionIndex: currentSection,
         page: currentPage,
         scrollTop: scrollerRef.current?.scrollTop ?? 0,
         label,
-      });
+      }));
     },
-    [currentPage, currentSection],
+    [bookId, currentPage, currentSection, typography.view_mode],
   );
 
   const goToSection = useCallback(
@@ -1009,6 +1050,17 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   // Consume external jump targets (e.g. from global NotesWorkspace)
   useEffect(() => {
     if (!pendingJump) return;
+    void readingProgress.flush(bookId);
+    const original = useYomiriStore.getState().progressByBookId[bookId] ?? session.progress;
+    if (original) {
+      setReturnBanner(previous => previous ?? {
+        sectionIndex: original.chapter_index,
+        label: original.chapter_title ?? "",
+        page: Math.max(0, original.page - 1),
+        xpath: original.xpath, snippet: original.snippet_text, scrollTop: 0,
+      });
+    }
+    resumePageRef.current = null;
     if (pendingJump.xpath) {
       pendingRestoreXPathRef.current = pendingJump.xpath;
     }
@@ -1021,8 +1073,10 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
       const hit = resolvedHighlightsRef.current.find(
         (e) => e.note.id === pendingJump.noteId,
       );
-      if (hit) revealDomTarget(hit.range, true);
-      pendingHighlightNoteIdRef.current = null;
+      if (hit) {
+        revealDomTarget(hit.range, true);
+        pendingHighlightNoteIdRef.current = null;
+      }
     } else if (pendingJump.xpath && proseRef.current) {
       const el = resolveXPath(pendingJump.xpath, proseRef.current);
       if (el) revealDomTarget(el, true);
@@ -1039,7 +1093,6 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   ]);
 
   const nextStep = useCallback(() => {
-    setReturnBanner(null);
     if (isPaginated) {
       if (currentPage < totalPages - 1) {
         scrollToPageIndex(currentPage + 1, true);
@@ -1073,7 +1126,6 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   ]);
 
   const prevStep = useCallback(() => {
-    setReturnBanner(null);
     if (isPaginated) {
       if (currentPage > 0) {
         scrollToPageIndex(currentPage - 1, true);
@@ -1113,6 +1165,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     if (!isReflowable) return;
     let cancelled = false;
     let releasePdf: (() => void) | null = null;
+    setPositionedSection(null);
     setLoadingSection(true);
     setSectionError(null);
     setNeedsTailSpacer(false);
@@ -1316,11 +1369,13 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
       refreshNoteBadges();
       if (pendingHighlightNoteIdRef.current) {
         const id = pendingHighlightNoteIdRef.current;
-        pendingHighlightNoteIdRef.current = null;
         const found = resolvedHighlightsRef.current.find(
           (e) => e.note.id === id,
         );
-        if (found) revealDomTarget(found.range, true);
+        if (found) {
+          pendingHighlightNoteIdRef.current = null;
+          revealDomTarget(found.range, true);
+        }
       }
     });
 
@@ -1500,6 +1555,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
         setNeedsTailSpacer(false);
       }
 
+      setPositionedSection(sectionPayload);
       if (pendingSearchRef.current) {
         const { query, occurrence } = pendingSearchRef.current;
         pendingSearchRef.current = null;
@@ -1522,36 +1578,53 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
         }
       }
 
-      if (pendingRestoreXPathRef.current) {
-        const xpath = pendingRestoreXPathRef.current;
-        pendingRestoreXPathRef.current = null;
-        const el = resolveXPath(xpath, prose);
-        if (el) {
-          revealDomTarget(el, false);
-          return;
-        }
+      const savedPage = resumePageRef.current;
+      const block = resolveXPath(pendingRestoreXPathRef.current, prose);
+      const exact = resumeRange(block, excerptRef.current);
+      const anchor = exact ?? block;
+      excerptRef.current = null;
+      const savedTop = returnTop.current;
+      returnTop.current = null;
+      if (resumeNotice && anchor && typeof Highlight !== "undefined" && CSS.highlights) {
+        const mark = exact ?? document.createRange();
+        if (!exact && block) mark.selectNodeContents(block);
+        CSS.highlights.set("hr-resume", new Highlight(mark));
       }
+      const goal = pendingPageGoalRef.current;
+      resumePageRef.current = null;
+      pendingRestoreXPathRef.current = null;
+      pendingPageGoalRef.current = null;
 
       if (isPaginated) {
-        const goal = pendingPageGoalRef.current;
-        pendingPageGoalRef.current = null;
-        const targetIdx =
-          goal === "end"
-            ? Math.max(computedTotalPages - 1, 0)
-            : Math.min(currentPage, Math.max(computedTotalPages - 1, 0));
-        const finalIdx = goal === "start" ? 0 : targetIdx;
+        let finalIdx = Math.min(currentPage, computedTotalPages - 1);
+        if (savedPage !== null || anchor) {
+          finalIdx = resumePageIndex(
+            savedPage ?? 1,
+            computedTotalPages,
+            anchor,
+            scroller,
+            pageMetrics.stride,
+            isRtl,
+          );
+        } else if (goal === "end") {
+          finalIdx = computedTotalPages - 1;
+        } else if (goal === "start") {
+          finalIdx = 0;
+        }
         const targetLeft = isRtl
           ? -(finalIdx * pageMetrics.stride)
           : finalIdx * pageMetrics.stride;
         scroller.scrollLeft = targetLeft;
         scroller.scrollTop = 0;
         setCurrentPage(finalIdx);
-      } else {
-        if (pendingPageGoalRef.current === "start") {
-          scroller.scrollTop = 0;
-          setScrollRatio(0);
-        }
-        pendingPageGoalRef.current = null;
+      } else if (anchor || savedTop !== null) {
+        if (savedTop !== null) scroller.scrollTop = savedTop;
+        else if (anchor) revealDomTarget(anchor, false);
+        const range = scroller.scrollHeight - scroller.clientHeight;
+        setScrollRatio(range > 0 ? scroller.scrollTop / range : 1);
+      } else if (goal === "start") {
+        scroller.scrollTop = 0;
+        setScrollRatio(0);
       }
     };
 
@@ -1654,27 +1727,62 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     }
   }, [computedProgressPct]);
 
-  // Debounced auto-save precision reading progress (XPath + CFI + byte-weighted %) to SQLite
-  useEffect(() => {
-    if (saveTimerRef.current) {
-      window.clearTimeout(saveTimerRef.current);
-    }
+  useLayoutEffect(() => {
+    return () => {
+      void readingProgress.flush(bookId);
+      if (peek.current) setTabSection(bookId, peek.current.sectionIndex);
+    };
+  }, [bookId, setTabSection]);
 
+  const resumeReady = isReflowable
+    ? positionedSection != null && positionedSection === sectionPayload
+    : !isPdf || Boolean(pdfPageCount);
+  useEffect(() => {
+    if (!resumeNotice) return;
+    const dismiss = () => {
+      CSS.highlights?.delete("hr-resume");
+      setResumeNotice(null);
+    };
+    const timer = resumeReady ? window.setTimeout(dismiss, 4200) : undefined;
+    const events = ["pointerdown", "keydown", "wheel"];
+    events.forEach((key) => window.addEventListener(key, dismiss, { passive: true }));
+    return () => {
+      window.clearTimeout(timer);
+      events.forEach((key) => window.removeEventListener(key, dismiss));
+    };
+  }, [resumeNotice, resumeReady]);
+  useEffect(() => () => { CSS.highlights?.delete("hr-resume"); }, []);
+
+  useLayoutEffect(() => {
+    if (returnBanner || pendingJump || (isPdf && !pdfPageCount)) return;
+    // Ignore the temporary first page while the new chapter is loading.
     if (
       isReflowable &&
-      (loadingSection || sectionError || !sectionPayload || paperTurn?.dragging)
-    )
-      return;
+      (loadingSection ||
+        sectionError ||
+        !sectionPayload ||
+        sectionPayload.index !== currentSection ||
+        positionedSection !== sectionPayload ||
+        paperTurn?.dragging)
+    ) return;
+
     const secInfo = session.sections[currentSection];
-    saveTimerRef.current = window.setTimeout(() => {
+    const scroller = scrollerRef.current;
+    const prose = proseRef.current;
+    readingProgress.schedule(bookId, () => {
       let xpath: string | null = null;
       let cfi: string | null = null;
       let snippet: string | null = null;
 
-      if (isReflowable && scrollerRef.current && proseRef.current) {
+      // During a slide the DOM may still show the preceding page.
+      const expectedLeft = currentPage * pageMetrics.stride;
+      const settled =
+        !isPaginated ||
+        (scroller && Math.abs(Math.abs(scroller.scrollLeft) - expectedLeft) < 2);
+      if (isReflowable && scroller && prose && settled) {
         const visible = findFirstVisibleBlock(
-          scrollerRef.current,
-          proseRef.current,
+          scroller,
+          prose,
           typography.view_mode,
         );
         if (visible) {
@@ -1690,7 +1798,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
         }
       }
 
-      void persistProgress({
+      return {
         book_id: bookId,
         user_id: null,
         cfi,
@@ -1703,15 +1811,16 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
         snippet_text: snippet,
         device_id: "desktop",
         updated_at: new Date().toISOString(),
-      });
-    }, 380);
-
-    return () => {
-      if (saveTimerRef.current) {
-        window.clearTimeout(saveTimerRef.current);
-      }
-    };
+      };
+    });
   }, [
+    isPdf,
+    pdfPageCount,
+    returnBanner,
+    pendingJump,
+    positionedSection,
+    pageMetrics.stride,
+    scrollRatio,
     bookId,
     computedProgressPct,
     currentPage,
@@ -1722,7 +1831,6 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     sectionError,
     sectionPayload,
     paperTurn,
-    persistProgress,
     session.sections,
     typography.view_mode,
   ]);
@@ -1752,6 +1860,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
       setBookBookmarks((prev) =>
         prev.filter((b) => b.id !== currentLocationBookmark.id),
       );
+      bookmarkFeedback();
       setStatusMessage(tr("Bookmark dihapus."));
       return;
     }
@@ -1795,6 +1904,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
       const exists = prev.some((b) => b.id === created.id);
       return exists ? prev : [created, ...prev];
     });
+    bookmarkFeedback();
     setStatusMessage(tr("Bookmark ditambahkan."));
   }, [
     bookId,
@@ -2675,6 +2785,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     (match: BookSearchMatch) => {
       const q = searchInput.trim();
       if (!q) return;
+      captureReturnPoint(session.sections[currentSection]?.title ?? tr("Bagian {0}", currentSection + 1));
       setActiveSearchQuery(q);
       pendingSearchRef.current = {
         query: q,
@@ -2691,10 +2802,6 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
           if (range) revealDomTarget(range, true);
         }
       } else {
-        captureReturnPoint(
-          session.sections[currentSection]?.title ??
-            tr("Bagian {0}", currentSection + 1),
-        );
         setTabSection(bookId, match.section_index);
       }
     },
@@ -2745,18 +2852,22 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   );
 
   const handleJumpToBookmark = useCallback(
-    (bm: Bookmark) => {
+    (bm: Bookmark | ReadingProgress) => {
       captureReturnPoint(
         session.sections[currentSection]?.title ??
           tr("Bagian {0}", currentSection + 1),
       );
-      if (bm.xpath) {
-        pendingRestoreXPathRef.current = bm.xpath;
-      }
+      pendingRestoreXPathRef.current = bm.xpath ?? null;
+      const snippet = "snippet_text" in bm ? (bm.snippet_text ?? null) : null;
+      if (bm.chapter_index !== currentSection && isPaginated) resumePageRef.current = bm.page;
+      if (bm.chapter_index !== currentSection) excerptRef.current = snippet;
       if (bm.chapter_index === currentSection) {
         if (bm.xpath && proseRef.current) {
           const el = resolveXPath(bm.xpath, proseRef.current);
-          if (el) revealDomTarget(el, true);
+          const target = resumeRange(el, snippet) ?? el;
+          if (isPaginated && scrollerRef.current) {
+            scrollToPageIndex(resumePageIndex(bm.page, totalPages, target, scrollerRef.current, pageMetrics.stride, isRtl), true);
+          } else if (target) revealDomTarget(target, true);
           pendingRestoreXPathRef.current = null;
         } else if (isPaginated) {
           scrollToPageIndex(Math.max(0, bm.page - 1), true);
@@ -2770,6 +2881,9 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
       captureReturnPoint,
       currentSection,
       isPaginated,
+      totalPages,
+      pageMetrics.stride,
+      isRtl,
       revealDomTarget,
       scrollToPageIndex,
       session.sections,
@@ -2782,9 +2896,13 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     const snap = returnBanner;
     setReturnBanner(null);
     if (snap.sectionIndex !== currentSection) {
+      pendingRestoreXPathRef.current = snap.xpath ?? null;
+      excerptRef.current = snap.snippet ?? null;
+      resumePageRef.current = snap.page + 1;
+      if (!isPaginated && snap.scrollTop) returnTop.current = snap.scrollTop;
       setTabSection(bookId, snap.sectionIndex);
     } else if (isPaginated) {
-      scrollToPageIndex(snap.page, true);
+      scrollToPageIndex(snap.page, false);
     } else if (scrollerRef.current) {
       scrollerRef.current.scrollTop = snap.scrollTop;
     }
@@ -2821,7 +2939,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   const handleSaveEditedNote = useCallback(
     async (updated: Note) => {
       const saved = await upsertNote(updated);
-      setBookNotes((prev) => prev.map((n) => (n.id === saved.id ? saved : n)));
+      setBookNotes((prev) => prev.some(n => n.id === saved.id) ? prev.map(n => n.id === saved.id ? saved : n) : [...prev, saved]);
       setStatusMessage(tr("Catatan disimpan."));
     },
     [setStatusMessage],
@@ -2830,10 +2948,11 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
   const handleDeleteEditedNote = useCallback(
     async (noteId: string) => {
       await deleteNote(noteId);
+      setDeletedNote(editingNote);
       setBookNotes((prev) => prev.filter((n) => n.id !== noteId));
       setStatusMessage(tr("Catatan dihapus."));
     },
-    [setStatusMessage],
+    [setStatusMessage, editingNote],
   );
 
   const handleUpsertTextRule = useCallback(async (rule: TextRule) => {
@@ -3118,7 +3237,28 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
     readAloudOpen;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div className="hr-open-reader relative flex min-h-0 flex-1 flex-col overflow-hidden">
+      {chromeShown && <div className="hr-progress-line pointer-events-none absolute inset-x-0 bottom-0 z-20 h-0.5"
+        aria-hidden="true" style={{ transformOrigin: isRtl ? "right" : "left", background: "var(--hr-accent)", opacity: .42,
+          transform: "scaleX(" + Math.min(1, Math.max(0, computedProgressPct / 100)) + ")" }} />}
+      {returnBanner ? (
+        <div className="hr-popover hr-fade-in absolute bottom-16 left-1/2 z-30 flex w-max max-w-[95%] -translate-x-1/2 flex-wrap items-center justify-center gap-1 rounded-2xl p-2 text-xs">
+          <span className="max-w-52 truncate px-2">{isPaginated
+            ? tr("{0} · hlm. {1}", returnBanner.label, returnBanner.page + 1)
+            : !isReflowable ? tr("Halaman {0}", returnBanner.sectionIndex + 1) : returnBanner.label}</span>
+          <button type="button" className="hr-pill-btn" onClick={handleReturnToPrevious}>
+            <RotateCcw size={14} /> {tr("Kembali")}
+          </button>
+          <button type="button" className="hr-btn-primary-sm" onClick={() => setReturnBanner(null)}>
+            {tr("Lanjutkan dari sini")}
+          </button>
+        </div>
+      ) : resumeNotice && resumeReady && (
+        <div role="status" className="hr-popover hr-fade-in pointer-events-none absolute bottom-16 left-1/2 z-20 w-max max-w-[94%] -translate-x-1/2 rounded-full px-4 py-2 text-xs">
+          {tr("Terakhir dibaca {0}", new Date(resumeNotice.updated_at).toLocaleString(appLocale, { dateStyle: "medium", timeStyle: "short" }))}
+        </div>
+      )}
+      {deletedNote && <UndoNote key={deletedNote.id} note={deletedNote} restore={handleSaveEditedNote} dismiss={() => setDeletedNote(null)} />}
       {/* Reader Action Bar (immersive auto-hide on phones) */}
       {chromeShown && (
         <div
@@ -3526,6 +3666,19 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                   </select>
                 </div>
                 <div className="flex-1 overflow-y-auto px-2.5 pb-3">
+                  {history.length > 0 && !bookmarkFilter && (
+                    <details className="hr-card-inset mb-3 text-xs">
+                      <summary className="cursor-pointer p-3 font-medium">{tr("Riwayat otomatis")} · {history.length}</summary>
+                      {history.map((item, i) => (
+                        <button key={i} type="button" className="block w-full rounded-xl p-3 text-left hover:bg-[var(--hr-hover)]"
+                          onClick={() => { handleJumpToBookmark(item); if (isMobile) setTocOpen(false); }}>
+                          <span className="block truncate">{item.chapter_title} · {item.percentage.toFixed(1)}%</span>
+                          <span className="block truncate text-[var(--hr-text-muted)]">{item.snippet_text}</span>
+                          <span className="text-[11px] text-[var(--hr-text-muted)]">{new Date(item.updated_at).toLocaleString(appLocale)}</span>
+                        </button>
+                      ))}
+                    </details>
+                  )}
                   {filteredBookmarks.length === 0 ? (
                     <div
                       className="px-2 py-8 text-center text-xs"
@@ -3825,7 +3978,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
               {currentLocationBookmark && (
                 <div
                   title={tr("Halaman ini memiliki Bookmark")}
-                  className="pointer-events-none absolute top-0 right-5 z-20 flex h-7 w-5 items-end justify-center rounded-b pb-1 shadow-md"
+                  className="hr-bookmark-ribbon pointer-events-none absolute top-0 right-5 z-20 flex h-7 w-5 items-end justify-center rounded-b pb-1 shadow-md"
                   style={{
                     backgroundColor: "var(--hr-amber)",
                     color: "var(--hr-accent-fg)",
@@ -3985,34 +4138,6 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
                     </div>
                   </div>
                 )}
-
-              {/* Floating Return Banner after TOC / Footnote / Cross-Link Jump */}
-              {returnBanner && (
-                <div
-                  className="hr-popover absolute bottom-5 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full px-4 py-2 text-xs"
-                  style={{ color: "var(--hr-text)" }}
-                >
-                  <button
-                    type="button"
-                    onClick={handleReturnToPrevious}
-                    className="flex items-center gap-1.5 font-medium"
-                    style={{ color: "var(--hr-text)" }}
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    <span>
-                      {tr("Kembali ke")} {returnBanner.label}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setReturnBanner(null)}
-                    className="rounded-full p-0.5 hover:bg-[var(--hr-hover)]"
-                    style={{ color: "var(--hr-text-faint)" }}
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              )}
 
               {isPdfReflow &&
                 !loadingSection &&
@@ -4193,7 +4318,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
               onClick={() => setEditingNote(null)}
             >
               <div onClick={(e) => e.stopPropagation()}>
-                <NoteEditorDrawer
+                <NoteEditorDrawer key={editingNote.id}
                   note={editingNote}
                   availableTags={globalNoteTags}
                   onSave={handleSaveEditedNote}
@@ -4216,7 +4341,7 @@ export function ReaderWorkspace({ tab, webSearchUrl }: ReaderWorkspaceProps) {
               </div>
             </div>
           ) : (
-            <NoteEditorDrawer
+            <NoteEditorDrawer key={editingNote.id}
               note={editingNote}
               availableTags={globalNoteTags}
               onSave={handleSaveEditedNote}

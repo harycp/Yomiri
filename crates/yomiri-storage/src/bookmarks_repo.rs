@@ -1,9 +1,9 @@
 //! Bookmarks repository on `StorageEngine` with structural duplicate detection.
 
 use chrono::Utc;
-use yomiri_models::{Bookmark, YomiriError, YomiriResult};
 use rusqlite::{OptionalExtension, params};
 use uuid::Uuid;
+use yomiri_models::{Bookmark, YomiriError, YomiriResult};
 
 use crate::{StorageEngine, parse_dt};
 
@@ -190,8 +190,8 @@ fn map_bookmark_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Bookmark> {
 
 #[cfg(test)]
 mod tests {
-    use yomiri_models::{Book, BookFormat};
     use tempfile::tempdir;
+    use yomiri_models::{Book, BookFormat};
 
     use super::*;
 

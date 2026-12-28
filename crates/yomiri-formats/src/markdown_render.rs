@@ -5,8 +5,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use yomiri_models::NoteContentFormat;
 use pulldown_cmark::{Options, Parser, html};
+use yomiri_models::NoteContentFormat;
 
 /// Renders a user note safely into sanitized HTML ready for preview display.
 #[must_use]

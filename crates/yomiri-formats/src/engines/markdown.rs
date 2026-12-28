@@ -2,10 +2,10 @@
 
 use std::{fs, path::Path};
 
-use yomiri_models::{
-    BookFormat, BookMetadata, YomiriError, YomiriResult, LayoutMode, SectionInfo, TocNode,
-};
 use pulldown_cmark::{Options, Parser, html};
+use yomiri_models::{
+    BookFormat, BookMetadata, LayoutMode, SectionInfo, TocNode, YomiriError, YomiriResult,
+};
 
 use crate::{
     AssetBytes, BookDocument, RenderedPage, SectionPayload,

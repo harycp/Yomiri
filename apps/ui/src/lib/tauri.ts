@@ -1028,6 +1028,22 @@ export async function saveReadingProgress(
   await invoke<void>("save_reading_progress", { progress });
 }
 
+export type NoteDraft = Pick<Note, "note_content" | "content_format" | "highlight_style" | "color_hex" | "tags">;
+
+export async function readNoteDraft(noteId: string): Promise<NoteDraft | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke("read_note_draft", { noteId });
+}
+
+export async function writeNoteDraft(noteId: string, draft: NoteDraft | null) {
+  if (isTauriRuntime()) await invoke<void>("write_note_draft", { noteId, draft });
+}
+
+export async function listResumePoints(bookId: string): Promise<ReadingProgress[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke("list_resume_points", { bookId });
+}
+
 export async function getSettings(): Promise<UserSettings> {
   if (!isTauriRuntime()) return DEFAULT_USER_SETTINGS;
   const loaded = await invoke<UserSettings>("get_settings");
@@ -2034,7 +2050,28 @@ export async function openOsSpeechSettings(): Promise<void> {
   await invoke<void>("open_os_speech_settings");
 }
 
+export async function saveQuoteArchive(slides: string[]): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke("save_quote_archive", { slides });
+}
+
+export function bookmarkFeedback() {
+  if (isTauriRuntime() && /Android/i.test(navigator.userAgent) && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    void invoke<void>("bookmark_feedback").catch(() => undefined);
+  }
+}
+
+export async function shareQuotePng(data: string): Promise<void> {
+  if (isTauriRuntime()) await invoke("share_quote_png", { data });
+}
+
+export async function clearStaleTransfers(): Promise<number> {
+  if (!isTauriRuntime()) return 0;
+  return invoke("clear_stale_transfers");
+}
+
 export interface StorageReport {
+  available?: number | null;
   sizes: Record<string, number>;
   total: number;
   missing: string[];

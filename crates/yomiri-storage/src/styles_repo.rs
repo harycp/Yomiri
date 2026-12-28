@@ -3,9 +3,9 @@
 use std::path::Path;
 
 use chrono::Utc;
-use yomiri_models::{BookStyleOverride, CustomFont, YomiriError, YomiriResult, TextRule};
 use rusqlite::{OptionalExtension, params};
 use uuid::Uuid;
+use yomiri_models::{BookStyleOverride, CustomFont, TextRule, YomiriError, YomiriResult};
 
 use crate::{StorageEngine, parse_dt};
 

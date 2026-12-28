@@ -1056,3 +1056,20 @@ input[type="range"]::-webkit-slider-thumb {
     border: 0;
     background: var(--hr-text);
 }
+
+::highlight(hr-resume) {
+  background-color: color-mix(in srgb, currentColor 14%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .hr-fade-in, .hr-quote-preview img { animation: none !important; transition: none !important; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hr-open-reader { animation: hr-fade-in 170ms ease-out; }
+  .hr-progress-line { transition: transform 180ms ease-out; }
+  .hr-bookmark-ribbon { animation: hr-ribbon-in 210ms ease-out; }
+}
+@keyframes hr-ribbon-in {
+  from { transform: translateY(-100%); }
+  to { transform: translateY(0); }
+}

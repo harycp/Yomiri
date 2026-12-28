@@ -1,5 +1,6 @@
+import { clearDraft, flushDraft, recoverDraft, scheduleDraft } from "../../lib/noteDrafts";
 import { tr, type Message } from "../../lib/i18n";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Copy,
   Eye,
@@ -20,6 +21,7 @@ import { HIGHLIGHT_PALETTES } from "../../lib/highlightEngine";
 import {
   type HighlightStyle,
   type Note,
+  type NoteDraft,
   type NoteContentFormat,
   renderNotePreview,
 } from "../../lib/tauri";
@@ -93,14 +95,43 @@ export function NoteEditorDrawer({
   });
   const resizingRef = useRef(false);
 
-  useEffect(() => {
-    setContent(note.note_content);
-    setFormat(note.content_format === "ink_svg" ? "text" : note.content_format);
-    setStyle(note.highlight_style);
-    setColorHex(note.color_hex || "#FEF3CD");
-    setTags(note.tags ?? []);
-    setPreviewMode(false);
-  }, [note]);
+  const [ready, setReady] = useState(false);
+  const [recovery, setRecovery] = useState<NoteDraft | null>(null);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [feedback, setFeedback] = useState("");
+  const revision = useRef(0);
+  const original = JSON.stringify({
+    note_content: note.note_content, content_format: note.content_format === "ink_svg" ? "text" : note.content_format,
+    highlight_style: note.highlight_style, color_hex: note.color_hex || "#FEF3CD", tags: note.tags ?? [],
+  });
+
+  useLayoutEffect(() => {
+    let active = true;
+    void recoverDraft(note.id).then((draft) => {
+      if (!active) return;
+      if (draft && JSON.stringify(draft) !== original) setRecovery(draft);
+      setReady(true);
+    }).catch(() => {
+      if (active) setFeedback(tr("Draf gagal dibaca. Tutup lalu coba lagi."));
+    });
+    return () => { active = false; void flushDraft(note.id); };
+  }, [note.id, original]);
+
+  useLayoutEffect(() => {
+    if (!ready || recovery) return;
+    const draft: NoteDraft = { note_content: content, content_format: format, highlight_style: style, color_hex: colorHex, tags };
+    const dirty = JSON.stringify(draft) !== original;
+    if (!dirty && !revision.current) return;
+    const current = ++revision.current;
+    setFeedback(tr("Menyimpan…"));
+    scheduleDraft(note.id, dirty ? draft : null, (ok) => {
+      if (current === revision.current) {
+        setFeedback(ok ? (dirty ? tr("Draf tersimpan") : "") : tr("Draf gagal disimpan."));
+      }
+    });
+  }, [note.id, ready, recovery, content, format, style, colorHex, tags, original]);
+
+  const blocked = !ready || Boolean(recovery) || saving;
 
   useEffect(() => {
     const onMove = (e: PointerEvent) => {
@@ -155,7 +186,7 @@ export function NoteEditorDrawer({
   };
 
   const handleSave = async () => {
-    if (saving) return;
+    if (blocked) return;
     setSaving(true);
     try {
       await onSave({
@@ -167,7 +198,10 @@ export function NoteEditorDrawer({
         tags,
         updated_at: new Date().toISOString(),
       });
+      await clearDraft(note.id);
       onClose();
+    } catch {
+      setFeedback(tr("Perubahan gagal disimpan."));
     } finally {
       setSaving(false);
     }
@@ -274,8 +308,27 @@ export function NoteEditorDrawer({
         </div>
       </div>
 
+      {feedback && <p className="px-4 pt-2 text-xs" role="status">{feedback}</p>}
+      {recovery && (
+        <div className="hr-card-inset m-3 space-y-2 p-3 text-xs">
+          <p>{confirmDiscard ? tr("Hapus draf ini secara permanen?") : tr("Ada draf yang belum diterapkan.")}</p>
+          <p className="line-clamp-3 text-[var(--hr-text-muted)]">{recovery.note_content}</p>
+          <div className="flex gap-2">
+            <button type="button" className="hr-btn-primary-sm" onClick={() => {
+              setContent(recovery.note_content); setFormat(recovery.content_format);
+              setStyle(recovery.highlight_style); setColorHex(recovery.color_hex);
+              setTags(recovery.tags); setRecovery(null);
+            }}>{tr("Pulihkan")}</button>
+            <button type="button" className="hr-pill-btn" onClick={async () => {
+              if (!confirmDiscard) { setConfirmDiscard(true); return; }
+              try { await clearDraft(note.id); setRecovery(null); }
+              catch { setFeedback(tr("Perubahan gagal disimpan.")); }
+            }}>{confirmDiscard ? tr("Ya, hapus") : tr("Buang draf")}</button>
+          </div>
+        </div>
+      )}
       {/* Body */}
-      <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
+      <div inert={blocked} className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
         {/* Quoted Passage Preview */}
         <div
           className="rounded-xl border-l-3 p-3 text-xs leading-relaxed"
@@ -499,9 +552,15 @@ export function NoteEditorDrawer({
         {onDelete && note.id ? (
           <button
             type="button"
-            onClick={() => {
-              void onDelete(note.id);
-              onClose();
+            disabled={blocked}
+            onClick={async () => {
+              setSaving(true);
+              try {
+                await flushDraft(note.id);
+                await onDelete(note.id);
+                onClose();
+              } catch { setFeedback(tr("Perubahan gagal disimpan.")); }
+              finally { setSaving(false); }
             }}
             className="hr-btn-ghost"
             data-danger="true"
@@ -515,7 +574,7 @@ export function NoteEditorDrawer({
 
         <button
           type="button"
-          disabled={saving}
+          disabled={blocked}
           onClick={() => void handleSave()}
           className="hr-btn-primary-sm disabled:opacity-50"
         >

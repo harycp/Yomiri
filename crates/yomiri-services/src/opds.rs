@@ -397,6 +397,7 @@ pub async fn download_opds_book_to_path(
     acquisition_url: &str,
     auth: &OpdsAuth<'_>,
     dest_path: &Path,
+    budget: Option<u64>,
     progress: impl Fn(u64, Option<u64>),
 ) -> YomiriResult<u64> {
     let (mut resp, _) = send_opds_get(acquisition_url, auth, "*/*").await?;
@@ -428,6 +429,11 @@ pub async fn download_opds_book_to_path(
             "Penyedia mengembalikan halaman web. Judul ini mungkin memerlukan akun.".into(),
         ));
     }
+    if budget.zip(total).is_some_and(|(max, size)| size > max) {
+        return Err(YomiriError::StorageError(
+            "Ruang tidak cukup untuk mengunduh buku.".into(),
+        ));
+    }
     let mut file = File::create_new(dest_path)?;
     let mut notified = 0u64;
     progress(0, total);
@@ -438,6 +444,11 @@ pub async fn download_opds_book_to_path(
         .map_err(|e| YomiriError::ServiceError(e.to_string()))?
     {
         written = written.saturating_add(chunk.len() as u64);
+        if budget.is_some_and(|max| written > max) {
+            return Err(YomiriError::StorageError(
+                "Ruang tidak cukup untuk mengunduh buku.".into(),
+            ));
+        }
         if written > MAX_BOOK_DOWNLOAD_BYTES {
             drop(file);
             let _ = std::fs::remove_file(dest_path);

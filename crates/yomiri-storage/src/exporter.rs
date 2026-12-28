@@ -9,11 +9,11 @@ use std::{
 };
 
 use chrono::Utc;
-use yomiri_models::{
-    Book, Bookmark, YomiriError, YomiriResult, HighlightStyle, ImportReport, Note,
-    NoteContentFormat, NoteFilter,
-};
 use serde::{Deserialize, Serialize};
+use yomiri_models::{
+    Book, Bookmark, HighlightStyle, ImportReport, Note, NoteContentFormat, NoteFilter, YomiriError,
+    YomiriResult,
+};
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 use crate::StorageEngine;
@@ -962,8 +962,8 @@ fn parse_rfc4180_rows(input: &str) -> Vec<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
-    use yomiri_models::BookFormat;
     use tempfile::tempdir;
+    use yomiri_models::BookFormat;
 
     use super::*;
 

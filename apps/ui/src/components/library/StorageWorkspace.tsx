@@ -11,6 +11,7 @@ import {
   testSyncConnection,
   resetSyncState,
   storageReport,
+  clearStaleTransfers,
   type StorageReport,
   type SyncProviderKind,
 } from "../../lib/tauri";
@@ -203,6 +204,15 @@ export function StorageWorkspace() {
                     {report.total - report.missing.length} {tr("dari")}{" "}
                     {countLabel("buku tersedia secara lokal", report.total)}
                   </p>
+                  <div className="my-3 space-y-2 text-xs">
+                    {report.available != null && <p>{tr("Ruang tersedia")} · {formatBytes(report.available)}</p>}
+                    <button type="button" className="hr-pill-btn" disabled={busy} onClick={() => void task(async () => {
+                      const freed = await clearStaleTransfers();
+                      await reload();
+                      return tr("Ruang dibebaskan · {0}", formatBytes(freed));
+                    })}>{tr("Bersihkan berkas sementara")}</button>
+                    <p className="text-[var(--hr-text-muted)]">{tr("Hanya salinan sementara yang berusia lebih dari satu hari. Buku, catatan, progres, dan hasil pengenalan teks tetap tersimpan.")}</p>
+                  </div>
                   {report.missing.length > 0 && (
                     <details>
                       <summary className="cursor-pointer">

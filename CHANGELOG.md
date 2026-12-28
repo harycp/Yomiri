@@ -3,7 +3,22 @@
 This log tracks changes readers and people running the Gateway will notice.
 Published builds will appear on [GitHub Releases](https://github.com/harycp/Yomiri/releases).
 
-## Unreleased
+## 0.3.1
+
+### Pick up where you left off
+
+- Reopen a book at the last page or passage. A brief marker helps you find the text after a layout change. Progress is flushed on tab changes, backgrounding and Windows close.
+- Explore a reference, note or search result and return to your place. Choose **Continue here** to keep the new position. The bookmarks panel keeps up to 20 previous session positions per book separately from your bookmarks.
+- Recover local note drafts, discard them with confirmation and undo the most recent note deletion for ten seconds in the same view.
+
+### Share a passage
+
+- Choose from six layouts, cover-derived colours, phrase emphasis and portrait, Story, square or landscape formats. Notes are opt-in.
+- Swipe through numbered slides. Save the current PNG or SVG, export all PNGs to one ZIP, or share the current PNG through the Android chooser.
+
+### Storage
+
+- Check available space before copying books and downloading catalog items or updates. Clean up old temporary transfer files in Storage. [Offline guide](docs/OFFLINE_GUIDE.md#resume-reading-and-review-references)
 
 ## 0.3.0
 

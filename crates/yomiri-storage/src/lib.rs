@@ -8,7 +8,9 @@ pub mod notes_repo;
 pub mod obsidian;
 pub mod ocr_repo;
 pub mod package_hdz;
+pub mod reading_memory;
 pub mod snapshot;
+pub mod space;
 pub mod stats_repo;
 pub mod styles_repo;
 pub mod sync_repo;
@@ -888,6 +890,25 @@ mod tests {
         storage.save_reading_progress(&progress).unwrap();
         let loaded_prog = storage.get_reading_progress(&book.id).unwrap().unwrap();
         assert_eq!(loaded_prog.chapter_index, 3);
+        for page in 1..=25 {
+            let point = ReadingProgress {
+                page,
+                ..progress.clone()
+            };
+            storage.remember_position(&point).unwrap();
+            storage.remember_position(&point).unwrap();
+        }
+        let history = storage.resume_points(&book.id).unwrap();
+        assert_eq!(history.len(), 20);
+        assert_eq!((history[0].page, history[19].page), (25, 6));
+        assert_eq!(
+            storage
+                .get_reading_progress(&book.id)
+                .unwrap()
+                .unwrap()
+                .page,
+            3
+        );
         assert!((loaded_prog.percentage - 42.5).abs() < 0.01);
 
         storage
