@@ -197,6 +197,51 @@ pub(crate) async fn send_opds_get(
     ))
 }
 
+fn valid_page(raw: &str) -> bool {
+    validate_opds_url(raw, false).is_ok_and(|url| url.scheme() == "https" && url.query().is_none())
+}
+/// Acquisition is a source declaration. A filename or MIME type alone grants no access.
+pub fn access(link: &OpdsLink, root: &str, local: bool) -> &'static str {
+    let Ok(url) = validate_opds_url(&link.href, local) else {
+        return "unknown";
+    };
+    let Ok(base) = validate_opds_url(root, local) else {
+        return "unknown";
+    };
+    let rel = link.rel.trim();
+    if rel.ends_with("/borrow") {
+        return "borrow";
+    }
+    if rel.ends_with("/sample") || rel.ends_with("/preview") {
+        return "sample";
+    }
+    if !matches!(
+        rel,
+        "http://opds-spec.org/acquisition" | "http://opds-spec.org/acquisition/open-access"
+    ) || link
+        .format_ext
+        .as_deref()
+        .and_then(yomiri_models::BookFormat::from_extension)
+        .is_none()
+        || (url.scheme() != "https" && !local)
+    {
+        return "unknown";
+    }
+    if root == WIKISUMBER {
+        return if url.host_str() == Some("ws-export.wmcloud.org") {
+            "page"
+        } else {
+            "unknown"
+        };
+    }
+    if rel.ends_with("/open-access")
+        || (origin_tuple(&url) == origin_tuple(&base)
+            && !matches!(base.host_str(), Some("manybooks.net" | "unglue.it")))
+    {
+        return "download";
+    }
+    "unknown"
+}
 const WIKISUMBER: &str = "https://id.wikisource.org/w/api.php";
 const GUTENBERG: &str = "https://www.gutenberg.org/ebooks.opds/";
 
@@ -242,6 +287,7 @@ fn wikisumber_feed(text: &str, query: &str) -> YomiriResult<OpdsFeed> {
             .append_pair("page", &page.title.replace(' ', "_"))
             .append_pair("format", "epub");
         entries.push(OpdsEntry {
+            discovery: Default::default(),
             id: format!("wikisumber-{}", page.pageid),
             title: page.title,
             authors: vec![],
@@ -255,6 +301,9 @@ fn wikisumber_feed(text: &str, query: &str) -> YomiriResult<OpdsFeed> {
             is_navigation: false,
             navigation_href: None,
             acquisitions: vec![OpdsLink {
+                access: String::new(),
+                token: String::new(),
+                bytes: None,
                 href: link.into(),
                 rel: "http://opds-spec.org/acquisition".into(),
                 mime_type: "application/epub+zip".into(),
@@ -478,6 +527,8 @@ pub async fn download_opds_book_to_path(
 
 #[derive(Default)]
 struct RawAtomEntry {
+    identifier: Option<String>,
+    rights: Option<String>,
     id: String,
     title: String,
     authors: Vec<String>,
@@ -488,16 +539,17 @@ struct RawAtomEntry {
     published: Option<String>,
     updated: Option<String>,
     xml_base: Option<String>,
-    links: Vec<(String, String, String, Option<String>)>, // (href, rel, type, title)
+    links: Vec<AtomLink>, // (href, rel, type, title)
 }
 
+type AtomLink = (String, String, String, Option<String>, Option<u64>);
 pub fn parse_opds1_atom(xml: &str, base_url: &Url) -> YomiriResult<OpdsFeed> {
     let mut reader = Reader::new(xml);
     reader.trim_text(true);
 
     let mut feed_title = String::new();
     let mut feed_base = base_url.clone();
-    let mut feed_links: Vec<(String, String, String, Option<String>)> = Vec::new();
+    let mut feed_links: Vec<AtomLink> = Vec::new();
     let mut raw_entries: Vec<RawAtomEntry> = Vec::new();
 
     let mut in_entry = false;
@@ -565,6 +617,10 @@ pub fn parse_opds1_atom(xml: &str, base_url: &Url) -> YomiriResult<OpdsFeed> {
                 } else {
                     match cur_tag.as_str() {
                         "id" => cur_entry.id = txt,
+                        "rights" => cur_entry.rights = Some(txt),
+                        "identifier" if yomiri_models::discovery::edition(&txt).is_some() => {
+                            cur_entry.identifier = Some(txt)
+                        }
                         "title" => cur_entry.title.push_str(&txt),
                         "summary" => cur_entry.summary.push_str(&txt),
                         "content" => cur_entry.content.push_str(&txt),
@@ -615,7 +671,7 @@ pub fn parse_opds1_atom(xml: &str, base_url: &Url) -> YomiriResult<OpdsFeed> {
     let mut search_url = None;
     let mut next_url = None;
     let mut prev_url = None;
-    for (href, rel, mime, _title) in &feed_links {
+    for (href, rel, mime, _title, _) in &feed_links {
         let resolved = resolve_href(&feed_base, href);
         let rel_tokens: Vec<&str> = rel.split_whitespace().collect();
         if rel_tokens.iter().any(|r| r.eq_ignore_ascii_case("search"))
@@ -666,7 +722,8 @@ fn build_opds_entry(re: RawAtomEntry, base: &Url) -> OpdsEntry {
     let mut navigation_href = None;
     let mut acquisitions = Vec::new();
 
-    for (href, rel, mime, title) in re.links {
+    let mut page = None;
+    for (href, rel, mime, title, bytes) in re.links {
         let resolved = resolve_href(base, &href);
         let base_mime = mime
             .split(';')
@@ -705,9 +762,21 @@ fn build_opds_entry(re: RawAtomEntry, base: &Url) -> OpdsEntry {
             .any(|r| r.starts_with("http://opds-spec.org/acquisition"));
         let inferred_ext = infer_book_format_ext(&base_mime, &resolved);
 
+        if base_mime == "text/html"
+            && !resolved.starts_with("https://manybooks.net/opds/title_detail/")
+        {
+            if (is_acq_rel || rel_tokens.iter().any(|r| r == "alternate")) && valid_page(&resolved)
+            {
+                page = Some(resolved);
+            }
+            continue;
+        }
         if is_acq_rel || inferred_ext.is_some() {
             if inferred_ext.is_some() {
                 acquisitions.push(OpdsLink {
+                    access: String::new(),
+                    token: String::new(),
+                    bytes,
                     href: resolved,
                     rel,
                     mime_type: base_mime,
@@ -771,6 +840,12 @@ fn build_opds_entry(re: RawAtomEntry, base: &Url) -> OpdsEntry {
     let is_navigation = acquisitions.is_empty() && navigation_href.is_some();
 
     OpdsEntry {
+        discovery: yomiri_models::CatalogDetails {
+            rights: re.rights,
+            identifier: re.identifier,
+            page,
+            ..Default::default()
+        },
         id: if re.id.trim().is_empty() {
             re.title.clone()
         } else {
@@ -844,6 +919,7 @@ pub fn parse_opds2_json(json_str: &str, base_url: &Url) -> YomiriResult<OpdsFeed
                 .to_string();
             let resolved = resolve_href(base_url, href);
             entries.push(OpdsEntry {
+                discovery: Default::default(),
                 id: resolved.clone(),
                 title: t,
                 authors: Vec::new(),
@@ -876,6 +952,7 @@ pub fn parse_opds2_json(json_str: &str, base_url: &Url) -> YomiriResult<OpdsFeed
                     if let Some(href) = nav.get("href").and_then(|v| v.as_str()) {
                         let resolved = resolve_href(base_url, href);
                         entries.push(OpdsEntry {
+                            discovery: Default::default(),
                             id: resolved.clone(),
                             title: nav
                                 .get("title")
@@ -947,6 +1024,7 @@ pub fn parse_opds2_json(json_str: &str, base_url: &Url) -> YomiriResult<OpdsFeed
             .map(|href| resolve_href(base_url, href));
 
         let mut acquisitions = Vec::new();
+        let mut page = None;
         if let Some(links) = pub_val.get("links").and_then(|v| v.as_array()) {
             for l in links {
                 let Some(href) = l.get("href").and_then(|v| v.as_str()) else {
@@ -963,8 +1041,30 @@ pub fn parse_opds2_json(json_str: &str, base_url: &Url) -> YomiriResult<OpdsFeed
                     .trim()
                     .to_ascii_lowercase();
                 let rel = extract_json_rel(l);
+                let restricted = l.pointer("/properties/price").is_some()
+                    || l.pointer("/properties/indirectAcquisition").is_some()
+                    || l.pointer("/properties/availability/state")
+                        .and_then(|v| v.as_str())
+                        .is_some_and(|v| v != "available");
+                let rel = if restricted {
+                    String::from("restricted")
+                } else {
+                    rel
+                };
+                if mime == "text/html" {
+                    if valid_page(&resolved)
+                        && (rel == "alternate"
+                            || rel.starts_with("http://opds-spec.org/acquisition"))
+                    {
+                        page = Some(resolved);
+                    }
+                    continue;
+                }
                 if let Some(ext) = infer_book_format_ext(&mime, &resolved) {
                     acquisitions.push(OpdsLink {
+                        access: String::new(),
+                        token: String::new(),
+                        bytes: l.get("length").and_then(|v| v.as_u64()),
                         href: resolved,
                         rel,
                         mime_type: mime,
@@ -979,6 +1079,18 @@ pub fn parse_opds2_json(json_str: &str, base_url: &Url) -> YomiriResult<OpdsFeed
         }
 
         entries.push(OpdsEntry {
+            discovery: yomiri_models::CatalogDetails {
+                translator: meta
+                    .get("translator")
+                    .map(|v| extract_opds2_authors(Some(v)).join(", "))
+                    .filter(|s| !s.is_empty()),
+                rights: meta
+                    .get("rights")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_owned),
+                page,
+                ..Default::default()
+            },
             id: pid,
             title: ptitle,
             authors,
@@ -1044,14 +1156,18 @@ fn extract_opds2_authors(val: Option<&serde_json::Value>) -> Vec<String> {
     }
 }
 
-fn parse_atom_link_attrs(
-    e: &yomiri_xml::events::BytesStart<'_>,
-) -> Option<(String, String, String, Option<String>)> {
+fn parse_atom_link_attrs(e: &yomiri_xml::events::BytesStart<'_>) -> Option<AtomLink> {
     let href = attr_val(e, "href")?;
     let rel = attr_val(e, "rel").unwrap_or_default();
     let mime = attr_val(e, "type").unwrap_or_default();
     let title = attr_val(e, "title");
-    Some((href, rel, mime, title))
+    Some((
+        href,
+        rel,
+        mime,
+        title,
+        attr_val(e, "length").and_then(|n| n.parse().ok()),
+    ))
 }
 
 fn attr_val(e: &yomiri_xml::events::BytesStart<'_>, want_local: &str) -> Option<String> {
@@ -1274,6 +1390,39 @@ mod tests {
             resolved_search,
             "https://standardebooks.org/opds/search?q=jane%20austen&count="
         );
+    }
+
+    #[test]
+    fn conflicting_catalog_metadata_is_conservative() {
+        let base = Url::parse("https://library.example/opds").unwrap();
+        let feed=parse_opds2_json(r#"{"publications":[{"metadata":{"title":"Test","translator":{"name":"Ani"}},"links":[{"rel":"http://opds-spec.org/acquisition/open-access","href":"book.pdf","properties":{"price":{"value":2}}},{"href":"https://library.example/title","type":"text/html","rel":"alternate"}]}]}"#,&base).unwrap();
+        let e = &feed.entries[0];
+        assert_eq!(e.discovery.translator.as_deref(), Some("Ani"));
+        assert!(e.discovery.page.is_some());
+        assert_eq!(access(&e.acquisitions[0], base.as_str(), false), "unknown");
+    }
+
+    #[test]
+    fn classification_requires_explicit_unambiguous_acquisition() {
+        let root = "https://library.example/opds";
+        let mut link = OpdsLink {
+            href: "https://library.example/book.pdf".into(),
+            format_ext: Some("pdf".into()),
+            ..Default::default()
+        };
+        for (rel, kind) in [
+            ("", "unknown"),
+            ("alternate", "unknown"),
+            ("http://opds-spec.org/acquisition/buy", "unknown"),
+            ("http://opds-spec.org/acquisition/borrow", "borrow"),
+            ("http://opds-spec.org/acquisition/sample", "sample"),
+            ("http://opds-spec.org/acquisition/open-access", "download"),
+        ] {
+            link.rel = rel.into();
+            assert_eq!(access(&link, root, false), kind);
+        }
+        link.href = "https://127.0.0.1/book.pdf".into();
+        assert_eq!(access(&link, root, false), "unknown");
     }
 
     #[test]

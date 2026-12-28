@@ -81,10 +81,13 @@ Use **Katalog** to choose a collection. Adding a source saves its address. Openi
 
 ### Find and save books
 
-1. Choose **Tambahkan & buka** on the directory. **Wikisumber Indonesia** starts with a search for *Hikayat*. Type another title into the search box and press Enter. Some results are individual pages or chapters.
-2. Return to **Semua koleksi**. Open **Cari judul di beberapa koleksi** and choose up to three saved sources. Only the selected sources are contacted. A collection without a search endpoint filters its first page locally. Open a result group to browse. Other groups remain available if one request fails.
-3. Choose a format. The app shows the bytes received, plus the total if supplied. A transfer that fails must restart. An identical file uses the existing book ID. A different edition or regenerated EPUB with different bytes can be a separate book.
-4. **Riwayat unduhan** lists up to 50 recent successful imports. **Hapus riwayat saja** leaves the books in the library.
+1. Search in **Buku**. Select a note to return to the book or include previously recognized pages. **Cari di katalog** lets you edit the search before sending it. No personal notes are added.
+2. Open **Rak Pintar** to combine filters with **Semua syarat** or **Salah satu**. A search term narrows the matching books. Save a named rule or select an author or series. Use **Atur seri** to enter a positive volume number. The remove button on a rule leaves your books untouched.
+3. **Pilih bacaan** offers up to three unfinished books on your device. A finish estimate needs at least three comparable reading segments in the recorded layout. Listening and study are excluded. Reset exclusions from **Pengaturan → Umum → Pulihkan pilihan bacaan**.
+4. **Katalog → Jelajah** starts with six BRIN titles. **Sumber** lets you add public collections and personal feeds. Select up to three saved sources on **Jelajah** and press **Cari**. For a feed without search, Yomiri filters the pages you load. Each source can be retried separately.
+5. Use **Bandingkan edisi** to check format and access. A Wikisumber Indonesia export may contain a single page. A sample or lending link does not qualify for **Bisa diunduh**. See [source notes](CATALOG_SOURCES.md).
+6. **Ingin dibaca** stores the reference. To read offline, choose a supported download and wait for import. Files are limited to 500 MiB and space is reserved for both copies plus 64 MiB. Choose **Tersimpan** to find an interrupted transfer. Check the source again and choose the format to restart. No downloads start on launch.
+7. Identical file bytes reuse the existing library ID. A different edition keeps its own progress and notes. Clearing download history leaves the books and wishlist intact. Keep a full ZIP before upgrading to schema 9. Smart shelves, series corrections and the wishlist travel with the full backup. HDZ continues to carry individual book data.
 
 ### Personal sync
 

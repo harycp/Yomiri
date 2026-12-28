@@ -32,6 +32,17 @@ impl StorageEngine {
                         .into(),
                 )
             })?;
+        {
+            // Keep wishlist metadata but leave device-specific transfers and session preferences behind.
+            let copy =
+                rusqlite::Connection::open(temp.path()).map_err(crate::reading_activity::db)?;
+            copy.execute_batch("PRAGMA journal_mode=DELETE;
+                 DELETE FROM discovery_saved WHERE wanted=0;
+                 UPDATE discovery_saved SET pending=NULL,details=json_set(details,'$.pending',NULL) WHERE pending IS NOT NULL;
+                 DELETE FROM discovery_layout;
+                 DELETE FROM discovery_exclusions;
+                 DELETE FROM discovery_options;").map_err(crate::reading_activity::db)?;
+        }
         write_member(zip, "yomiri.db", temp.reopen()?)
     }
 

@@ -1,8 +1,12 @@
 # Yomiri privacy and permissions
 
-This notice describes version 0.4.1. The maintainer is Hary Capri. For private questions see [Security](SECURITY.md).
+This notice describes version 0.5.0. The maintainer is Hary Capri. For private questions see [Security](SECURITY.md).
 
 ## Reading locally
+
+Local search uses existing indexes. Recognized-page search reads only recognition results already on your device. A saved Smart shelf stores its filter terms. Selecting **Search catalog** copies the typed query to an editable field. Pressing **Search** sends it only to selected services with a search endpoint. Opening a provider page uses your browser.
+
+Series corrections, saved filters, edition associations and wishlist metadata are in the library database, snapshots and full backups. They stay out of personal sync and single-book exports. Suggestions use reading percentages, active time and a local layout marker. The layout marker, suggestion preferences and pending downloads stay out of backups. Closing Yomiri leaves a local reminder for unfinished transfers. Download addresses and offer tokens are kept in memory for the session.
 
 Books, annotations, searches, reading history, OCR results, settings and dictionaries live in the application vault. Yomiri requires no account and operates no analytics or central sync service. The reader uses local app protocols for book pages and covers. OCR and speech require compatible local engines and language resources.
 
@@ -25,6 +29,7 @@ Cover colours and quote cards are generated on your device. Personal notes are e
 | Action | Recipient and information |
 | --- | --- |
 | Open or search a catalog | Search contacts up to three selected providers. Providers with search receive the query. Personal catalog credentials are scoped to their configured origin. Book links may point to other hosts. Indonesian title queries go to id.wikisource.org and EPUB requests go to ws-export.wmcloud.org. |
+| Read a BRIN selection | Bundled descriptions work offline. Choosing a PDF contacts penerbit.brin.go.id. Opening the publisher page passes its public URL to your browser. |
 | Find metadata | [Open Library](https://archive.org/about/terms.php) and [Google Books](https://policies.google.com/privacy) receive search terms such as title, author or ISBN. |
 | Preview or apply a cover | Catalog and metadata results automatically request nearby previews from image hosts, which may differ from the catalog host. Applying a cover also contacts the image host. Preview requests omit catalog credentials. |
 | Web search | The browser and configured search engine receive selected text. |

@@ -26,6 +26,11 @@ export function useFocusSession(
   ready: boolean,
 ) {
   const [run, setRun] = useState<FocusRun | null>(() => tab.focus ?? null);
+  useEffect(()=>{
+    if (!ready || !tab.focusMinutes) return;
+    if (!run) setRun({target:tab.focusMinutes*60,elapsed:0,baseline:active,pages:0,hidden:false,...focusMarks(notes)});
+    useYomiriStore.setState(s=>({openTabs:s.openTabs.map(t=>t.bookId===tab.bookId?{...t,focusMinutes:undefined}:t)}));
+  },[ready,tab.focusMinutes,tab.bookId,notes,active,run]);
   const [panel, toggle] = useState(false);
   const [minutes, setMinutes] = useState(25);
   const [custom, setCustom] = useState(false);

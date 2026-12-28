@@ -50,6 +50,9 @@ use crate::{
     sync_manager::SyncManager,
 };
 
+mod discovery;
+use discovery::*;
+
 pub struct AppState {
     pub storage: Arc<StorageEngine>,
     pub pool: Arc<BookSessionPool>,
@@ -981,11 +984,12 @@ fn delete_custom_font(state: State<'_, AppState>, font_id: String) -> Result<(),
 fn record_reading_activity(
     state: State<'_, AppState>,
     activity: yomiri_models::ReadingActivity,
+    layout: Option<String>,
 ) -> Result<(), String> {
     validate_record_id(&activity.book_id)?;
     state
         .storage
-        .record_reading_activity(activity)
+        .record_layout_activity(activity, layout)
         .map_err(|e| e.to_string())
 }
 
@@ -1499,6 +1503,7 @@ fn create_snapshot(state: State<'_, AppState>) -> Result<SnapshotInfo, String> {
 
 #[tauri::command]
 fn restore_snapshot(
+    session: State<'_, CatalogSession>,
     policy: State<'_, Permissions>,
     state: State<'_, AppState>,
     file_name: String,
@@ -1508,6 +1513,7 @@ fn restore_snapshot(
         return Err("Tutup semua tab buku sebelum memulihkan pustaka.".into());
     }
     state.dict_pool.clear();
+    session.clear();
     policy.clear();
     state
         .storage
@@ -1556,6 +1562,7 @@ async fn export_full_backup(
 
 #[tauri::command]
 async fn pick_and_restore_full_backup(
+    session: State<'_, CatalogSession>,
     policy: State<'_, Permissions>,
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1581,6 +1588,7 @@ async fn pick_and_restore_full_backup(
         return Err("Tutup semua tab buku sebelum memulihkan pustaka.".into());
     }
     state.dict_pool.clear();
+    session.clear();
     policy.clear();
     state
         .storage
@@ -2259,6 +2267,7 @@ fn delete_opds_catalog(state: State<'_, AppState>, catalog_id: String) -> Result
 
 #[tauri::command]
 async fn browse_opds_feed(
+    session: State<'_, CatalogSession>,
     policy: State<'_, Permissions>,
     state: State<'_, AppState>,
     catalog_id: String,
@@ -2266,15 +2275,17 @@ async fn browse_opds_feed(
 ) -> Result<OpdsFeed, String> {
     policy
         .run(Feature::Catalog, async {
-            ecosystem::browse_opds_catalog_feed(&state.storage, &catalog_id, feed_url)
+            let feed = ecosystem::browse_opds_catalog_feed(&state.storage, &catalog_id, feed_url)
                 .await
-                .map_err(|e| e.to_string())
+                .map_err(|e| e.to_string())?;
+            session.prepare(&state.storage, &catalog_id, feed)
         })
         .await
 }
 
 #[tauri::command]
 async fn search_opds_catalog(
+    session: State<'_, CatalogSession>,
     policy: State<'_, Permissions>,
     state: State<'_, AppState>,
     catalog_id: String,
@@ -2283,9 +2294,15 @@ async fn search_opds_catalog(
 ) -> Result<OpdsFeed, String> {
     policy
         .run(Feature::Catalog, async {
-            ecosystem::search_opds_catalog_feed(&state.storage, &catalog_id, &search_url, &query)
-                .await
-                .map_err(|e| e.to_string())
+            let feed = ecosystem::search_opds_catalog_feed(
+                &state.storage,
+                &catalog_id,
+                &search_url,
+                &query,
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+            session.prepare(&state.storage, &catalog_id, feed)
         })
         .await
 }
@@ -2307,28 +2324,15 @@ fn clear_catalog_download_history(state: State<'_, AppState>) -> Result<(), Stri
 
 #[tauri::command]
 async fn download_opds_book(
+    session: State<'_, CatalogSession>,
     policy: State<'_, Permissions>,
     state: State<'_, AppState>,
-    catalog_id: String,
-    acquisition_url: String,
-    title_hint: String,
-    format_ext: Option<String>,
+    token: String,
     progress: tauri::ipc::Channel<(u64, Option<u64>)>,
 ) -> Result<(Book, bool), String> {
     policy
         .run(Feature::Catalog, async {
-            ecosystem::download_and_import_opds_book(
-                &state.storage,
-                &catalog_id,
-                &acquisition_url,
-                &title_hint,
-                format_ext.as_deref(),
-                |bytes, total| {
-                    let _ = progress.send((bytes, total));
-                },
-            )
-            .await
-            .map_err(|e| e.to_string())
+            session.transfer(&state.storage, token, progress).await
         })
         .await
 }
@@ -2702,6 +2706,7 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     builder
         .manage(Permissions::default())
+        .manage(CatalogSession::default())
         .manage(updates::UpdateManager::default())
         .plugin(
             tauri::plugin::Builder::<tauri::Wry>::new("reader-actions")
@@ -2787,6 +2792,14 @@ pub fn run() {
             list_books,
             list_deleted_books,
             search_books,
+            discover_library,
+            library_options,
+            change_library,
+            choose_reading,
+            curated_catalog,
+            save_catalog_reference,
+            cancel_catalog_transfer,
+            clear_catalog_session,
             import_book_paths,
             pick_and_import_books,
             open_book,

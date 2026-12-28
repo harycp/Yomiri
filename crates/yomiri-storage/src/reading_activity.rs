@@ -296,11 +296,22 @@ impl StorageEngine {
         Ok(Some((speeds[mid] + speeds[(speeds.len() - 1) / 2]) / 2.0))
     }
 
-    pub fn record_reading_activity(&self, mut a: ReadingActivity) -> YomiriResult<()> {
+    pub fn record_reading_activity(&self, a: ReadingActivity) -> YomiriResult<()> {
+        self.record_layout_activity(a, None)
+    }
+    pub fn record_layout_activity(
+        &self,
+        mut a: ReadingActivity,
+        layout: Option<String>,
+    ) -> YomiriResult<()> {
         a.device_id = self.get_or_create_device_id()?;
         a.platform = std::env::consts::OS.to_string();
         let conn = self.lock_conn()?;
-        merge_activity(&conn, &a)
+        merge_activity(&conn, &a)?;
+        if let Some(layout) = layout.filter(|s| s.len() <= 128) {
+            conn.execute("INSERT INTO discovery_layout VALUES(?,?,?) ON CONFLICT(book_id,event) DO UPDATE SET layout='' WHERE layout<>excluded.layout",params![a.book_id,a.id,layout]).map_err(db)?;
+        }
+        Ok(())
     }
 }
 

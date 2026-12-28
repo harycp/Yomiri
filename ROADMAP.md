@@ -12,6 +12,14 @@ See the [changelog](CHANGELOG.md) for work already implemented.
 - [ ] Review dependency advisories and document signing status and known limitations.
 - [x] Publish checksums, installation instructions and release notes alongside the downloads.
 
+## Library discovery
+
+- [x] Group local search results and save Smart shelf rules.
+- [x] Add time-based reading choices, edition comparison, wishlist and serial downloads.
+- [x] Import six curated BRIN PDFs in a disposable Windows library.
+- [ ] Confirm the same imports on Android hardware and test signed upgrades from v0.4.1.
+- [ ] Measure end-to-end search latency including rendering on both platforms.
+
 ## Your Reading Journey
 
 - [x] Preserve reading history across rereads and distinguish reading time from listening and study.

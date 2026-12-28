@@ -108,8 +108,13 @@ pub struct CatalogDownload {
 }
 
 /// Normalized link inside an OPDS feed or entry.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct OpdsLink {
+    #[serde(default)]
+    pub token: String,
+    #[serde(default)]
+    pub access: String,
+    pub bytes: Option<u64>,
     pub href: String,
     pub rel: String,
     pub mime_type: String,
@@ -119,8 +124,22 @@ pub struct OpdsLink {
 }
 
 /// Normalized OPDS entry (either a sub-catalog navigation item or a downloadable publication).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CatalogDetails {
+    pub translator: Option<String>,
+    pub rights: Option<String>,
+    pub identifier: Option<String>,
+    pub group: String,
+    pub key: String,
+    pub token: String,
+    pub page: Option<String>,
+    pub local: Vec<String>,
+    pub possible: Vec<String>,
+}
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct OpdsEntry {
+    #[serde(default)]
+    pub discovery: CatalogDetails,
     pub id: String,
     pub title: String,
     pub authors: Vec<String>,

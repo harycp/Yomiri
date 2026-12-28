@@ -1,3 +1,6 @@
+import { stopTransfers } from "./store/useTransfers";
+import { useDiscovery, closeDiscovery, clearDiscovery, refreshOptions } from "./store/useDiscovery";
+import { LibraryTools, DiscoveryWorkspace } from "./components/library/DiscoveryWorkspace";
 import { UpdateNotice } from "./components/library/UpdateNotice";
 import { flushDrafts } from "./lib/noteDrafts";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -588,7 +591,20 @@ export function App() {
   }, [isMobile]);
 
   // Android hardware/gesture Back button integration (closes overlays & returns to library)
+  const discoveryPage=useDiscovery(s=>s.page);
+  const discovering=!!(discoveryPage||searchQuery.trim())&&activeNav!=="trash";
+  useEffect(()=>{
+    if (appLocked) {
+      stopTransfers();
+      clearDiscovery();
+    }
+  }, [appLocked]);
+  useEffect(() => {
+    if (!appLocked) void refreshOptions();
+  }, [appLocked, books]);
+  useEffect(()=>{closeDiscovery();setMobileSearchOpen(false)},[activeNav,activeShelfId]);
   const hasBackLayer =
+    discovering ||
     Boolean(metadataModalBook) ||
     Boolean(kindleModalBook) ||
     Boolean(activeHdzConflict) ||
@@ -625,10 +641,11 @@ export function App() {
         setPendingHdzConflicts((prev) => prev.slice(1));
       } else if (mobileDrawerOpen) {
         setMobileDrawerOpen(false);
-      } else if (mobileSearchOpen) {
-        setMobileSearchOpen(false);
       } else if (activeTabId !== "library") {
         setActiveTab("library");
+      } else if (mobileSearchOpen || discovering) {
+        closeDiscovery();
+        setMobileSearchOpen(false);
       } else if (journeyOpen) {
         useYomiriStore.getState().showJourney(null);
       } else {
@@ -642,6 +659,7 @@ export function App() {
   }, [
     activeHdzConflict,
     activeTabId,
+    discovering,
     journeyOpen,
     isMobile,
     kindleModalBook,
@@ -660,7 +678,7 @@ export function App() {
   );
 
   const baseBooks = useMemo(() => {
-    if (activeNav === "trash") return deletedBooks;
+    if (activeNav === "trash") return deletedBooks.filter(b=>[b.title,b.author,b.isbn].join(" ").toLowerCase().includes(searchQuery.trim().toLowerCase()));
     if (activeShelfId) return shelfBooks;
     if (activeNav === "favorites") return books.filter((b) => b.is_favorite);
     if (activeNav === "recent") {
@@ -671,7 +689,7 @@ export function App() {
         );
     }
     return books;
-  }, [activeNav, activeShelfId, books, deletedBooks, shelfBooks]);
+  }, [activeNav, activeShelfId, books, deletedBooks, shelfBooks, searchQuery]);
 
   const displayedBooks = useMemo(() => {
     let list = baseBooks;
@@ -987,7 +1005,7 @@ export function App() {
                 type="button"
                 onClick={() => {
                   setMobileSearchOpen(false);
-                  if (searchQuery) void setSearchQuery("");
+                  closeDiscovery();
                 }}
                 title={tr("Tutup pencarian")}
                 className="hr-icon-btn shrink-0"
@@ -1005,7 +1023,11 @@ export function App() {
                 />
                 <input
                   autoFocus
-                  value={searchQuery}
+                  maxLength={200} value={searchQuery}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing && discovering)
+                      document.querySelector<HTMLButtonElement>(".hr-discovery [data-result]")?.click();
+                  }}
                   onChange={(e) => void setSearchQuery(e.target.value)}
                   placeholder={tr("Cari judul, penulis…")}
                   className="min-w-0 flex-1 bg-transparent text-[14px] outline-none placeholder:text-[var(--hr-text-faint)]"
@@ -1230,9 +1252,13 @@ export function App() {
                   style={{ color: "var(--hr-text-faint)" }}
                 />
                 <input
-                  value={searchQuery}
+                  maxLength={200} value={searchQuery}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing && discovering)
+                      document.querySelector<HTMLButtonElement>(".hr-discovery [data-result]")?.click();
+                  }}
                   onChange={(e) => void setSearchQuery(e.target.value)}
-                  placeholder={tr("Cari judul, penulis, atau ISBN")}
+                  placeholder={tr("Cari buku, catatan, atau kata")}
                   className="min-w-0 flex-1 bg-transparent text-[14px] outline-none placeholder:text-[var(--hr-text-faint)]"
                   style={{ color: "var(--hr-text)" }}
                 />
@@ -1251,7 +1277,7 @@ export function App() {
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
-            {showGridChrome && (
+            {showGridChrome && !discovering && (
               <div ref={sortRef} className="relative">
                 <button
                   type="button"
@@ -1573,7 +1599,7 @@ export function App() {
 
           <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
             {/* Compact Mobile Bookshelf Sub-Bar */}
-            {isMobile && showGridChrome && (
+            {isMobile && showGridChrome && !discovering && (
               <div className="flex shrink-0 items-center justify-between gap-2 px-4 pt-1 pb-2">
                 <div className="flex min-w-0 items-center gap-2">
                   <span
@@ -1670,7 +1696,7 @@ export function App() {
             )}
 
             <Suspense fallback={<p className="p-5 text-sm" role="status">{tr("Memuat…")}</p>}>
-            {activeNav === "notes" && !activeShelfId ? (
+            {appLocked?null:activeNav === "notes" && !activeShelfId ? (
               <NotesWorkspace
                 books={books}
                 globalTags={settings.note_tags}
@@ -1689,7 +1715,6 @@ export function App() {
               />
             ) : activeNav === "catalog" && !activeShelfId ? (
               <OpdsCatalogWorkspace
-                onBookImported={refreshLibrary}
                 onStatus={(msg) => setStatusMessage(msg)}
               />
             ) : activeNav === "stats" && !activeShelfId ? (
@@ -1718,7 +1743,7 @@ export function App() {
                   onLockNow={() => setAppLocked(true)}
                 />
               </div>
-            ) : displayedBooks.length === 0 ? (
+            ) : discovering ? <DiscoveryWorkspace/> : displayedBooks.length === 0 ? (
               <div className="flex flex-1 flex-col items-center justify-center px-6 pb-16 text-center">
                 <div
                   className="mb-5 flex h-16 w-16 items-center justify-center rounded-full"
@@ -1729,6 +1754,7 @@ export function App() {
                 >
                   <Library className="h-7 w-7" />
                 </div>
+                {activeNav==="all"&&<button className="hr-pill-btn mb-3" onClick={()=>setActiveNav("catalog")}>{tr("Jelajahi katalog")}</button>}
                 <h1 className="text-lg font-semibold">{emptyTitle}</h1>
                 <p
                   className="mt-1.5 max-w-sm text-sm leading-relaxed"
@@ -1761,6 +1787,7 @@ export function App() {
               >
                 {settings.show_continue_reading !== false && activeNav === "all" &&
                   !activeShelfId && !searchQuery.trim() && statusFilter === "all" && <ContinueReading />}
+                {activeNav==="all"&&<LibraryTools/>}
                 <div
                   className={
                     viewMode === "list" ? "flex flex-col gap-1" : "grid"
@@ -1794,7 +1821,7 @@ export function App() {
 
             </Suspense>
 
-            {!isMobile && showGridChrome && (
+            {!isMobile && showGridChrome && !discovering && (
               <div className="flex h-12 shrink-0 items-center justify-end gap-5 px-6">
                 <input
                   type="range"

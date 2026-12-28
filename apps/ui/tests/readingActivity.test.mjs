@@ -82,3 +82,19 @@ test("retry uses the original id and cumulative total even across a tab switch",
   assert.deepEqual(calls.map(r => r.reading_ms), [1000, 2000, 2000]);
   assert.equal(new Set(calls.map(r => r.id)).size, 1);
 });
+
+test("a layout change, a large jump or rereading invalidates only the finish estimate", () => {
+  for (const change of [c => c.setLayout("other"), c => c.setPosition(50), c => c.setPosition(1)]) {
+    const c = start();
+    c.setLayout("text");
+    c.setPosition(10);
+    advance(c, 31);
+    c.setPosition(11);
+    assert.equal(c.drain()[0].layout, "text");
+    change(c);
+    advance(c, 1, base + 31000);
+    const [latest] = c.drain();
+    assert.equal(latest.layout, "");
+    assert.equal(latest.reading_ms, 32000);
+  }
+});

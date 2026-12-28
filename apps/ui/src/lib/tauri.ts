@@ -492,6 +492,9 @@ export interface OpdsCatalogView extends OpdsCatalog {
 }
 
 export interface OpdsLink {
+  bytes?:number|null;
+  access:"page"|"download"|"borrow"|"sample"|"unknown";
+  token:string;
   href: string;
   rel: string;
   mime_type: string;
@@ -500,6 +503,17 @@ export interface OpdsLink {
 }
 
 export interface OpdsEntry {
+  discovery: {
+    translator?: string | null;
+    rights?: string | null;
+    identifier?: string | null;
+    key: string;
+    group: string;
+    token: string;
+    page: string | null;
+    local: string[];
+    possible: string[];
+  };
   id: string;
   title: string;
   authors: string[];
@@ -1289,10 +1303,14 @@ export interface ReadingActivity {
   study_ms: number;
   start_percentage: number;
   end_percentage: number;
+  layout?: string;
 }
 
 export async function recordReadingActivity(activity: ReadingActivity): Promise<void> {
-  if (isTauriRuntime()) await invoke("record_reading_activity", { activity });
+  if (isTauriRuntime()) {
+    const { layout, ...event } = activity;
+    await invoke("record_reading_activity", { activity: event, layout });
+  }
 }
 
 let previewGoals: ReadingGoals = {
@@ -1858,20 +1876,14 @@ export async function clearCatalogDownloadHistory() {
 }
 
 export async function downloadOpdsBook(
-  catalogId: string,
-  acquisitionUrl: string,
-  titleHint: string,
-  formatExt: string | null,
+  token: string,
   onProgress: (value: [number, number | null]) => void,
 ): Promise<[Book, boolean]> {
   requireNativeService();
   const progress = new Channel<[number, number | null]>();
   progress.onmessage = onProgress;
   return invoke<[Book, boolean]>("download_opds_book", {
-    catalogId,
-    acquisitionUrl,
-    titleHint,
-    formatExt,
+    token,
     progress,
   });
 }
@@ -2271,4 +2283,141 @@ export async function storageReport(): Promise<StorageReport> {
 export async function previewCover(url: string) {
   requireNativeService();
   return invoke<string>("preview_cover", { url });
+}
+
+export type ShelfFilters = Partial<{
+  query: string;
+  author: string;
+  series: string;
+  language: string;
+  format: string;
+  shelf: string;
+  status: "" | "unread" | "reading" | "finished";
+  available: boolean;
+  stalled: boolean;
+  any: boolean;
+  favorite: boolean;
+}>;
+export interface DiscoveryHit {
+  book: string;
+  note: string | null;
+  chapter: number;
+  page: number | null;
+  label: string;
+}
+export interface LibraryMatches {
+  books: string[];
+  total: number;
+  authors: string[];
+  series: string[];
+  notes: DiscoveryHit[];
+  words: DiscoveryHit[];
+  pages: DiscoveryHit[];
+}
+export interface CatalogReference {
+  key: string;
+  title: string;
+  author: string;
+  source: string;
+  language: string;
+  published: string;
+  formats: string[];
+  wanted: boolean;
+  pending: string | null;
+  checked: string;
+}
+export interface LibraryOptions {
+  rules: [string, ShelfFilters][];
+  series: [string, string, number][];
+  excluded: string[];
+  distinct: [string, string][];
+  saved: CatalogReference[];
+  hidden: boolean;
+}
+export const initialLibraryOptions: LibraryOptions = {
+  rules: [],
+  series: [],
+  excluded: [],
+  distinct: [],
+  saved: [],
+  hidden: false,
+};
+export type LibraryChange =
+  | { kind: "rule"; name: string; filters: ShelfFilters | null }
+  | { kind: "series"; book: string; name: string; volume: number }
+  | { kind: "distinct"; book: string; other: string }
+  | { kind: "exclude"; book: string }
+  | { kind: "reset" }
+  | { kind: "hide"; hidden: boolean };
+export interface ReadingPick {
+  book: string;
+  reason: "fits" | "resume" | "near" | "next" | "subject" | "new";
+  minutes: [number, number] | null;
+}
+export type Intent = "resume" | "finish" | "new";
+export async function libraryOptions(): Promise<LibraryOptions> {
+  return isTauriRuntime() ? invoke("library_options") : initialLibraryOptions;
+}
+export async function changeLibrary(change: LibraryChange) {
+  if (isTauriRuntime()) await invoke<void>("change_library", { change });
+}
+export async function discoverLibrary(
+  filters: ShelfFilters,
+  pages: boolean,
+  limit: number,
+): Promise<LibraryMatches> {
+  if (isTauriRuntime())
+    return invoke("discover_library", { input: { filters, pages, limit } });
+  const books = (await listBooks(false)).filter(
+    (b) =>
+      !b.deleted_at &&
+      [b.title, b.author]
+        .join(" ")
+        .toLowerCase()
+        .includes(filters.query?.toLowerCase() ?? ""),
+  );
+  return {
+    books: books.slice(0, limit).map((b) => b.id),
+    total: books.length,
+    authors: [],
+    series: [],
+    words: [],
+    notes: [],
+    pages: [],
+  };
+}
+export async function chooseReading(
+  intent: Intent,
+  minutes: number,
+  skip: string[],
+): Promise<ReadingPick[]> {
+  return isTauriRuntime()
+    ? invoke("choose_reading", { intent, minutes, skip })
+    : [];
+}
+export async function curatedCatalog(): Promise<OpdsFeed> {
+  return isTauriRuntime()
+    ? invoke("curated_catalog")
+    : { title: "Penerbit BRIN", url: "", entries: [] };
+}
+export async function saveCatalogReference(
+  key: string,
+  token: string | null,
+  wanted: boolean,
+  pending: string | null,
+) {
+  if (isTauriRuntime())
+    await invoke<void>("save_catalog_reference", {
+      key,
+      token,
+      wanted,
+      pending,
+    });
+}
+export async function clearCatalogSession() {
+  if (isTauriRuntime()) await invoke<void>("clear_catalog_session");
+}
+export async function cancelCatalogTransfer(token: string) {
+  if (isTauriRuntime())
+    await invoke<void>("cancel_catalog_transfer", { token });
 }

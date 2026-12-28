@@ -1,10 +1,11 @@
+import { CatalogExplorer, Compare, Transfers } from "./CatalogExplorer";
+import { useTransfers } from "../../store/useTransfers";
 import { countLabel, tr, appLocale, builtinLabel } from "../../lib/i18n";
 import { CoverPreview } from "./CoverPreview";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   ChevronRight,
-  Download,
   FolderOpen,
   Globe,
   Loader2,
@@ -18,27 +19,21 @@ import {
   type CatalogDownload,
   catalogDownloadHistory,
   clearCatalogDownloadHistory,
-  type OpdsEntry,
   type OpdsFeed,
   browseOpdsFeed,
   deleteOpdsCatalog,
-  downloadOpdsBook,
   listOpdsCatalogs,
   saveOpdsCatalog,
   searchOpdsCatalog,
 } from "../../lib/tauri";
 
 interface OpdsCatalogWorkspaceProps {
-  onBookImported: () => Promise<void>;
   onStatus: (msg: string) => void;
 }
 
 import presets from "../../lib/catalogs.json";
 
-export function OpdsCatalogWorkspace({
-  onBookImported,
-  onStatus,
-}: OpdsCatalogWorkspaceProps) {
+export function OpdsCatalogWorkspace({ onStatus }: OpdsCatalogWorkspaceProps) {
   const [catalogs, setCatalogs] = useState<OpdsCatalogView[]>([]);
   const [activeCatalogId, setActiveCatalogId] = useState<string | null>(null);
   const [feedStack, setFeedStack] = useState<OpdsFeed[]>([]);
@@ -49,28 +44,16 @@ export function OpdsCatalogWorkspace({
   const [withinPage, setWithinPage] = useState("");
   const [limit, setLimit] = useState(36);
   const [searchQuery, setSearchQuery] = useState("");
-  const [downloadingHref, setDownloadingHref] = useState<string | null>(null);
-
+  const [tab, setTab] = useState(0);
   const [history, setHistory] = useState<CatalogDownload[]>([]);
-  const [progress, setProgress] = useState<[number, number | null] | null>(
-    null,
+  const completed = useTransfers(
+    (s) => s.jobs.filter((j) => j.status === "done").length,
   );
-  const [downloadTitle, setDownloadTitle] = useState("");
-  const [query, setQuery] = useState("");
-  const [searching, setSearching] = useState(false);
-  const [selected, setSelected] = useState<string[]>([]);
-  const [groups, setGroups] = useState<
-    { id: string; name: string; feed?: OpdsFeed; message: string }[]
-  >([]);
-  const searchRun = useRef(0);
   useEffect(() => {
     void catalogDownloadHistory()
       .then(setHistory)
       .catch(() => setHistory([]));
-    return () => {
-      searchRun.current++;
-    };
-  }, []);
+  }, [completed, tab]);
   // Add catalog modal state
   const [addOpen, setAddOpen] = useState(false);
   const [formName, setFormName] = useState("");
@@ -162,6 +145,7 @@ export function OpdsCatalogWorkspace({
       setFormUser("");
       setFormPass("");
       setFormLocal(false);
+      setTab(2);
       setActiveCatalogId(saved.id);
       void openFeed(saved.id, null, false);
       onStatus(tr('Katalog "{0}" ditambahkan.', saved.name));
@@ -182,6 +166,7 @@ export function OpdsCatalogWorkspace({
         allowLocalNetwork: false,
       });
       await loadCatalogs();
+      setTab(2);
       setActiveCatalogId(saved.id);
       void openFeed(saved.id, null, false);
       onStatus(tr('Katalog "{0}" siap dijelajahi.', name));
@@ -192,10 +177,6 @@ export function OpdsCatalogWorkspace({
 
   const handleDeleteCatalog = async (cat: OpdsCatalogView) => {
     await deleteOpdsCatalog(cat.id);
-    searchRun.current++;
-    setSearching(false);
-    setSelected((ids) => ids.filter((id) => id !== cat.id));
-    setGroups([]);
     await loadCatalogs();
     if (activeCatalogId === cat.id) {
       setFeedStack([]);
@@ -230,87 +211,6 @@ export function OpdsCatalogWorkspace({
     }
   };
 
-  const across = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const term = query.trim();
-    if (!term || searching || !selected.length) return;
-    const current = ++searchRun.current;
-    setSearching(true);
-    setGroups([]);
-    try {
-      const sources = catalogs.filter((c) => selected.includes(c.id));
-      const found = await Promise.all(
-        sources.map(async (cat) => {
-          const info = { id: cat.id, name: cat.name };
-          try {
-            const root = await browseOpdsFeed(cat.id);
-            if (current !== searchRun.current)
-              return { ...info, message: tr("Dibatalkan") };
-            const feed = root.search_url
-              ? await searchOpdsCatalog(cat.id, root.search_url, term)
-              : {
-                  ...root,
-                  entries: root.entries.filter((entry) =>
-                    [entry.title, ...entry.authors]
-                      .join(" ")
-                      .toLocaleLowerCase()
-                      .includes(term.toLocaleLowerCase()),
-                  ),
-                };
-            const count = feed.entries.length;
-            return {
-              ...info,
-              feed,
-              message:
-                (count ? countLabel("hasil", count) : tr("Tidak ditemukan")) +
-                (root.search_url ? "" : tr(" · halaman awal")),
-            };
-          } catch (error) {
-            return { ...info, message: String(error) };
-          }
-        }),
-      );
-      if (current === searchRun.current) setGroups(found);
-    } catch (error) {
-      onStatus(String(error));
-    } finally {
-      if (current === searchRun.current) setSearching(false);
-    }
-  };
-
-  const handleDownload = async (
-    entry: OpdsEntry,
-    href: string,
-    ext?: string | null,
-  ) => {
-    if (!activeCatalogId || downloadingHref) return;
-    setDownloadingHref(href);
-    setDownloadTitle(entry.title);
-    setProgress(null);
-    try {
-      const [book, duplicate] = await downloadOpdsBook(
-        activeCatalogId,
-        href,
-        entry.title,
-        ext ?? null,
-        setProgress,
-      );
-      await onBookImported();
-      void catalogDownloadHistory()
-        .then(setHistory)
-        .catch(() => {});
-      onStatus(
-        duplicate
-          ? book.title + tr(" sudah ada di pustaka.")
-          : book.title + tr(" ditambahkan ke pustaka."),
-      );
-    } catch (err) {
-      onStatus(tr("Gagal mengunduh buku: {0}", String(err)));
-    } finally {
-      setDownloadingHref(null);
-    }
-  };
-
   return (
     <div className="hr-list-workspace mx-auto flex h-full min-h-0 w-full max-w-5xl flex-col px-4 py-4 sm:px-6 sm:py-6">
       {/* Header */}
@@ -339,8 +239,29 @@ export function OpdsCatalogWorkspace({
         </button>
       </div>
 
-      {/* Catalog Pills */}
-      {catalogs.length > 0 && (
+      <div className="hr-discovery mb-3 flex shrink-0 flex-wrap gap-2">
+        {[tr("Jelajah"), tr("Tersimpan"), tr("Sumber")].map((label, i) => (
+          <button
+            key={label}
+            className="hr-pill-btn"
+            aria-pressed={tab === i}
+            data-active={tab === i}
+            onClick={() => {
+              setTab(i);
+              feedRequest.current++;
+              setActiveCatalogId(null);
+              setFeedStack([]);
+              setFeedError(null);
+              setLoadingFeed(false);
+              setSearchQuery("");
+            }}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <Transfers />
+      {tab === 2 && catalogs.length > 0 && (
         <div className="mb-4 flex shrink-0 items-center gap-2 overflow-x-auto whitespace-nowrap pb-1">
           <button
             type="button"
@@ -446,139 +367,25 @@ export function OpdsCatalogWorkspace({
         </div>
       )}
 
-      {downloadingHref && (
-        <div
-          role="status"
-          className="hr-card mb-3 rounded-2xl px-4 py-3 text-xs"
-        >
-          <div className="flex justify-between gap-2">
-            <span className="truncate">{downloadTitle}</span>
-            <span className="shrink-0 tabular-nums">
-              {progress
-                ? (progress[0] / 1048576).toFixed(1) +
-                  " MB" +
-                  (progress[1]
-                    ? " / " + (progress[1] / 1048576).toFixed(1) + " MB"
-                    : "")
-                : tr("Menyiapkan…")}
-            </span>
-          </div>
-          <progress
-            className="mt-2 h-1.5 w-full accent-[var(--hr-accent)]"
-            value={progress?.[1] ? progress[0] : undefined}
-            max={progress?.[1] || 1}
-          />
-        </div>
-      )}
       {/* Content */}
       <div
         ref={results}
         className="hr-list-content flex-1 overflow-y-auto pr-1"
       >
-        {!activeCatalogId ? (
-          <section className="space-y-4 pb-10">
-            <details className="hr-card rounded-2xl p-4 text-[13px]">
-              <summary className="cursor-pointer font-medium">
-                {tr("Cari judul di beberapa koleksi")}
-              </summary>
-              {catalogs.length < 1 ? (
-                <p className="mt-2 text-[var(--hr-text-muted)]">
-                  {tr(
-                    "Tambahkan koleksi dari daftar di bawah untuk mulai mencari.",
-                  )}
-                </p>
-              ) : (
-                <form onSubmit={across} className="mt-3 space-y-3">
-                  <p className="text-xs leading-relaxed text-[var(--hr-text-muted)]">
-                    {tr(
-                      "Pilih hingga tiga koleksi tersimpan. Kata kunci hanya dikirim ke penyedia pilihan yang mendukung pencarian. Untuk koleksi lainnya, pencarian terbatas pada halaman awal.",
-                    )}
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    {catalogs.map((cat) => {
-                      const checked = selected.includes(cat.id);
-                      return (
-                        <button
-                          key={cat.id}
-                          type="button"
-                          disabled={
-                            searching || (!checked && selected.length >= 3)
-                          }
-                          aria-pressed={checked}
-                          className="hr-pill-btn disabled:opacity-50"
-                          style={{
-                            backgroundColor: checked
-                              ? "var(--hr-selected)"
-                              : "var(--hr-bg)",
-                          }}
-                          onClick={() => {
-                            setGroups([]);
-                            setSelected((ids) =>
-                              ids.includes(cat.id)
-                                ? ids.filter((id) => id !== cat.id)
-                                : ids.length < 3
-                                  ? [...ids, cat.id]
-                                  : ids,
-                            );
-                          }}
-                        >
-                          {checked ? "✓ " : ""}
-                          {cat.name}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="search"
-                      maxLength={200}
-                      disabled={searching}
-                      className="hr-input h-10 min-w-0 flex-1 px-3"
-                      aria-label={tr("Judul lintas koleksi")}
-                      placeholder={tr("Judul atau kata kunci…")}
-                      value={query}
-                      onChange={(e) => {
-                        setGroups([]);
-                        setQuery(e.target.value);
-                      }}
-                    />
-                    <button
-                      className="hr-btn-primary-sm disabled:opacity-50"
-                      disabled={searching || !query.trim() || !selected.length}
-                    >
-                      {searching ? tr("Mencari…") : tr("Cari")}
-                    </button>
-                  </div>
-                  <div aria-live="polite" className="space-y-1">
-                    {groups.map(({ id, name, feed, message }) => (
-                      <button
-                        key={id}
-                        type="button"
-                        disabled={!feed?.entries.length}
-                        className="hr-card-inset flex w-full min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl p-3 text-left disabled:opacity-70"
-                        onClick={() => {
-                          if (feed) {
-                            feedRequest.current++;
-                            setActiveCatalogId(id);
-                            setFeedStack([feed]);
-                            setSearchQuery(query);
-                            setFeedError(null);
-                            setLoadingFeed(false);
-                          }
-                        }}
-                      >
-                        <span className="font-medium">{name}</span>
-                        <span className="flex items-center gap-1 break-words text-xs text-[var(--hr-text-muted)]">
-                          {message}
-                          {!!feed?.entries.length && <ChevronRight size={14} />}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </form>
-              )}
-            </details>
-            {history.length > 0 && (
+        {tab !== 2 ? (
+          <>
+            <CatalogExplorer
+              catalogs={catalogs}
+              showSaved={tab === 1}
+              showSources={() => setTab(2)}
+              explore={() => setTab(0)}
+              openSource={(id, url) => {
+                setTab(2);
+                setActiveCatalogId(id);
+                void openFeed(id, url);
+              }}
+            />
+            {tab === 1 && history.length > 0 && (
               <details className="hr-card rounded-2xl p-4 text-[13px]">
                 <summary className="cursor-pointer font-medium">
                   {tr("Riwayat unduhan ·")} {history.length}
@@ -608,6 +415,9 @@ export function OpdsCatalogWorkspace({
                 </button>
               </details>
             )}
+          </>
+        ) : !activeCatalogId ? (
+          <section className="space-y-4 pb-10">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-base font-semibold">
                 {tr("Jelajahi")} {presets.length} {tr("koleksi")}
@@ -805,43 +615,16 @@ export function OpdsCatalogWorkspace({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                      {!entry.acquisitions.length && (
-                        <span className="text-xs text-[var(--hr-text-muted)]">
-                          {tr("Unduhan belum tersedia dari penyedia.")}
-                        </span>
-                      )}
-                      {entry.acquisitions.slice(0, 4).map((acq) => {
-                        const busy = downloadingHref === acq.href;
-                        return (
-                          <button
-                            key={acq.href}
-                            type="button"
-                            disabled={Boolean(downloadingHref)}
-                            onClick={() =>
-                              void handleDownload(
-                                entry,
-                                acq.href,
-                                acq.format_ext,
-                              )
-                            }
-                            className="hr-btn-primary-sm disabled:opacity-45"
-                          >
-                            {busy ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                              <Download className="h-3.5 w-3.5" />
-                            )}
-                            <span>
-                              {busy
-                                ? tr("Mengunduh…")
-                                : tr(
-                                    "Unduh {0}",
-                                    (acq.format_ext ?? "EPUB").toUpperCase(),
-                                  )}
-                            </span>
-                          </button>
-                        );
-                      })}
+                      <Compare
+                        items={[
+                          {
+                            entry,
+                            source:
+                              catalogs.find((c) => c.id === activeCatalogId)
+                                ?.name ?? currentFeed.title,
+                          },
+                        ]}
+                      />
                     </div>
                   </div>
                 </div>

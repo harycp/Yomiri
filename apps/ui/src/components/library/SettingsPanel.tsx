@@ -1,3 +1,5 @@
+import {stopTransfers} from "../../store/useTransfers";
+import {edit,updateDiscovery,clearDiscovery} from "../../store/useDiscovery";
 import { tr, appLocale, APP_LANGUAGES, type Message } from "../../lib/i18n";
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -195,6 +197,7 @@ export function SettingsPanel({
     setBusy(true);
     try {
       await restoreSnapshot(fileName);
+      stopTransfers();clearDiscovery();
       await Promise.all([
         loadSnapshots(),
         onRefreshLibrary(),
@@ -344,6 +347,7 @@ export function SettingsPanel({
     try {
       const ok = await pickAndRestoreFullBackup();
       if (ok) {
+        stopTransfers();clearDiscovery();
         await Promise.all([
           loadSnapshots(),
           onRefreshLibrary(),
@@ -484,6 +488,7 @@ export function SettingsPanel({
               </button>
             </label>
 
+            <button className="hr-btn-ghost" onClick={()=>{updateDiscovery({skip:[]});void edit({kind:"reset"})}}>{tr("Pulihkan pilihan bacaan")}</button>
             {/* Daily Goal with 1-Click Quick Chips */}
             <div
               className="flex flex-wrap items-center justify-between gap-3 border-t pt-4"

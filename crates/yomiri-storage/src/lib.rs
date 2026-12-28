@@ -2,6 +2,7 @@
 
 pub mod bookmarks_repo;
 pub mod dicts_repo;
+pub mod discovery;
 pub mod exporter;
 mod journey;
 pub mod migrations;
