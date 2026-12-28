@@ -17,7 +17,7 @@ use std::{
 };
 
 use yomiri_models::{
-    BookFormat, BookMetadata, YomiriError, YomiriResult, LayoutMode, SectionInfo, TocNode,
+    BookFormat, BookMetadata, LayoutMode, SectionInfo, TocNode, YomiriError, YomiriResult,
 };
 
 use crate::{

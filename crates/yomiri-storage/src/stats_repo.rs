@@ -4,12 +4,12 @@
 use std::collections::BTreeMap;
 
 use chrono::{Datelike, Duration, NaiveDate, Utc};
-use yomiri_models::{
-    BookReadingStat, YomiriError, YomiriResult, HeatmapDay, ReadingProgress, ReadingSession,
-    ReadingStatsSummary, StatBucketPoint,
-};
 use rusqlite::params;
 use uuid::Uuid;
+use yomiri_models::{
+    BookReadingStat, HeatmapDay, ReadingProgress, ReadingSession, ReadingStatsSummary,
+    StatBucketPoint, YomiriError, YomiriResult,
+};
 
 use crate::{StorageEngine, parse_dt};
 
@@ -567,8 +567,8 @@ fn build_chart_buckets(
 
 #[cfg(test)]
 mod tests {
-    use yomiri_models::{Book, BookFormat};
     use tempfile::tempdir;
+    use yomiri_models::{Book, BookFormat};
 
     use super::*;
 

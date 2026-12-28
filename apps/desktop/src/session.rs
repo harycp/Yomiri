@@ -539,7 +539,7 @@ mod import_tests {
         let temp = tempfile::tempdir().unwrap();
         let file = temp.path().join("sample.epub");
         let last = std::sync::atomic::AtomicU64::new(0);
-        let bytes = download_opds_book_to_path(link, &auth, &file, |n, _| {
+        let bytes = download_opds_book_to_path(link, &auth, &file, None, |n, _| {
             assert!(n >= last.swap(n, std::sync::atomic::Ordering::Relaxed));
         })
         .await

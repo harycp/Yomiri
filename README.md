@@ -44,8 +44,9 @@ your backup. Future signed releases can update the app in place.
 | When you want to… | Yomiri lets you… |
 | --- | --- |
 | Settle into a novel | Pick your own font and paper color, switch between scrolling and page turns, and save settings for one book. |
+| Resume reading | [Return to your last passage](docs/OFFLINE_GUIDE.md#resume-reading-and-review-references), revisit earlier sessions and follow references without losing your place. |
 | Study a PDF | Switch between original pages and [reflow](docs/OFFLINE_GUIDE.md#read-pdfs-on-a-phone), draw on the page, or read scans with offline Indonesian and English text recognition. |
-| Keep a passage | Highlight text, add a note, or share a quote card as PNG or SVG. |
+| Keep a passage | Highlight text, add a note, or save a quote card as PNG or SVG. Choose a layout, match the cover and export a whole carousel as a ZIP. Share PNGs directly on Android. |
 | Learn a word | Look it up in a local dictionary, save it to your vocabulary list, and export it to Anki. |
 | Take your notes elsewhere | Export Markdown, PDF, HTML, JSON, CSV, or plain text. Create a database snapshot or a full ZIP backup with books. |
 

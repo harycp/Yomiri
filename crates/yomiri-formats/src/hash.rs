@@ -6,8 +6,8 @@ use std::{
     path::Path,
 };
 
-use yomiri_models::{YomiriError, YomiriResult};
 use md5::{Digest, Md5};
+use yomiri_models::{YomiriError, YomiriResult};
 
 /// Computed hashes and byte size for an imported book file.
 #[derive(Debug, Clone, PartialEq, Eq)]

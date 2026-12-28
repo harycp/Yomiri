@@ -1,3 +1,4 @@
+import { createProgressWriter } from "../lib/readingProgress";
 import { tr } from "../lib/i18n";
 import { create } from "zustand";
 import {
@@ -525,6 +526,7 @@ export const useYomiriStore = create<YomiriState>((set, get) => ({
       return;
     }
     try {
+      await readingProgress.flush(bookId);
       const session = await openBook(bookId);
       const initialSection = Math.max(
         0,
@@ -564,7 +566,6 @@ export const useYomiriStore = create<YomiriState>((set, get) => ({
         t.bookId === bookId
           ? {
               ...t,
-              currentSection: Math.max(0, target.chapterIndex),
               pendingJump: jump,
             }
           : t,
@@ -581,6 +582,7 @@ export const useYomiriStore = create<YomiriState>((set, get) => ({
   },
 
   closeBookTab: async (bookId) => {
+    await readingProgress.flush(bookId);
     await closeBook(bookId);
     set((s) => {
       const remaining = s.openTabs.filter((t) => t.bookId !== bookId);
@@ -603,6 +605,11 @@ export const useYomiriStore = create<YomiriState>((set, get) => ({
   persistProgress: async (progress) => {
     set((s) => ({
       progressByBookId: { ...s.progressByBookId, [progress.book_id]: progress },
+      openTabs: s.openTabs.map((tab) =>
+        tab.bookId === progress.book_id
+          ? { ...tab, session: { ...tab.session, progress } }
+          : tab,
+      ),
     }));
     await saveReadingProgress(progress);
   },
@@ -699,3 +706,9 @@ export const useYomiriStore = create<YomiriState>((set, get) => ({
     set({ shelfBooks });
   },
 }));
+
+export const readingProgress = createProgressWriter(
+  (progress) => useYomiriStore.getState().persistProgress(progress),
+  () =>
+    useYomiriStore.getState().setStatusMessage(tr("Posisi baca gagal disimpan.")),
+);

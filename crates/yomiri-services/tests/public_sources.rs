@@ -64,6 +64,7 @@ async fn live_installer() {
             ext,
             false,
             &mut std::io::sink(),
+            None,
             |_| {},
         )
         .await

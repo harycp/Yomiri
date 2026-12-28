@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "windows-close",
+  "description": "Allow the main window to close after the pending reading position is saved.",
+  "platforms": ["windows"],
+  "windows": ["main"],
+  "permissions": ["core:window:allow-destroy"]
+}

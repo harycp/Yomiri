@@ -124,6 +124,41 @@ impl LocalVault {
         ))
     }
 
+    /// Only stale files created by the transfer pipeline. No directory traversal or symlinks.
+    pub fn clean_stale_transfers(&self) -> YomiriResult<u64> {
+        let cache = self.validate_child_path(&self.cache_dir())?;
+        let mut bytes = 0;
+        for entry in fs::read_dir(cache)?.flatten() {
+            let path = entry.path();
+            let Some((prefix, id)) = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .and_then(|s| s.split_once('-'))
+            else {
+                continue;
+            };
+            if !matches!(prefix, "saf" | "opds" | "export") || uuid::Uuid::parse_str(id).is_err() {
+                continue;
+            }
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if !meta.is_file()
+                || !meta
+                    .modified()
+                    .ok()
+                    .and_then(|m| m.elapsed().ok())
+                    .is_some_and(|age| age.as_secs() >= 86400)
+            {
+                continue;
+            }
+            if fs::remove_file(self.validate_child_path(&path)?).is_ok() {
+                bytes += meta.len();
+            }
+        }
+        Ok(bytes)
+    }
+
     /// Copies a source book file into `vault/books/<book_id>.<ext>` and validates containment.
     pub fn import_book_file(
         &self,
@@ -133,8 +168,14 @@ impl LocalVault {
     ) -> YomiriResult<PathBuf> {
         validate_safe_id(book_id)?;
         let clean_ext = sanitize_ext(ext);
-        let target = self.books_dir().join(format!("{book_id}.{clean_ext}"));
-        fs::copy(source, &target).map_err(|e| YomiriError::IoError(e.to_string()))?;
+        let dir = self.validate_child_path(&self.books_dir())?;
+        crate::space::ensure(&dir, fs::metadata(source)?.len())?;
+        let target = dir.join(format!("{book_id}.{clean_ext}"));
+        let mut pending = tempfile::NamedTempFile::new_in(dir)?;
+        std::io::copy(&mut fs::File::open(source)?, pending.as_file_mut())?;
+        pending
+            .persist(&target)
+            .map_err(|e| YomiriError::IoError(e.error.to_string()))?;
         self.validate_child_path(&target)
     }
 

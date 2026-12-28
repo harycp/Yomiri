@@ -1,6 +1,6 @@
 # Yomiri privacy and permissions
 
-This notice describes the 0.2 development line. The maintainer is Hary Capri. For private questions see [Security](SECURITY.md).
+This notice describes version 0.3.1. The maintainer is Hary Capri. For private questions see [Security](SECURITY.md).
 
 ## Reading locally
 
@@ -9,6 +9,10 @@ Books, annotations, searches, reading history, OCR results, settings and diction
 Catalogs, cover previews, metadata lookups, web searches and manual updates are available by default. Starting the reader, reading a local book and closing it do not initiate these requests. Android uses the system file picker for imports. Yomiri does not scan your device at startup.
 
 Remote library sync, progress sync, sending books by email and sending notes or vocabulary to Anki require permission for the current session. Review or revoke access under **Pengaturan → Umum → Akses jaringan**. Restoring a library disables all services until you enable them or restart the app. Restarting restores the defaults. Revocation cannot recall data already sent.
+
+Drafts and up to 20 previous session positions per book are held in the local database. Database snapshots and full library backups can contain draft text and reading history. Store those backups privately. Drafts do not appear in normal annotation exports.
+
+Cover colours and quote cards are generated on your device. Personal notes are excluded unless selected. On Android, sharing grants the selected app read access to the chosen PNG. The app schedules removal of the temporary file after an hour and removes old shares on startup. The receiving app may keep its own copy.
 
 ## Where information goes
 

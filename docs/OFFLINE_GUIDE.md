@@ -4,6 +4,26 @@
 
 Open each important book while still using the old version. Download missing books from your configured service and export a **full ZIP**. Keep your original installation, vault and archive until the replacement passes your checks. A record alone cannot reconstruct a missing book. The [previous release](https://github.com/harycp/Yomiri/releases/tag/v0.1.1) retains the legacy service code.
 
+## Resume reading and review references
+
+Reopen the same library entry to continue reading. For text, Yomiri looks for the saved passage within its paragraph. If the words are ambiguous, it uses the paragraph and saved page. Fixed pages use the saved page index. Layout changes can move a passage to a different page number.
+
+When following a reference, use **Kembali** to return or **Lanjutkan dari sini** to start saving the new position. If the book closes during a preview, the original place is kept. Open the bookmark panel and expand **Riwayat otomatis** for the last 20 distinct saved session positions. Manual bookmarks stay separate.
+
+### Drafts
+
+Reopen the same annotation and choose **Pulihkan** to continue a draft. **Buang draf** asks for confirmation. Saving applies your edits to the note. Drafts are limited to 1 MiB including tags and formatting. **Urungkan** restores a deleted note for ten seconds while the view stays open.
+
+### Quote cards
+
+Use the image button in the note editor. **Bookish** and **Cinematic** require a visible cover. Turn on **Warna sampul** for colours sampled on the device. Enter a phrase under **Penekanan** to emphasize its first occurrence on the card. Adding personal notes is optional.
+
+Choose 4:5, 9:16, 1:1, 16:9 or Auto. Swipe or use the arrows for a longer quote. Save a PNG or SVG per slide. **Simpan semua (ZIP)** collects numbered PNGs, up to 100 slides and 32 MiB of encoded data per batch. Reduce resolution or save individual slides for larger sets. Android **Bagikan** opens the system chooser for one PNG.
+
+### Free up storage
+
+Open **Penyimpanan** and use **Bersihkan berkas sementara**. It only removes stale import, catalog and export copies older than 24 hours in the cache. It leaves books, covers, snapshots, notes, OCR and progress alone. When the destination reports free space, copying books and downloading updates preserve a 64 MiB reserve. Catalog downloads budget room for both the temporary and final files. A system document provider can impose additional limits.
+
 ## Choose the app language
 
 Open **Pengaturan → Umum → Bahasa aplikasi** and choose **English**. To switch back, go to **Settings → General → App language** and choose **Bahasa Indonesia**. The change takes effect immediately and is saved with your library settings. Both languages work offline. Book text, notes, catalog entries and reading voices keep their original language.

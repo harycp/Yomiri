@@ -69,9 +69,19 @@ pub struct AppInfo {
 
 #[derive(Serialize)]
 struct StorageReport {
+    available: Option<u64>,
     sizes: std::collections::BTreeMap<&'static str, u64>,
     total: usize,
     missing: Vec<String>,
+}
+
+#[tauri::command]
+fn clear_stale_transfers(state: State<'_, AppState>) -> Result<u64, String> {
+    state
+        .storage
+        .vault()
+        .clean_stale_transfers()
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -126,6 +136,7 @@ async fn storage_report(state: State<'_, AppState>) -> Result<StorageReport, Str
             .map(|b| b.title)
             .collect();
         Ok(StorageReport {
+            available: yomiri_storage::space::available(vault.root()),
             sizes,
             total,
             missing,
@@ -245,13 +256,35 @@ fn materialize_picked_file(
         .open(fp.clone(), FsOpenOptions::new().read(true).clone())
         .map_err(|e| format!("Gagal membuka berkas yang dipilih: {e}"))?;
 
-    let cache_dir = storage.vault().cache_dir();
+    let cache_dir = storage
+        .vault()
+        .validate_child_path(&storage.vault().cache_dir())
+        .map_err(|e| e.to_string())?;
     let id = Uuid::now_v7();
     let raw_tmp = cache_dir.join(format!("saf-{id}.bin"));
-    let mut out = fs::File::create(&raw_tmp)
+    let mut out = fs::File::create_new(&raw_tmp)
         .map_err(|e| format!("Gagal menyiapkan salinan sementara berkas: {e}"))?;
-    std::io::copy(&mut reader, &mut out).map_err(|e| format!("Gagal membaca isi berkas: {e}"))?;
+    let mut temp = TempPickedFile {
+        path: raw_tmp.clone(),
+        delete_on_drop: true,
+    };
+    // SAF streams need not expose a length. Keep the reserve even on unknown-size imports.
+    let copied = (|| -> Result<(), String> {
+        loop {
+            let mut chunk = std::io::Read::take(&mut reader, 4 * 1024 * 1024);
+            yomiri_storage::space::ensure(&cache_dir, 4 * 1024 * 1024)
+                .map_err(|e| e.to_string())?;
+            if std::io::copy(&mut chunk, &mut out)
+                .map_err(|e| format!("Gagal membaca isi berkas: {e}"))?
+                == 0
+            {
+                break;
+            }
+        }
+        Ok(())
+    })();
     drop(out);
+    copied?;
 
     let url_ext = match &fp {
         FilePath::Url(url) => url
@@ -283,10 +316,8 @@ fn materialize_picked_file(
         raw_tmp
     };
 
-    Ok(TempPickedFile {
-        path: final_path,
-        delete_on_drop: true,
-    })
+    temp.path = final_path;
+    Ok(temp)
 }
 
 // Resolve native dialog labels from the same saved preference as the WebView.
@@ -462,7 +493,13 @@ async fn pick_and_import_books(
 
 #[tauri::command]
 fn open_book(state: State<'_, AppState>, book_id: String) -> Result<OpenedBookSession, String> {
-    open_book_session(&state.storage, &state.pool, &book_id).map_err(|e| e.to_string())
+    let session =
+        open_book_session(&state.storage, &state.pool, &book_id).map_err(|e| e.to_string())?;
+    if let Some(saved) = &session.progress {
+        // A full disk must never prevent opening an existing book.
+        let _ = state.storage.remember_position(saved);
+    }
+    Ok(session)
 }
 
 #[tauri::command]
@@ -654,6 +691,52 @@ fn save_reading_progress(
     state
         .storage
         .save_reading_progress(&progress)
+        .map_err(|e| e.to_string())
+}
+
+use yomiri_storage::reading_memory::NoteDraft;
+
+fn validate_record_id(id: &str) -> Result<(), String> {
+    if id.is_empty() || id.len() > 128 || id.contains(char::is_control) {
+        return Err("ID tidak valid.".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn list_resume_points(
+    state: State<'_, AppState>,
+    book_id: String,
+) -> Result<Vec<ReadingProgress>, String> {
+    validate_record_id(&book_id)?;
+    state
+        .storage
+        .resume_points(&book_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn read_note_draft(
+    state: State<'_, AppState>,
+    note_id: String,
+) -> Result<Option<NoteDraft>, String> {
+    validate_record_id(&note_id)?;
+    state
+        .storage
+        .note_draft(&note_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn write_note_draft(
+    state: State<'_, AppState>,
+    note_id: String,
+    draft: Option<NoteDraft>,
+) -> Result<(), String> {
+    validate_record_id(&note_id)?;
+    state
+        .storage
+        .set_note_draft(&note_id, draft.as_ref())
         .map_err(|e| e.to_string())
 }
 
@@ -997,6 +1080,117 @@ async fn pick_and_import_annotations(
         .map_err(|e| e.to_string())
 }
 
+#[cfg(target_os = "android")]
+struct ReaderActions(tauri::plugin::PluginHandle<tauri::Wry>);
+
+fn decode_quote_png(data: &str) -> Result<Vec<u8>, String> {
+    if data.len() > 16 * 1024 * 1024 {
+        return Err("PNG terlalu besar.".into());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(|_| "PNG tidak valid.")?;
+    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Err("PNG tidak valid.".into());
+    }
+    Ok(bytes)
+}
+
+#[tauri::command]
+async fn bookmark_feedback(app: AppHandle) {
+    #[cfg(target_os = "android")]
+    let _ = app
+        .state::<ReaderActions>()
+        .0
+        .run_mobile_plugin_async::<serde_json::Value>("bookmarkFeedback", ())
+        .await;
+    #[cfg(not(target_os = "android"))]
+    let _ = app;
+}
+
+#[tauri::command]
+async fn share_quote_png(app: AppHandle, data: String) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        let bytes = decode_quote_png(&data)?;
+        let cache = app.path().app_cache_dir().map_err(|e| e.to_string())?;
+        yomiri_storage::space::ensure(&cache, bytes.len() as u64).map_err(|e| e.to_string())?;
+        let directory = cache.join("quote-shares");
+        fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
+        let name = format!("yomiri-{}.png", Uuid::new_v4());
+        let path = directory.join(&name);
+        let mut temp = TempPickedFile {
+            path,
+            delete_on_drop: true,
+        };
+        fs::write(&temp.path, bytes).map_err(|e| e.to_string())?;
+        app.state::<ReaderActions>()
+            .0
+            .run_mobile_plugin_async::<serde_json::Value>("share", serde_json::json!({"name":name}))
+            .await
+            .map_err(|e| e.to_string())?;
+        // The recipient opens the content URI asynchronously. Android prunes it later.
+        temp.delete_on_drop = false;
+        Ok(())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, data);
+        Err("Berbagi langsung tersedia di Android.".into())
+    }
+}
+
+fn write_quote_archive(path: &std::path::Path, slides: &[String]) -> Result<(), String> {
+    use std::io::Write;
+    let dir = path.parent().ok_or("Folder tidak ditemukan.")?;
+    let size = slides.iter().map(|slide| slide.len() as u64).sum();
+    yomiri_storage::space::ensure(dir, size).map_err(|e| e.to_string())?;
+    let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+    let mut archive = zip::ZipWriter::new(temp.as_file_mut());
+    let options =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (index, data) in slides.iter().enumerate() {
+        let bytes = decode_quote_png(data)?;
+        archive
+            .start_file(format!("Yomiri-{:03}.png", index + 1), options)
+            .map_err(|e| e.to_string())?;
+        archive.write_all(&bytes).map_err(|e| e.to_string())?;
+    }
+    archive.finish().map_err(|e| e.to_string())?;
+    temp.persist(path).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn save_quote_archive(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    slides: Vec<String>,
+) -> Result<bool, String> {
+    if slides.is_empty()
+        || slides.len() > 100
+        || slides.iter().map(String::len).sum::<usize>() > 32 * 1024 * 1024
+    {
+        return Err("Ukuran arsip tidak valid.".into());
+    }
+    let dest = save_file_async(
+        &app,
+        dialog_text(
+            &app,
+            ("Simpan semua slide", "Arsip"),
+            ("Save all slides", "Archive"),
+        ),
+        "Yomiri.zip",
+        &["zip"],
+    )
+    .await;
+    let Some(dest) = dest else { return Ok(false) };
+    export_to_picked_dest(&app, &state.storage, dest, "zip", |path| {
+        write_quote_archive(path, &slides)
+    })?;
+    Ok(true)
+}
+
 #[tauri::command]
 async fn save_binary_export(
     app: AppHandle,
@@ -1021,6 +1215,9 @@ async fn save_binary_export(
         return Ok(false);
     };
 
+    if !matches!(extension.as_str(), "png" | "svg") {
+        return Err("Format tidak didukung.".into());
+    }
     let raw_b64 = data_base64
         .split_once(',')
         .map(|(_, b)| b)
@@ -2299,12 +2496,16 @@ async fn download_update(
                 .suffix(".part")
                 .tempfile_in(folder)
                 .map_err(|_| "Pilih folder yang dapat ditulis.")?;
+            let available = yomiri_storage::space::available(
+                pending.path().parent().ok_or("Folder tidak ditemukan.")?,
+            );
             updater::download(
                 env!("CARGO_PKG_VERSION"),
                 &version,
                 &extension,
                 include_prerelease,
                 pending.as_file_mut(),
+                available.map(|bytes| bytes.saturating_sub(yomiri_storage::space::RESERVE)),
                 |percent| {
                     let _ = app.emit("yomiri://download-progress", percent);
                 },
@@ -2389,6 +2590,18 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(Permissions::default())
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("reader-actions")
+                .setup(|_app, _api| {
+                    #[cfg(target_os = "android")]
+                    _app.manage(ReaderActions(_api.register_android_plugin(
+                        "app.yomiri.reader",
+                        "ReaderActionsPlugin",
+                    )?));
+                    Ok(())
+                })
+                .build(),
+        )
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .register_uri_scheme_protocol("yomiri", move |_ctx, request| {
@@ -2481,6 +2694,9 @@ pub fn run() {
             get_reading_progress,
             list_all_progress,
             save_reading_progress,
+            list_resume_points,
+            read_note_draft,
+            write_note_draft,
             get_settings,
             save_settings,
             // Phase 2 IPC Commands
@@ -2510,6 +2726,10 @@ pub fn run() {
             export_annotations,
             pick_and_import_annotations,
             save_binary_export,
+            save_quote_archive,
+            share_quote_png,
+            bookmark_feedback,
+            clear_stale_transfers,
             export_book_hdz,
             pick_and_inspect_hdz,
             inspect_book_hdz_path,
@@ -2583,4 +2803,31 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running yomiri desktop application");
+}
+
+#[cfg(test)]
+mod card_tests {
+    use super::*;
+
+    #[test]
+    fn ordered_archive_preserves_previous_file_if_a_slide_is_invalid() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("cards.zip");
+        let png =
+            base64::engine::general_purpose::STANDARD.encode(include_bytes!("../icons/icon.png"));
+        write_quote_archive(&file, &[png.clone(), png.clone()]).unwrap();
+        let original = fs::read(&file).unwrap();
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&original)).unwrap();
+        assert_eq!(archive.len(), 2);
+        assert_eq!(
+            archive.by_index(0).unwrap().name().unwrap(),
+            "Yomiri-001.png"
+        );
+        assert_eq!(
+            archive.by_index(1).unwrap().name().unwrap(),
+            "Yomiri-002.png"
+        );
+        assert!(write_quote_archive(&file, &[png, "invalid".into()]).is_err());
+        assert_eq!(fs::read(&file).unwrap(), original);
+    }
 }

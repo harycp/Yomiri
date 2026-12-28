@@ -1,19 +1,24 @@
-import { displayAuthor, tr } from "../../lib/i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Copy, Download, X } from "lucide-react";
-import yomiriMarkDark from "../../assets/brand/yomiri-mark-dark.svg";
-import yomiriMarkLight from "../../assets/brand/yomiri-mark-light.svg";
-import { saveBinaryExport } from "../../lib/tauri";
+import { Share2, Check, ChevronLeft, ChevronRight, Copy, Download, Maximize2, Minimize2, X } from "lucide-react";
+import markDark from "../../assets/brand/yomiri-mark-dark.svg?raw";
+import markLight from "../../assets/brand/yomiri-mark-light.svg?raw";
+import { displayAuthor, tr } from "../../lib/i18n";
+import {
+  templates, coverPalette, type Template, type Emphasis,
+  formats,
+  layoutQuote,
+  palettes,
+  renderQuote,
+  type CardFormat,
+  type Measure,
+  type Palette,
+  type QuoteCardData,
+} from "../../lib/quoteCard";
+import { saveBinaryExport, saveQuoteArchive, shareQuotePng } from "../../lib/tauri";
+import { useYomiriStore } from "../../store/useYomiriStore";
+import "./quoteCard.css";
 
-export interface QuoteCardData {
-  quote: string;
-  noteContent?: string;
-  bookTitle: string;
-  bookAuthor: string;
-  chapterTitle?: string;
-  percentage?: number;
-  coverUrl?: string | null;
-}
+export type { QuoteCardData } from "../../lib/quoteCard";
 
 interface QuoteCardModalProps {
   data: QuoteCardData;
@@ -21,789 +26,400 @@ interface QuoteCardModalProps {
   onStatus?: (msg: string) => void;
 }
 
-type CardTemplateId =
-  | "obsidian_studio"
-  | "ivory_editorial"
-  | "warm_parchment"
-  | "midnight_gradient"
-  | "sage_minimal";
-
-type AspectRatioId = "1:1" | "4:5" | "16:9" | "auto";
-
-interface CardTemplate {
-  id: CardTemplateId;
-  name: string;
-  bg: string;
-  bgEnd?: string;
-  cardBg: string;
-  text: string;
-  muted: string;
-  accent: string;
-  border: string;
-}
-
-const TEMPLATES: CardTemplate[] = [
-  {
-    id: "obsidian_studio",
-    name: "Obsidian",
-    bg: "#141416",
-    bgEnd: "#202023",
-    cardBg: "#18181a",
-    text: "#ececef",
-    muted: "#9a9aa2",
-    accent: "#d9b36c",
-    border: "#2e2e33",
-  },
-  {
-    id: "ivory_editorial",
-    name: "Editorial",
-    bg: "#f5f4f0",
-    bgEnd: "#eae7df",
-    cardBg: "#ffffff",
-    text: "#1e2024",
-    muted: "#646974",
-    accent: "#8a6a2f",
-    border: "#d8dce3",
-  },
-  {
-    id: "warm_parchment",
-    name: "Sepia",
-    bg: "#efe6d5",
-    bgEnd: "#e3d4bc",
-    cardBg: "#f8f2e7",
-    text: "#32261c",
-    muted: "#735f4d",
-    accent: "#9b6c39",
-    border: "#d4c3aa",
-  },
-  {
-    id: "midnight_gradient",
-    name: "Graphite",
-    bg: "#1c1f24",
-    bgEnd: "#282c34",
-    cardBg: "rgba(33, 37, 43, 0.9)",
-    text: "#e5e9f0",
-    muted: "#9aa3b2",
-    accent: "#c8cbd2",
-    border: "rgba(255, 255, 255, 0.14)",
-  },
-  {
-    id: "sage_minimal",
-    name: "Sage",
-    bg: "#dfe9df",
-    bgEnd: "#cddccd",
-    cardBg: "#f2f7f2",
-    text: "#1d2e21",
-    muted: "#536958",
-    accent: "#3f7d4d",
-    border: "#bed0bf",
-  },
-];
-
-function wrapLines(
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  maxWidth: number,
-  maxLines: number,
-): string[] {
-  const words = text.replace(/\s+/g, " ").trim().split(" ");
-  const lines: string[] = [];
-  let cur = "";
-  for (const word of words) {
-    const test = cur ? `${cur} ${word}` : word;
-    if (ctx.measureText(test).width <= maxWidth) {
-      cur = test;
-    } else {
-      if (cur) lines.push(cur);
-      cur = word;
-      if (lines.length >= maxLines - 1) break;
-    }
-  }
-  if (cur && lines.length < maxLines) lines.push(cur);
-  if (lines.length === maxLines && words.length > 0) {
-    const last = lines[maxLines - 1];
-    if (!text.trim().endsWith(last)) {
-      lines[maxLines - 1] = `${last.slice(0, Math.max(0, last.length - 1))}…`;
-    }
-  }
-  return lines;
-}
-
-function escapeXml(s: string): string {
-  return s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
-function getDimensions(
-  aspect: AspectRatioId,
-  quoteLen: number,
-): { w: number; h: number } {
-  if (aspect === "1:1") return { w: 900, h: 900 };
-  if (aspect === "4:5") return { w: 900, h: 1125 };
-  if (aspect === "16:9") return { w: 1200, h: 675 };
-  const autoH = Math.max(
-    640,
-    Math.min(1260, 560 + Math.ceil(quoteLen / 55) * 44),
-  );
-  return { w: 900, h: autoH };
-}
-
-async function loadImageSafe(
-  url: string,
-): Promise<{ img: HTMLImageElement; dataUrl: string } | null> {
+async function loadCover(url: string) {
+  const response = await fetch(url);
+  if (!response.ok) return null;
+  const image = await createImageBitmap(await response.blob());
   try {
-    const resp = await fetch(url);
-    if (!resp.ok) return null;
-    const blob = await resp.blob();
-    const dataUrl = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result));
-      reader.onerror = () => reject(new Error("read failed"));
-      reader.readAsDataURL(blob);
-    });
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error("img failed"));
-      el.src = dataUrl;
-    });
-    return { img, dataUrl };
-  } catch {
-    return null;
+    const canvas = document.createElement("canvas");
+    const scale = Math.min(1, 600 / Math.max(image.width, image.height));
+    canvas.width = Math.max(1, Math.round(image.width * scale));
+    canvas.height = Math.max(1, Math.round(image.height * scale));
+    const context = canvas.getContext("2d");
+    if (!context) return null;
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const png = canvas.toDataURL("image/png");
+    canvas.width = canvas.height = 36;
+    context.drawImage(image, 0, 0, 36, 36);
+    return { png, colours: coverPalette(context.getImageData(0, 0, 36, 36).data) };
+  } finally {
+    image.close();
   }
 }
 
-export function QuoteCardModal({
-  data,
-  onClose,
-  onStatus,
-}: QuoteCardModalProps) {
-  const [templateId, setTemplateId] =
-    useState<CardTemplateId>("obsidian_studio");
-  const [aspect, setAspect] = useState<AspectRatioId>("4:5");
-  const [showNote, setShowNote] = useState(Boolean(data.noteContent?.trim()));
-  const [showCover, setShowCover] = useState(Boolean(data.coverUrl));
-  const [showProgress, setShowProgress] = useState(true);
-  const [scaleExport, setScaleExport] = useState<2 | 3>(2);
-  const [exporting, setExporting] = useState(false);
-  const [coverAsset, setCoverAsset] = useState<{
-    img: HTMLImageElement;
-    dataUrl: string;
-  } | null>(null);
+function base64(blob: Blob) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",")[1]);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
 
-  const canvasHelperRef = useRef<HTMLCanvasElement | null>(null);
-  const tpl = useMemo(
-    () => TEMPLATES.find((t) => t.id === templateId) ?? TEMPLATES[0],
-    [templateId],
+async function rasterize(svg: string, w: number, h: number) {
+  const image = new Image();
+  image.src = svg;
+  await image.decode();
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Canvas unavailable");
+  context.drawImage(image, 0, 0, w, h);
+  return new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      canvas.width = canvas.height = 1;
+      if (blob) resolve(blob);
+      else reject(new Error("PNG encoding failed"));
+    }, "image/png");
+  });
+}
+
+function Toggle({ label, checked, onChange }: {
+  label: string;
+  checked: boolean;
+  onChange: (value: boolean) => void;
+}) {
+  return (
+    <label className="flex min-h-10 cursor-pointer items-center justify-between gap-3">
+      {label}
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        aria-label={label}
+        onClick={() => onChange(!checked)}
+        className="hr-switch"
+      >
+        <span className="hr-switch-thumb" />
+      </button>
+    </label>
   );
+}
+
+export function QuoteCardModal({ data, onClose, onStatus }: QuoteCardModalProps) {
+  const theme = useYomiriStore((s) => s.theme);
+  const [palette, setPalette] = useState<Palette>(() =>
+    theme === "obsidian_dark" ? "Obsidian" : theme === "warm_sepia" ? "Sepia" : "Editorial",
+  );
+  const [format, setFormat] = useState<CardFormat>("4:5");
+  const [showNote, setShowNote] = useState(false);
+  const [showCover, setShowCover] = useState(true);
+  const [showProgress, setShowProgress] = useState(true);
+  const [scale, setScale] = useState(1);
+  const [page, setPage] = useState(0);
+  const [expanded, setExpanded] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [art, setCover] = useState<Awaited<ReturnType<typeof loadCover>>>(null);
+  const [adaptive, setAdaptive] = useState(false);
+  const [template, setTemplate] = useState<Template>("Editorial");
+  const [input, setInput] = useState("");
+  const [emphasis, setEmphasis] = useState<Emphasis>("marker");
+  const android = useYomiriStore(s => s.appInfo?.platform === "android");
+  const start = useRef<{ x: number; y: number } | null>(null);
+  const swiped = useRef(false);
+  const colours = adaptive && art ? art.colours : palettes[palette];
+  const cover = showCover && art ? art.png : null;
+  const style = (template === "Bookish" || template === "Cinematic") && !cover ? "Editorial" : template;
+  const phrase = data.quote.includes(input.trim()) ? input.trim() : "";
+  const bold = !!phrase && emphasis === "bold";
+  const dialog = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
-    let cancelled = false;
-    if (!data.coverUrl) {
-      setCoverAsset(null);
-      return;
+    const modal = dialog.current!;
+    modal.showModal();
+    return () => modal.close();
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    setCover(null);
+    if (data.coverUrl) {
+      void loadCover(data.coverUrl).catch(() => null).then((value) => {
+        if (active) setCover(value);
+      });
     }
-    void loadImageSafe(data.coverUrl).then((asset) => {
-      if (!cancelled) setCoverAsset(asset);
-    });
-    return () => {
-      cancelled = true;
-    };
+    return () => { active = false; };
   }, [data.coverUrl]);
 
-  const brandUrl =
-    tpl.id === "obsidian_studio" || tpl.id === "midnight_gradient"
-      ? yomiriMarkDark
-      : yomiriMarkLight;
+  const measure = useMemo<Measure>(() => {
+    const ctx = document.createElement("canvas").getContext("2d")!;
+    return (font, text) => {
+      ctx.font = font;
+      return ctx.measureText(text).width;
+    };
+  }, []);
+  const note = showNote ? data.noteContent ?? "" : "";
+  const layout = useMemo(
+    () => layoutQuote(format, data.quote, note, measure, style, bold),
+    [format, data.quote, note, measure, style, bold],
+  );
+  const { w, h, slides } = layout;
+  const index = Math.min(page, slides.length - 1);
+  const renderSlide = (index: number) => renderQuote(layout, {
+    data: { ...data, bookAuthor: displayAuthor(data.bookAuthor) },
+    palette,
+    showProgress,
+    cover, colours, phrase, emphasis,
+    stamp: colours.dark ? markDark : markLight,
+    index,
+  }, measure);
+  const svg = renderSlide(index);
+  const src = useMemo(() => "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg), [svg]);
+  const pixels = `${w * scale} × ${h * scale} px`;
+  const label = w > h ? tr("Lanskap") : w === h ? tr("Kotak") : h === 1920 ? tr("Story") : tr("Potret");
+  const multiple = slides.length > 1;
 
-  const effectiveShowCover = showCover && Boolean(coverAsset);
+  useEffect(() => { setMessage(""); }, [src, scale]);
 
-  const renderToCanvas = async (scale: number): Promise<HTMLCanvasElement> => {
-    const brand = await loadImageSafe(brandUrl);
-    const { w, h } = getDimensions(aspect, data.quote.length);
-    const canvas = document.createElement("canvas");
-    canvas.width = w * scale;
-    canvas.height = h * scale;
-    const ctx = canvas.getContext("2d")!;
-    ctx.scale(scale, scale);
-
-    // Background gradient
-    const grad = ctx.createLinearGradient(0, 0, w, h);
-    grad.addColorStop(0, tpl.bg);
-    grad.addColorStop(1, tpl.bgEnd || tpl.bg);
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, w, h);
-
-    // Inner framed card
-    const pad = 64;
-    const cw = w - pad * 2;
-    const ch = h - pad * 2;
-    ctx.fillStyle = tpl.cardBg;
-    ctx.strokeStyle = tpl.border;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.roundRect(pad, pad, cw, ch, 20);
-    ctx.fill();
-    ctx.stroke();
-
-    // Accent bar + large opening quote mark
-    ctx.fillStyle = tpl.accent;
-    ctx.fillRect(pad + 44, pad + 48, 48, 4);
-    ctx.font = "700 64px Georgia, serif";
-    ctx.fillText("“", pad + 42, pad + 114);
-
-    // Main quote body
-    const fontSize =
-      data.quote.length > 260 ? 28 : data.quote.length > 140 ? 33 : 38;
-    ctx.fillStyle = tpl.text;
-    ctx.font = `400 ${fontSize}px Georgia, Literata, serif`;
-    const quoteLines = wrapLines(
-      ctx,
-      data.quote,
-      cw - 96,
-      aspect === "16:9" ? 6 : 10,
-    );
-    let y = pad + 150;
-    const lineH = fontSize * 1.48;
-    for (const line of quoteLines) {
-      ctx.fillText(line, pad + 48, y);
-      y += lineH;
+  async function output(action: "png" | "svg" | "copy" | "zip" | "share") {
+    if (busy) return;
+    setBusy(true);
+    setMessage("");
+    function notify(msg: string) {
+      setMessage(msg);
+      onStatus?.(msg);
     }
-
-    // Optional personal note
-    if (showNote && data.noteContent?.trim()) {
-      y += 18;
-      ctx.font = "italic 22px Inter, 'Segoe UI', sans-serif";
-      const noteLines = wrapLines(ctx, data.noteContent.trim(), cw - 118, 3);
-      const barHeight = Math.max(36, noteLines.length * 30 + 6);
-      ctx.fillStyle = tpl.accent;
-      ctx.fillRect(pad + 48, y - 10, 3, barHeight);
-      ctx.fillStyle = tpl.muted;
-      for (const nLine of noteLines) {
-        ctx.fillText(nLine, pad + 64, y + 12);
-        y += 30;
-      }
-    }
-
-    // Footer metadata + optional mini book cover
-    const footY = pad + ch - 78;
-    ctx.strokeStyle = tpl.border;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(pad + 48, footY - 26);
-    ctx.lineTo(pad + cw - 48, footY - 26);
-    ctx.stroke();
-
-    let textStartX = pad + 48;
-    if (effectiveShowCover && coverAsset) {
-      const covW = 46;
-      const covH = 64;
-      const covX = pad + 48;
-      const covY = footY - 12;
-      ctx.save();
-      ctx.beginPath();
-      ctx.roundRect(covX, covY, covW, covH, 6);
-      ctx.clip();
-      ctx.drawImage(coverAsset.img, covX, covY, covW, covH);
-      ctx.restore();
-      ctx.strokeStyle = tpl.border;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.roundRect(covX, covY, covW, covH, 6);
-      ctx.stroke();
-      textStartX = covX + covW + 18;
-    }
-
-    ctx.fillStyle = tpl.text;
-    ctx.font = "600 22px Inter, 'Segoe UI', sans-serif";
-    ctx.fillText(data.bookTitle.slice(0, 48), textStartX, footY + 12);
-
-    ctx.fillStyle = tpl.muted;
-    ctx.font = "400 18px Inter, 'Segoe UI', sans-serif";
-    const metaParts = [displayAuthor(data.bookAuthor)];
-    if (data.chapterTitle) metaParts.push(data.chapterTitle.slice(0, 28));
-    if (showProgress && typeof data.percentage === "number") {
-      metaParts.push(`${data.percentage.toFixed(1)}%`);
-    }
-    ctx.fillText(
-      metaParts.join(" · "),
-      textStartX,
-      footY + 40,
-      pad + cw - 160 - textStartX,
-    );
-
-    // Brand signature
-    ctx.fillStyle = tpl.accent;
-    ctx.font = "italic 600 18px Georgia, serif";
-    const sig = "Yomiri";
-    const sigW = ctx.measureText(sig).width;
-    if (brand) {
-      ctx.drawImage(brand.img, pad + cw - 78 - sigW, footY + 21, 24, 24);
-    }
-    ctx.fillText(sig, pad + cw - 48 - sigW, footY + 40);
-
-    return canvas;
-  };
-
-  const buildSvgString = async (): Promise<string> => {
-    const brand = await loadImageSafe(brandUrl);
-    const { w, h } = getDimensions(aspect, data.quote.length);
-    const pad = 64;
-    const cw = w - pad * 2;
-    const ch = h - pad * 2;
-    const measureCanvas =
-      canvasHelperRef.current ?? document.createElement("canvas");
-    canvasHelperRef.current = measureCanvas;
-    const ctx = measureCanvas.getContext("2d")!;
-    const fontSize =
-      data.quote.length > 260 ? 28 : data.quote.length > 140 ? 33 : 38;
-    ctx.font = `400 ${fontSize}px Georgia, serif`;
-    const lines = wrapLines(
-      ctx,
-      data.quote,
-      cw - 96,
-      aspect === "16:9" ? 6 : 10,
-    );
-
-    const lineH = fontSize * 1.48;
-    const lineSvg = lines
-      .map(
-        (line, i) =>
-          `<text x="${pad + 48}" y="${pad + 150 + i * lineH}" fill="${tpl.text}" font-family="Georgia, serif" font-size="${fontSize}">${escapeXml(line)}</text>`,
-      )
-      .join("\n  ");
-
-    let noteSvg = "";
-    if (showNote && data.noteContent?.trim()) {
-      ctx.font = "italic 22px Inter, 'Segoe UI', sans-serif";
-      const noteLines = wrapLines(ctx, data.noteContent.trim(), cw - 118, 3);
-      const noteStartY = pad + 150 + lines.length * lineH + 18;
-      const barH = Math.max(36, noteLines.length * 30 + 6);
-      const noteTextEls = noteLines
-        .map(
-          (nLine, i) =>
-            `<text x="${pad + 64}" y="${noteStartY + 12 + i * 30}" fill="${tpl.muted}" font-family="Inter, sans-serif" font-style="italic" font-size="22">${escapeXml(nLine)}</text>`,
-        )
-        .join("\n  ");
-      noteSvg = `<rect x="${pad + 48}" y="${noteStartY - 10}" width="3" height="${barH}" fill="${tpl.accent}" />\n  ${noteTextEls}`;
-    }
-
-    const metaParts = [displayAuthor(data.bookAuthor)];
-    if (data.chapterTitle) metaParts.push(data.chapterTitle.slice(0, 28));
-    if (showProgress && typeof data.percentage === "number") {
-      metaParts.push(`${data.percentage.toFixed(1)}%`);
-    }
-    const footY = pad + ch - 78;
-
-    let coverClipDef = "";
-    let coverSvg = "";
-    let textStartX = pad + 48;
-    if (effectiveShowCover && coverAsset) {
-      const covX = pad + 48;
-      const covY = footY - 12;
-      coverClipDef = `<clipPath id="coverClip"><rect x="${covX}" y="${covY}" width="46" height="64" rx="6" /></clipPath>`;
-      coverSvg = `<image href="${coverAsset.dataUrl}" x="${covX}" y="${covY}" width="46" height="64" preserveAspectRatio="xMidYMid slice" clip-path="url(#coverClip)" />
-  <rect x="${covX}" y="${covY}" width="46" height="64" rx="6" fill="none" stroke="${tpl.border}" stroke-width="1" />`;
-      textStartX = covX + 46 + 18;
-    }
-
-    return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="${tpl.bg}" />
-      <stop offset="100%" stop-color="${tpl.bgEnd || tpl.bg}" />
-    </linearGradient>
-    ${coverClipDef}
-    <clipPath id="metadata"><rect x="${textStartX}" y="${footY + 18}" width="${pad + cw - 160 - textStartX}" height="32" /></clipPath>
-  </defs>
-  <rect width="${w}" height="${h}" fill="url(#bg)" />
-  <rect x="${pad}" y="${pad}" width="${cw}" height="${ch}" rx="20" fill="${tpl.cardBg}" stroke="${tpl.border}" stroke-width="2" />
-  <rect x="${pad + 44}" y="${pad + 48}" width="48" height="4" fill="${tpl.accent}" />
-  <text x="${pad + 42}" y="${pad + 114}" fill="${tpl.accent}" font-family="Georgia, serif" font-weight="700" font-size="64">“</text>
-  ${lineSvg}
-  ${noteSvg}
-  <line x1="${pad + 48}" y1="${footY - 26}" x2="${pad + cw - 48}" y2="${footY - 26}" stroke="${tpl.border}" />
-  ${coverSvg}
-  <text x="${textStartX}" y="${footY + 12}" fill="${tpl.text}" font-family="Inter, sans-serif" font-weight="600" font-size="22">${escapeXml(data.bookTitle.slice(0, 48))}</text>
-  <text clip-path="url(#metadata)" x="${textStartX}" y="${footY + 40}" fill="${tpl.muted}" font-family="Inter, sans-serif" font-size="18">${escapeXml(metaParts.join(" · "))}</text>
-  ${brand ? `<image href="${brand.dataUrl}" x="${pad + cw - 138}" y="${footY + 21}" width="24" height="24" />` : ""}
-  <text x="${pad + cw - 48}" y="${footY + 40}" text-anchor="end" fill="${tpl.accent}" font-family="Georgia, serif" font-style="italic" font-weight="600" font-size="18">Yomiri</text>
-</svg>`;
-  };
-
-  const handleExportPng = async () => {
-    setExporting(true);
     try {
-      const canvas = await renderToCanvas(scaleExport);
-      const dataUrl = canvas.toDataURL("image/png");
-      const base64 = dataUrl.split(",")[1] ?? "";
-      const safeName =
-        data.bookTitle.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 32) || "quote";
-      const saved = await saveBinaryExport(
-        `${safeName}_quote.png`,
-        "png",
-        base64,
-      );
-      if (saved) {
-        onStatus?.(
-          tr("Kartu kutipan PNG ({0}x) berhasil disimpan.", scaleExport),
-        );
-      }
-    } finally {
-      setExporting(false);
-    }
-  };
-
-  const handleExportSvg = async () => {
-    setExporting(true);
-    try {
-      const svg = await buildSvgString();
-      const base64 = btoa(unescape(encodeURIComponent(svg)));
-      const safeName =
-        data.bookTitle.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 32) || "quote";
-      const saved = await saveBinaryExport(
-        `${safeName}_quote.svg`,
-        "svg",
-        base64,
-      );
-      if (saved) {
-        onStatus?.(tr("Kartu kutipan SVG vektor berhasil disimpan."));
-      }
-    } finally {
-      setExporting(false);
-    }
-  };
-
-  const handleCopyPng = async () => {
-    try {
-      const canvas = await renderToCanvas(2);
-      const blob = await new Promise<Blob | null>((resolve) =>
-        canvas.toBlob(resolve, "image/png"),
-      );
-      if (blob && navigator.clipboard && "ClipboardItem" in window) {
-        const ItemCtor = window.ClipboardItem;
-        await navigator.clipboard.write([new ItemCtor({ "image/png": blob })]);
-        onStatus?.(tr("Gambar kartu kutipan disalin ke clipboard."));
+      if (action === "zip") {
+        const payload: string[] = [];
+        let total = 0;
+        const tooLarge = tr("Berkas terlalu besar. Kurangi resolusi atau simpan per slide.");
+        if (slides.length > 100) { notify(tooLarge); return; }
+        for (let i = 0; i < slides.length; i++) {
+          setMessage(tr("Menyiapkan slide {0} dari {1}…", i + 1, slides.length));
+          const url = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(renderSlide(i));
+          const item = await base64(await rasterize(url, w * scale, h * scale));
+          total += item.length;
+          if (total > 32 * 1024 * 1024 || item.length > 16 * 1024 * 1024) { notify(tooLarge); return; }
+          payload.push(item);
+        }
+        if (await saveQuoteArchive(payload)) notify(tr("Semua slide disimpan."));
+        else setMessage("");
         return;
       }
-      await navigator.clipboard.writeText(
-        `“${data.quote}” — ${data.bookTitle}`,
+      if (action === "share") {
+        await shareQuotePng(await base64(await rasterize(src, w * scale, h * scale)));
+        return;
+      }
+      if (action === "copy") {
+        try {
+          const png = await rasterize(src, w * scale, h * scale);
+          await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+          notify(tr("Gambar kartu kutipan disalin ke clipboard."));
+        } catch {
+          await navigator.clipboard.writeText(`“${data.quote}” — ${data.bookTitle}`);
+          notify(tr("Teks kutipan disalin ke clipboard."));
+        }
+        return;
+      }
+      const blob = action === "svg"
+        ? new Blob([svg], { type: "image/svg+xml" })
+        : await rasterize(src, w * scale, h * scale);
+      const title = data.bookTitle.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 32) || "Yomiri";
+      const factor = action === "png" ? scale : 1;
+      const suffix = multiple ? "_" + String(index + 1).padStart(2, "0") : "";
+      const saved = await saveBinaryExport(
+        `${title}_quote_${w * factor}x${h * factor}${suffix}.${action}`,
+        action,
+        await base64(blob),
       );
-      onStatus?.(tr("Teks kutipan disalin ke clipboard."));
+      if (saved) {
+        notify(action === "svg"
+          ? tr("Kartu kutipan SVG vektor berhasil disimpan.")
+          : tr("Kartu kutipan PNG ({0}x) berhasil disimpan.", scale));
+      }
     } catch {
-      await navigator.clipboard.writeText(
-        `“${data.quote}” — ${data.bookTitle}`,
-      );
-      onStatus?.(tr("Teks kutipan disalin ke clipboard."));
+      notify(tr("Kartu gagal diekspor. Coba simpan PNG dengan resolusi lebih rendah."));
+    } finally {
+      setBusy(false);
     }
-  };
+  }
 
   return (
-    <div
-      onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 backdrop-blur-xs sm:p-6"
-      style={{ backgroundColor: "rgba(0, 0, 0, 0.56)" }}
+    <dialog
+      ref={dialog}
+      className="hr-quote-dialog hr-popover"
+      aria-labelledby="hr-quote-title"
+      data-expanded={expanded}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (busy) return;
+        if (expanded) setExpanded(false);
+        else onClose();
+      }}
+      onClick={(event) => { if (!busy && event.target === event.currentTarget) onClose(); }}
+      onKeyDown={(event) => event.stopPropagation()}
     >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="hr-popover flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden"
-        style={{ backgroundColor: "var(--hr-elevated)" }}
-      >
-        <div
-          className="flex h-12 shrink-0 items-center justify-between border-b px-5"
-          style={{ borderColor: "var(--hr-border-subtle)" }}
-        >
-          <span className="text-sm font-semibold">{tr("Kartu Kutipan")}</span>
-          <button
-            type="button"
-            onClick={onClose}
-            className="hr-icon-btn"
-            style={{ width: 30, height: 30 }}
-          >
-            <X className="h-4 w-4" />
-          </button>
+      <header className="flex items-center justify-between gap-3 px-5 py-2">
+        <h2 id="hr-quote-title" className="text-sm font-semibold">{tr("Kartu Kutipan")}</h2>
+        <button type="button" className="hr-icon-btn ml-auto"
+          aria-label={expanded ? tr("Perkecil pratinjau") : tr("Perbesar pratinjau")}
+          aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+        </button>
+        <button type="button" aria-label={tr("Tutup")} className="hr-icon-btn" disabled={busy} onClick={onClose}>
+          <X size={18} />
+        </button>
+      </header>
+
+      <section inert={busy} className="hr-quote-stage" aria-label={tr("Pratinjau")}>
+        <button type="button" className="hr-quote-preview"
+          style={{ touchAction: "pan-y" }}
+          onPointerDown={(e) => {
+            swiped.current = false;
+            start.current = { x: e.clientX, y: e.clientY };
+            e.currentTarget.setPointerCapture(e.pointerId);
+          }}
+          onPointerCancel={() => { start.current = null; }}
+          onPointerUp={e => {
+            if (!multiple || !start.current) return;
+            const dx = e.clientX - start.current.x;
+            const dy = e.clientY - start.current.y;
+            start.current = null;
+            if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+              swiped.current = true;
+              setPage(Math.max(0, Math.min(slides.length - 1, index + (dx < 0 ? 1 : -1))));
+            }
+          }}
+          aria-label={expanded ? tr("Perkecil pratinjau") : tr("Perbesar pratinjau")}
+          aria-expanded={expanded} onClick={() => { if (!swiped.current) setExpanded(!expanded); swiped.current = false; }}>
+          <img key={index} draggable={false} src={src} alt={slides[index].quote.join(" ") || slides[index].note.join(" ")} />
+        </button>
+        {multiple && (
+          <div className="flex items-center justify-center gap-2 text-xs tabular-nums">
+            <button type="button" className="hr-icon-btn" aria-label={tr("Slide sebelumnya")}
+              disabled={!index} onClick={() => setPage(index - 1)}>
+              <ChevronLeft size={17} />
+            </button>
+            <span aria-live="polite">{tr("Slide {0} dari {1}", index + 1, slides.length)}</span>
+            <button type="button" className="hr-icon-btn" aria-label={tr("Slide berikutnya")}
+              disabled={index === slides.length - 1} onClick={() => setPage(index + 1)}>
+              <ChevronRight size={17} />
+            </button>
+          </div>
+        )}
+      </section>
+
+      <div className="hr-quote-settings hr-no-scrollbar" hidden={expanded}>
+        <fieldset>
+          <legend className="sr-only">{tr("Rasio aspek")}</legend>
+          <div className="mb-3 flex flex-wrap items-baseline justify-between gap-1">
+            <span className="font-medium">{label}</span>
+            <span className="tabular-nums text-[var(--hr-text-muted)]">{pixels}</span>
+          </div>
+          <div className="hr-segment-full">
+            {formats.map((ratio) => (
+              <button
+                key={ratio}
+                type="button"
+                className="hr-segment-btn"
+                data-active={format === ratio}
+                aria-pressed={format === ratio}
+                onClick={() => { setFormat(ratio); setPage(0); }}
+              >
+                <span className="hr-quote-format" aria-hidden="true"
+                  style={{ aspectRatio: ratio === "auto" ? "1" : ratio.replace(":", "/") }} />
+                {ratio === "auto" ? "Auto" : ratio}
+              </button>
+            ))}
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend className="mb-3 w-full font-medium">
+            {tr("Tema kartu")}
+            <span className="float-right font-normal text-[var(--hr-text-muted)]">{adaptive && art ? tr("Warna sampul") : palette}</span>
+          </legend>
+          <div className="flex justify-between gap-1">
+            {(Object.keys(palettes) as Palette[]).map((name) => (
+              <button
+                key={name}
+                type="button"
+                title={name}
+                aria-label={name}
+                aria-pressed={!adaptive && palette === name}
+                className="hr-quote-swatch"
+                style={{ backgroundColor: palettes[name].paper, color: palettes[name].ink }}
+                onClick={() => { setAdaptive(false); setPalette(name); }}
+              >
+                {!adaptive && palette === name && <Check size={16} />}
+              </button>
+            ))}
+          </div>
+          {art && <Toggle label={tr("Warna sampul")} checked={adaptive} onChange={setAdaptive} />}
+        </fieldset>
+
+        <div>
+          <label className="flex items-center justify-between gap-2 font-medium">
+            {tr("Tata letak")}
+            <select className="hr-select h-9 px-2" value={style} onChange={e => {
+              setTemplate(e.target.value as Template); setPage(0);
+            }}>
+              {templates.map(t => <option key={t} disabled={!cover && (t === "Bookish" || t === "Cinematic")}>{t}</option>)}
+            </select>
+          </label>
+          <details className="mt-3">
+            <summary className="cursor-pointer py-1">{tr("Penekanan")}</summary>
+            <input className="hr-input my-2 h-9 w-full px-2" value={input} maxLength={160}
+              onChange={e => setInput(e.target.value)} placeholder={tr("Tulis frasa dari kutipan")} />
+            {input.trim() && !phrase && <p className="mb-2 text-xs">{tr("Frasa tidak ditemukan.")}</p>}
+            <select className="hr-select h-9 w-full px-2" aria-label={tr("Penekanan")} value={emphasis} onChange={e => setEmphasis(e.target.value as Emphasis)}>
+              <option value="marker">{tr("Penanda")}</option>
+              <option value="bold">{tr("Tebal")}</option>
+              <option value="italic">{tr("Miring")}</option>
+              <option value="underline">{tr("Garis bawah")}</option>
+            </select>
+          </details>
         </div>
 
-        <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-          {/* Live Preview Stage */}
-          <div
-            className="flex flex-1 items-center justify-center overflow-auto p-6"
-            style={{ backgroundColor: "var(--hr-bg)" }}
-          >
-            <div
-              className="flex flex-col justify-between rounded-2xl border p-7 shadow-xl transition-all"
-              style={{
-                width: aspect === "16:9" ? "440px" : "340px",
-                minHeight:
-                  aspect === "16:9"
-                    ? "250px"
-                    : aspect === "1:1"
-                      ? "340px"
-                      : aspect === "4:5"
-                        ? "410px"
-                        : "260px",
-                background: `linear-gradient(135deg, ${tpl.bg}, ${tpl.bgEnd || tpl.bg})`,
-                borderColor: tpl.border,
-              }}
-            >
-              <div
-                className="flex flex-1 flex-col justify-between rounded-xl border p-5"
-                style={{
-                  backgroundColor: tpl.cardBg,
-                  borderColor: tpl.border,
-                }}
-              >
-                <div>
-                  <div
-                    className="mb-2 h-1 w-8 rounded-full"
-                    style={{ backgroundColor: tpl.accent }}
-                  />
-                  <div
-                    className="font-serif text-3xl leading-none font-bold"
-                    style={{ color: tpl.accent }}
-                  >
-                    “
-                  </div>
-                  <p
-                    className="mt-1 font-serif text-sm leading-relaxed"
-                    style={{ color: tpl.text }}
-                  >
-                    {data.quote}
-                  </p>
-                  {showNote && data.noteContent?.trim() && (
-                    <p
-                      className="mt-3 border-l-2 pl-2.5 text-xs italic"
-                      style={{ borderColor: tpl.accent, color: tpl.muted }}
-                    >
-                      {data.noteContent}
-                    </p>
-                  )}
-                </div>
-
-                <div
-                  className="mt-4 flex items-center justify-between gap-2.5 border-t pt-3"
-                  style={{ borderColor: tpl.border }}
-                >
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    {effectiveShowCover && coverAsset && (
-                      <img
-                        src={coverAsset.dataUrl}
-                        alt={data.bookTitle}
-                        className="h-11 w-8 shrink-0 rounded-md border object-cover"
-                        style={{ borderColor: tpl.border }}
-                      />
-                    )}
-                    <div className="min-w-0">
-                      <div
-                        className="truncate text-xs font-semibold"
-                        style={{ color: tpl.text }}
-                      >
-                        {data.bookTitle}
-                      </div>
-                      <div
-                        className="truncate text-[10px] tabular-nums"
-                        style={{ color: tpl.muted }}
-                      >
-                        {displayAuthor(data.bookAuthor)}
-                        {showProgress && typeof data.percentage === "number"
-                          ? ` · ${data.percentage.toFixed(1)}%`
-                          : ""}
-                      </div>
-                    </div>
-                  </div>
-                  <span
-                    className="ml-2 inline-flex shrink-0 items-center gap-1.5 text-xs font-semibold italic"
-                    style={{
-                      fontFamily:
-                        '"Iowan Old Style", "Palatino Linotype", Georgia, serif',
-                      color: tpl.accent,
-                    }}
-                  >
-                    <img
-                      src={brandUrl}
-                      alt=""
-                      aria-hidden="true"
-                      width={18}
-                      height={18}
-                      className="shrink-0 object-contain"
-                    />
-                    <span>Yomiri</span>
-                  </span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Right Controls */}
-          <div
-            className="flex w-full shrink-0 flex-col justify-between gap-5 border-t p-5 text-xs md:w-72 md:border-t-0 md:border-l"
-            style={{
-              backgroundColor: "var(--hr-surface)",
-              borderColor: "var(--hr-border-subtle)",
-            }}
-          >
-            <div className="space-y-5">
-              <div>
-                <div
-                  className="mb-2 text-xs font-medium"
-                  style={{ color: "var(--hr-text-muted)" }}
-                >
-                  {tr("Tema kartu")}
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  {TEMPLATES.map((t) => {
-                    const active = templateId === t.id;
-                    return (
-                      <button
-                        key={t.id}
-                        type="button"
-                        onClick={() => setTemplateId(t.id)}
-                        className="rounded-xl px-3 py-2 text-left text-xs font-medium transition-all"
-                        style={{
-                          backgroundColor: t.bg,
-                          color: t.text,
-                          boxShadow: active
-                            ? "0 0 0 2px var(--hr-surface), 0 0 0 3.5px var(--hr-text)"
-                            : `inset 0 0 0 1px ${t.border}`,
-                        }}
-                      >
-                        {t.name}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div>
-                <div
-                  className="mb-2 text-xs font-medium"
-                  style={{ color: "var(--hr-text-muted)" }}
-                >
-                  {tr("Rasio aspek")}
-                </div>
-                <div className="hr-segment-full">
-                  {(["1:1", "4:5", "16:9", "auto"] as AspectRatioId[]).map(
-                    (r) => (
-                      <button
-                        key={r}
-                        type="button"
-                        onClick={() => setAspect(r)}
-                        className="hr-segment-btn px-1 text-[11px]"
-                        data-active={aspect === r}
-                      >
-                        {r}
-                      </button>
-                    ),
-                  )}
-                </div>
-              </div>
-
-              <div className="space-y-2.5">
-                {data.noteContent?.trim() && (
-                  <div className="flex items-center justify-between gap-3 text-xs">
-                    <span>{tr("Sertakan catatan pribadi")}</span>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={showNote}
-                      aria-label={tr("Sertakan catatan pribadi")}
-                      onClick={() => setShowNote((v) => !v)}
-                      className="hr-switch"
-                    >
-                      <span className="hr-switch-thumb" />
-                    </button>
-                  </div>
-                )}
-                {coverAsset && (
-                  <div className="flex items-center justify-between gap-3 text-xs">
-                    <span>{tr("Tampilkan sampul buku")}</span>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={showCover}
-                      aria-label={tr("Tampilkan sampul buku")}
-                      onClick={() => setShowCover((v) => !v)}
-                      className="hr-switch"
-                    >
-                      <span className="hr-switch-thumb" />
-                    </button>
-                  </div>
-                )}
-                <div className="flex items-center justify-between gap-3 text-xs">
-                  <span>{tr("Tampilkan progres (%)")}</span>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={showProgress}
-                    aria-label={tr("Tampilkan progres")}
-                    onClick={() => setShowProgress((v) => !v)}
-                    className="hr-switch"
-                  >
-                    <span className="hr-switch-thumb" />
-                  </button>
-                </div>
-                <div className="flex items-center justify-between pt-1">
-                  <span style={{ color: "var(--hr-text-muted)" }}>
-                    {tr("Resolusi PNG")}
-                  </span>
-                  <div className="hr-segment">
-                    {([2, 3] as const).map((s) => (
-                      <button
-                        key={s}
-                        type="button"
-                        onClick={() => setScaleExport(s)}
-                        className="hr-segment-btn h-6 px-2.5 text-[11px]"
-                        data-active={scaleExport === s}
-                      >
-                        {s}x
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <button
-                type="button"
-                disabled={exporting}
-                onClick={() => void handleExportPng()}
-                className="hr-btn-primary-sm w-full disabled:opacity-50"
-              >
-                <Download className="h-3.5 w-3.5" />
-                <span>
-                  {tr("Simpan PNG (")}
-                  {scaleExport}x)
-                </span>
-              </button>
-              <button
-                type="button"
-                disabled={exporting}
-                onClick={() => void handleExportSvg()}
-                className="hr-pill-btn w-full disabled:opacity-50"
-                style={{
-                  backgroundColor: "var(--hr-bg)",
-                  color: "var(--hr-text)",
-                }}
-              >
-                <Download className="h-3.5 w-3.5" />
-                <span>{tr("Simpan SVG")}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleCopyPng()}
-                className="hr-btn-ghost w-full"
-              >
-                <Copy className="h-3.5 w-3.5" />
-                <span>{tr("Salin ke Clipboard")}</span>
-              </button>
+        <div>
+          {data.noteContent?.trim() && (
+            <Toggle label={tr("Sertakan catatan pribadi")} checked={showNote}
+              onChange={(value) => { setShowNote(value); setPage(0); }} />
+          )}
+          {art && <Toggle label={tr("Tampilkan sampul buku")} checked={showCover} onChange={setShowCover} />}
+          {Number.isFinite(data.percentage) && (
+            <Toggle label={tr("Tampilkan progres")} checked={showProgress} onChange={setShowProgress} />
+          )}
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+            <span>{tr("Resolusi PNG")}</span>
+            <div className="hr-segment">
+              {[1, 2, 3].map((value) => (
+                <button key={value} type="button" className="hr-segment-btn"
+                  data-active={scale === value} aria-pressed={scale === value}
+                  onClick={() => setScale(value)}>
+                  {value}×
+                </button>
+              ))}
             </div>
           </div>
         </div>
       </div>
-    </div>
+
+      <footer className="hr-quote-actions">
+        {message && <p role="status" className="mb-2 text-xs">{message}</p>}
+        <div className="flex items-center gap-2">
+          <button type="button" disabled={busy} onClick={() => void output("png")}
+            className="hr-btn-primary flex-1">
+            <Download size={16} />
+            {multiple ? tr("Simpan slide {0}", index + 1) : tr("Simpan PNG")}
+          </button>
+          <button type="button" disabled={busy} onClick={() => void output("svg")}
+            title={tr("Simpan SVG")} aria-label={tr("Simpan SVG")} className="hr-pill-btn">SVG</button>
+          <button type="button" disabled={busy} onClick={() => void output("copy")}
+            title={tr("Salin ke Clipboard")} aria-label={tr("Salin ke Clipboard")} className="hr-icon-btn">
+            <Copy size={16} />
+          </button>
+        </div>
+        {(multiple || android) && <div className="mt-1 flex gap-2">
+          {multiple && <button type="button" className="hr-pill-btn flex-1" disabled={busy}
+            onClick={() => void output("zip")}>{tr("Simpan semua (ZIP)")}</button>}
+          {android && <button type="button" className="hr-pill-btn flex-1" disabled={busy}
+            onClick={() => void output("share")}><Share2 size={15} />{tr("Bagikan")}</button>}
+        </div>}
+      </footer>
+    </dialog>
   );
 }

@@ -106,6 +106,36 @@ export function resolveXPath(
 }
 
 /**
+ * A paragraph may span several columns. Keep the saved page when it still
+ * contains that paragraph, otherwise follow the paragraph after reflow.
+ * Use the freshly measured count, before React commits the new total.
+ */
+export function resumePageIndex(
+  page: number,
+  count: number,
+  anchor: Element | Range | null,
+  viewport: HTMLElement,
+  stride: number,
+  rtl: boolean,
+): number {
+  const last = Math.max(0, count - 1);
+  const saved = Math.max(0, Math.min(page - 1, last));
+  if (!anchor || stride <= 0) return saved;
+  const bounds = viewport.getBoundingClientRect();
+  let first: number | undefined;
+  for (const rect of Array.from(anchor.getClientRects())) {
+    if (!rect.width || !rect.height) continue;
+    const start = rtl ? bounds.right - rect.right : rect.left - bounds.left;
+    const index = Math.floor(
+      (start + Math.abs(viewport.scrollLeft) + 2) / stride,
+    );
+    if (index === saved) return saved;
+    first ??= index;
+  }
+  return first === undefined ? saved : Math.max(0, Math.min(first, last));
+}
+
+/**
  * Builds a clean CFI-compatible location identifier for cross-device sync & bookmarks.
  */
 export function buildLocationCfi(
@@ -151,7 +181,7 @@ export function findFirstVisibleBlock(
     if (mode === "scroll") {
       // Intersects viewport vertically
       if (rect.bottom >= vpRect.top + 4 && rect.top <= vpRect.bottom) {
-        const dist = Math.abs(rect.top - vpRect.top);
+        const dist = Math.max(0, rect.top - vpRect.top);
         if (dist < bestScore) {
           bestScore = dist;
           bestEl = el;
@@ -179,9 +209,51 @@ export function findFirstVisibleBlock(
 
   if (!bestEl) return null;
   const xpath = getXPathForNode(bestEl, proseRoot);
-  const text = (bestEl.textContent ?? "").replace(/\s+/g, " ").trim();
+  const text = visibleExcerpt(bestEl, vpRect) || (bestEl.textContent ?? "").replace(/\s+/g, " ").trim();
   const snippet = text.length > 120 ? `${text.slice(0, 117)}…` : text;
   return { xpath, cfi: "", snippet };
+}
+
+// Locate the first visible line even when a single paragraph spans many columns.
+// Range measurements are only taken at a settled position, never per scroll event.
+function visibleExcerpt(block: HTMLElement, view: DOMRect) {
+  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  const intersects = () => Array.from(range.getClientRects()).some((r) =>
+    r.width > 0 && r.height > 0 && r.right > view.left + 1 && r.left < view.right - 1 &&
+    r.bottom > view.top + 3 && r.top < view.bottom - 1);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const value = node.textContent ?? "";
+    if (!value.trim()) continue;
+    range.selectNodeContents(node);
+    if (!intersects()) continue;
+    let lo = 0, hi = value.length;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >>> 1;
+      range.setEnd(node, mid);
+      if (intersects()) hi = mid;
+      else lo = mid;
+    }
+    const excerpt = value.slice(lo, lo + 96).trim().replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g, "");
+    if (excerpt) return excerpt;
+  }
+  return "";
+}
+
+export function resumeRange(block: Element | null, snippet?: string | null): Range | null {
+  if (!block || !snippet) return null;
+  const text = block.textContent ?? "";
+  if (text.indexOf(snippet) !== text.lastIndexOf(snippet)) return null;
+  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const start = (node.textContent ?? "").indexOf(snippet);
+    if (start < 0) continue;
+    const range = document.createRange();
+    range.setStart(node, start);
+    range.setEnd(node, start + Math.min(48, snippet.length));
+    return range;
+  }
+  return null;
 }
 
 /**

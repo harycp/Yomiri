@@ -1,0 +1,215 @@
+.hr-quote-dialog[open] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 326px;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  width: min(960px, 94vw);
+  height: min(728px, 92dvh);
+  max-width: none;
+  max-height: none;
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  color: var(--hr-text);
+}
+
+.hr-quote-dialog::backdrop {
+  background: rgb(0 0 0 / 54%);
+  backdrop-filter: blur(4px);
+}
+
+.hr-quote-dialog > header {
+  grid-column: 1 / -1;
+  border-bottom: 1px solid var(--hr-border-subtle);
+}
+
+.hr-quote-stage {
+  display: flex;
+  flex-direction: column;
+  grid-row: 2 / 4;
+  min-width: 0;
+  min-height: 0;
+  padding: 28px;
+  gap: 12px;
+  background: var(--hr-bg);
+}
+
+.hr-quote-preview {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+}
+
+.hr-quote-preview img {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  box-shadow: var(--hr-shadow);
+  border-radius: 3px;
+}
+
+.hr-quote-settings {
+  padding: 24px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-size: 13px;
+}
+
+.hr-quote-settings > * + * {
+  border-top: 1px solid var(--hr-border-subtle);
+  padding-top: 20px;
+  margin-top: 20px;
+}
+
+.hr-quote-settings fieldset {
+  min-width: 0;
+}
+
+.hr-quote-settings fieldset:nth-child(2) legend {
+  float: left;
+}
+
+.hr-quote-settings fieldset:nth-child(2) div {
+  clear: both;
+}
+
+.hr-quote-settings .hr-segment-full > .hr-segment-btn {
+  flex-direction: column;
+  height: 60px;
+  padding: 0;
+}
+
+.hr-quote-format {
+  display: block;
+  border: 1.5px solid currentColor;
+  border-radius: 3px;
+  height: 20px;
+}
+
+.hr-quote-settings .hr-segment-btn:nth-child(4) .hr-quote-format {
+  height: 14px;
+  margin-block: 3px;
+}
+
+.hr-quote-settings .hr-segment-btn:last-child .hr-quote-format {
+  border-style: dashed;
+}
+
+.hr-quote-swatch {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  border: 1px solid var(--hr-border);
+}
+
+.hr-quote-swatch[aria-pressed="true"] {
+  box-shadow: 0 0 0 2px var(--hr-elevated), 0 0 0 3.5px var(--hr-text);
+}
+
+.hr-quote-actions {
+  padding: 16px 20px;
+  border-top: 1px solid var(--hr-border-subtle);
+}
+
+.hr-quote-dialog .hr-icon-btn,
+.hr-quote-actions button {
+  min-height: 40px;
+  min-width: 40px;
+}
+
+.hr-quote-dialog button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+@media (max-width: 767px) and (orientation: portrait), (max-width: 599px) {
+  .hr-quote-dialog[open] {
+    width: 100%;
+    height: 100dvh;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 43%) minmax(0, 1fr) auto;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    border: 0;
+    border-radius: 0;
+  }
+
+  .hr-quote-stage {
+    grid-row: 2;
+    padding: 14px;
+    gap: 4px;
+  }
+
+  .hr-quote-settings {
+    padding: 16px 20px;
+  }
+
+  .hr-quote-settings > * + * {
+    margin-top: 16px;
+    padding-top: 16px;
+  }
+
+  .hr-quote-actions {
+    padding: 10px 16px;
+  }
+}
+
+@media (min-width: 600px) and (max-height: 500px) {
+  .hr-quote-dialog[open] {
+    width: 100%;
+    height: 100dvh;
+    grid-template-columns: minmax(0, 1fr) 290px;
+    border: 0;
+    border-radius: 0;
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+      env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  }
+
+  .hr-quote-stage, .hr-quote-settings, .hr-quote-actions {
+    padding: 10px 16px;
+  }
+}
+
+.hr-quote-preview {
+  cursor: zoom-in;
+  width: 100%;
+  min-width: 0;
+}
+
+.hr-quote-dialog[open][data-expanded="true"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+.hr-quote-dialog[data-expanded="true"] .hr-quote-preview {
+  cursor: zoom-out;
+}
+
+.hr-quote-dialog[data-expanded="true"] .hr-quote-stage {
+  grid-row: 2;
+}
+
+.hr-quote-dialog[data-expanded="true"] .hr-quote-actions > div {
+  max-width: 360px;
+  margin-inline: auto;
+}
+
+.hr-quote-dialog button:focus-visible {
+  outline: 2px solid var(--hr-text);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hr-quote-preview img { animation: hr-card-in 160ms ease-out; }
+  .hr-quote-actions button:active { transform: scale(.98); }
+}
+@keyframes hr-card-in {
+  from { opacity: .65; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}

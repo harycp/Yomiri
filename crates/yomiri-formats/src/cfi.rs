@@ -7,8 +7,8 @@
 use std::cmp::Ordering;
 use std::fmt;
 
-use yomiri_models::{YomiriError, YomiriResult};
 use serde::{Deserialize, Serialize};
+use yomiri_models::{YomiriError, YomiriResult};
 
 /// Single structural step inside an EPUB CFI path (e.g. `/6[ch1]`, `/1:12[pre,post]`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
