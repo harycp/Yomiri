@@ -6,7 +6,7 @@ import {
 } from "react";
 
 type Direction = 1 | -1;
-type Motion = "curl" | "slide" | "none";
+import type { Motion } from "./readerProfiles";
 
 interface SwipeOptions {
   enabled: boolean;
@@ -57,24 +57,62 @@ export function usePageSwipe({
       el.style.removeProperty("--hr-fold-width");
       el.style.removeProperty("--hr-fold-top");
       el.style.removeProperty("transform");
+      el.style.removeProperty("opacity");
     }
     surface.current = null;
     animation.current = 0;
   }
-  useLayoutEffect(
-    () => () => {
+  const latestSettle = useRef(settleCurl);
+  latestSettle.current = settleCurl;
+  useLayoutEffect(() => {
+    function abort() {
+      const d = drag.current;
+      if (d || animation.current)
+        suppressClick.current = performance.now() + 360;
       drag.current = null;
       cancelAnimationFrame(animation.current);
       reset();
-    },
-    [enabled, pageKey, motion, rtl],
-  );
+      if (d?.curl) latestSettle.current?.(false, d.progress);
+    }
+    const selection = () => {
+      if (window.getSelection()?.isCollapsed === false) abort();
+    };
+    const hide = () => {
+      if (document.hidden) abort();
+    };
+    if (enabled) {
+      document.addEventListener("selectionchange", selection);
+      document.addEventListener("visibilitychange", hide);
+      window.addEventListener("blur", abort);
+    }
+    return () => {
+      document.removeEventListener("selectionchange", selection);
+      document.removeEventListener("visibilitychange", hide);
+      window.removeEventListener("blur", abort);
+      drag.current = null;
+      cancelAnimationFrame(animation.current);
+      reset();
+    };
+  }, [enabled, pageKey, motion, rtl]);
 
   // Fixed pages and chapter boundaries have no adjacent DOM column. Reveal a
   // sheet of paper over the live surface, leaving canvases and selections intact.
   function paint(d: Drag, p: number) {
     const el = surface.current;
     if (!el || motion === "none") return;
+    if (motion === "fade") {
+      el.style.opacity = String(1 - p);
+      return;
+    }
+    if (motion === "push") {
+      el.style.transform =
+        "translate3d(" +
+        d.sign * p * 100 +
+        "%,0,0) scale(" +
+        (1 - 0.08 * p) +
+        ")";
+      return;
+    }
     if (motion === "slide") {
       el.style.transform = "translate3d(" + d.sign * p * 100 + "%,0,0)";
       return;
@@ -127,6 +165,7 @@ export function usePageSwipe({
   function onPointerDown(e: PointerEvent<HTMLElement>) {
     if (!e.isPrimary) {
       finish(true);
+      suppressClick.current = performance.now() + 360;
       return;
     }
     if (
@@ -139,7 +178,7 @@ export function usePageSwipe({
     suppressClick.current = 0;
     if (
       (e.target as Element).closest(
-        "a,button,input,textarea,select,[contenteditable=true],[role=button]",
+        "a,button,input,textarea,select,summary,dialog,[contenteditable=true],[role=button],.hr-pdf-table",
       )
     )
       return;
@@ -174,6 +213,7 @@ export function usePageSwipe({
       dy = e.clientY - d.y;
     if (!d.delta) {
       if (Math.max(Math.abs(dx), Math.abs(dy)) < 9) return;
+      suppressClick.current = performance.now() + 360;
       if (
         Math.abs(dx) < Math.abs(dy) * 1.25 ||
         (d.sign && dx * d.sign < 0) ||
@@ -218,6 +258,14 @@ export function usePageSwipe({
     onPointerMove,
     onPointerUp(e: PointerEvent<HTMLElement>) {
       if (e.pointerId !== drag.current?.id) return;
+      if (
+        window.getSelection()?.isCollapsed === false ||
+        document.hidden ||
+        (window.visualViewport?.scale ?? 1) > 1.01
+      ) {
+        finish(true);
+        return;
+      }
       onPointerMove(e);
       finish(false);
     },

@@ -99,7 +99,11 @@ impl BookSessionPool {
             YomiriError::NotFound("Berkas lokal buku tidak tersedia di vault".to_string())
         })?;
         let safe_path = storage.vault().validate_child_path(Path::new(local_path))?;
-        let doc: Arc<dyn BookDocument> = Arc::from(open_book(&safe_path, Some(book.format))?);
+        let doc: Arc<dyn BookDocument> = Arc::from(yomiri_formats::engines::open_book_with_title(
+            &safe_path,
+            Some(book.format),
+            Some(&book.title),
+        )?);
         self.insert(book_id.to_string(), Arc::clone(&doc));
         Ok(doc)
     }
@@ -217,8 +221,33 @@ pub fn open_book_session(
     pool: &BookSessionPool,
     book_id: &str,
 ) -> YomiriResult<OpenedBookSession> {
+    session_details(storage, pool, book_id, true)
+}
+
+/// Reading a reference must not change recents, progress, or resume history.
+pub fn reference_session(
+    storage: &StorageEngine,
+    pool: &BookSessionPool,
+    book_id: &str,
+) -> YomiriResult<OpenedBookSession> {
+    // Check the current library record even when the parser is still pooled.
+    let book = storage
+        .get_book(book_id)?
+        .filter(|b| b.deleted_at.is_none() && b.local_path.is_some())
+        .ok_or_else(|| YomiriError::NotFound("Buku referensi tidak tersedia".into()))?;
+    session_details(storage, pool, &book.id, false)
+}
+
+fn session_details(
+    storage: &StorageEngine,
+    pool: &BookSessionPool,
+    book_id: &str,
+    mark_opened: bool,
+) -> YomiriResult<OpenedBookSession> {
     let doc = pool.get_or_open(storage, book_id)?;
-    storage.touch_book_opened(book_id)?;
+    if mark_opened {
+        storage.touch_book_opened(book_id)?;
+    }
     let book = storage
         .get_book(book_id)?
         .ok_or_else(|| YomiriError::NotFound(format!("Buku tidak ditemukan: {book_id}")))?;
@@ -508,6 +537,34 @@ pub fn resolve_book_vault_path(storage: &StorageEngine, book_id: &str) -> Yomiri
 #[cfg(test)]
 mod import_tests {
     use super::*;
+    #[test]
+    fn referencing_a_book_does_not_mark_it_open_or_write_progress() {
+        let tmp = tempfile::tempdir().unwrap();
+        let storage = StorageEngine::open_in_vault(tmp.path()).unwrap();
+        let source = tmp.path().join("reference.txt");
+        std::fs::write(&source, b"Opening paragraph.\nChapter 1\nSecond paragraph.").unwrap();
+        let (book, _) = import_with_status(&storage, &source).unwrap();
+        let pool = BookSessionPool::new();
+        let session = reference_session(&storage, &pool, &book.id).unwrap();
+        assert_eq!(session.metadata.title, book.title);
+        assert_eq!(session.toc[0].label, book.title);
+        assert_eq!(
+            session.sections[0].title.as_deref(),
+            Some(book.title.as_str())
+        );
+        assert_eq!(
+            storage.get_book(&book.id).unwrap().unwrap().last_opened_at,
+            book.last_opened_at
+        );
+        assert!(storage.get_reading_progress(&book.id).unwrap().is_none());
+        assert!(reference_session(&storage, &pool, "missing").is_err());
+        let mut removed = book;
+        removed.deleted_at = Some(chrono::Utc::now());
+        storage.upsert_book(&removed).unwrap();
+        assert!(reference_session(&storage, &pool, &removed.id).is_err());
+        assert!(storage.get_reading_progress(&removed.id).unwrap().is_none());
+    }
+
     #[test]
     fn reimport_keeps_id_and_repairs_missing_binary() {
         let temp = tempfile::tempdir().unwrap();

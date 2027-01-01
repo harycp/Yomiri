@@ -1,3 +1,4 @@
+import {pdfSurface} from "./pdfRetention";
 /**
  * PDF Vector Ink Canvas Engine, Partial Path Eraser, Command-Pattern Undo/Redo,
  * Zoom-Invariant PDF Text Highlight Geometry & Adaptive TextLayer Gap-Bridging.
@@ -5,8 +6,7 @@
  * Key engineering invariants:
  * - All ink coordinates are stored normalized in `[0..1]` relative to PDF page dimensions,
  *   guaranteeing resolution independence across zoom levels, DPR, and devices.
- * - Canvas renders at true `Math.floor(cssW * dpr) Ã— Math.floor(cssH * dpr)` with
- *   `ctx.setTransform(dpr, 0, 0, dpr, 0, 0)` â€” never blurred inside CSS scale transforms.
+ * - Empty overlays release their backing store. A bounded device scale keeps logical coordinates intact.
  * - PDF highlight deduplication sorts rects DESCENDING by width (largest enclosing box first)
  *   so sub-glyph spans never survive over line boxes.
  * - Partial path eraser uses exact point-to-segment distance and slices strokes into clean
@@ -289,9 +289,12 @@ export function renderInkObjectsToCanvas(
   items: InkObject[],
   previewItem?: InkObject | null,
 ): void {
-  const dpr = window.devicePixelRatio || 1;
-  const targetW = Math.max(1, Math.floor(cssWidth * dpr));
-  const targetH = Math.max(1, Math.floor(cssHeight * dpr));
+  const size=pdfSurface(cssWidth,cssHeight,window.devicePixelRatio||1,3_000_000);
+  if(!size||(!items.length&&!previewItem)){
+    if(canvas.width||canvas.height)canvas.width=canvas.height=0;
+    return;
+  }
+  const {width:targetW,height:targetH}=size;
 
   if (canvas.width !== targetW || canvas.height !== targetH) {
     canvas.width = targetW;
@@ -301,7 +304,7 @@ export function renderInkObjectsToCanvas(
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
 
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.setTransform(size.x, 0, 0, size.y, 0, 0);
   ctx.clearRect(0, 0, cssWidth, cssHeight);
 
   const allItems = previewItem ? [...items, previewItem] : items;

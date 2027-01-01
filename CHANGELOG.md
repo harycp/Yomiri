@@ -3,6 +3,46 @@
 This log tracks changes readers and people running the Gateway will notice.
 Published builds will appear on [GitHub Releases](https://github.com/harycp/Yomiri/releases).
 
+## 0.6.0
+
+### App Lock
+
+- Yomiri waits for the lock check before loading the library. If the check fails, retry without clearing your data. A missing credential can no longer unlock the library.
+
+### Backups and recovery
+
+- After an interrupted full restore, reopening the library finishes recovery using the database commit and a local file journal.
+- HDZ imports stream the book and cover to temporary files and check size limits before committing changes.
+- The reading position slider now reports the current page or section and the total to assistive technology.
+
+- Resume at your latest position even if an earlier save needs a retry. Returning to a previous page on purpose is respected.
+- Snapshot and full backup restores now wait for unsaved changes. The library reloads with the restored reading preferences before you can edit it again.
+- Full backups now check for missing or changed local books before replacing an archive or restoring a library. New ZIPs distinguish database snapshots from full backups.
+- HDZ exports report unreadable ink pages and protect existing archives if a write fails. Choose a new empty document for backups on Android.
+
+### Read and compare
+
+- Scroll through long PDFs with fewer live canvases. Switching between original pages and text keeps the open document available even with the idle cache disabled.
+- Ink edits and clears save in order. If a page's ink cannot be read, retry loading before editing it. Updates wait for unsaved changes, and Windows warns before closing after a failed save.
+- Keep your paragraph when switching reading profiles or scroll mode. Rapid style changes are saved in order, with recovery after a failed save. Touchpad gestures, pinch, and edge brightness controls avoid unintended page turns.
+- Offline text recognition checks alternative orientations, preserves line breaks in copied areas and continues past blank pages. Rescanning requires confirmation, and stale results cannot replace a newer correction.
+- Adaptive PDF reflow preserves merged cells in closed grids, aligned blank values, simple fractions and connected diagrams. It keeps intact text when recognition conflicts with damaged passages and improves reading order for vertical and mixed-direction text.
+- Open a second book, another section, notes or a local dictionary alongside the current page. A temporary sheet adapts to narrow screens. Use the reference arrows, pin a bookmark and follow detected bibliography entries. Zoom illustrations or preview footnotes without leaving the text.
+- Keep the reference panel's scroll position and PDF mode while navigating. Follow chapter links across books and retry a failed preview without losing the main reading position. Late footnote replies no longer replace a newer selection.
+- Compare a PDF with its reflowed text. Adaptive layout handles mixed pages, figures and tables. Review OCR output, correct lines and choose reading profiles, motion and gestures.
+- Match longer bilingual phrases, including numbers, punctuation and accented text. Dictionary history stays in order during rapid lookups. Repeated saves retain existing examples and definitions when no replacement is provided.
+- Read aloud follows the selected occurrence and highlights each spoken clause. Seeking while paused stays silent. Long Android chapters retain their listening position across queue boundaries.
+- Resume listening, use phrase translation and revisit vocabulary examples. Android includes a foreground read-aloud service for supported voices.
+
+### Recall and search
+
+- Revisit recent passages, highlights and notes. Search by phrase, keyword group, spelling variation or page range. Inspect matching chapters and control the spoiler boundary.
+- Compare distinct passages across digital text and recognized pages. Repeated quotes return to their occurrence in flowing text. Move through recall questions with answers hidden until opened.
+- Explore cited passages and recall exercises offline. Import optional word vectors with a matching SHA-256. Generative answers and automatic model downloads are unavailable.
+- Manage indexes, OCR, word vectors and the idle PDF cache in Settings. Back up your library before upgrading. Schema 10 adds optional indexes and model storage. Creating an index copies the entire book text. Removing it keeps books and reading positions.
+
+[Reader guide and limitations](docs/READER_v0.6.0.md) · [Backup guide](docs/OFFLINE_GUIDE.md)
+
 ## 0.5.0
 
 ### Find a book and make time to read

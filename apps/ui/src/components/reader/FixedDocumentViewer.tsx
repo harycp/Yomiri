@@ -28,7 +28,8 @@ type FixedLayoutMode = "single" | "double" | "scroll";
 type FixedZoomMode = "fit-width" | "fit-page" | "custom";
 
 interface FixedDocumentViewerProps {
-  motion?: "slide" | "curl" | "none";
+  motion?: import("../../lib/readerProfiles").Motion;
+  allowSwipe?:boolean;
   rtl?: boolean;
   bookId: string;
   format: string; // xps | oxps | ofd | pptx | ppt | djvu
@@ -237,6 +238,7 @@ function FixedPageSurface({
  */
 export function FixedDocumentViewer({
   motion,
+  allowSwipe=true,
   rtl,
   bookId,
   format,
@@ -328,7 +330,7 @@ export function FixedDocumentViewer({
       void getOcrPage(bookId, pIdx)
         .then((res) => {
           if (!cancelled) {
-            setOcrByPage((prev) => ({ ...prev, [pIdx]: res }));
+            setOcrByPage((prev) => prev[pIdx]!==undefined ? prev : { ...prev, [pIdx]: res });
           }
         })
         .catch(() => undefined);
@@ -361,7 +363,7 @@ export function FixedDocumentViewer({
   const pageSwipe = usePageSwipe({
     motion,
     rtl,
-    enabled: layout !== "scroll" && zoomMode !== "custom",
+    enabled: allowSwipe &&  layout !== "scroll" && zoomMode !== "custom",
     pageKey: bookId + ":" + currentPage + ":" + layout,
 
     canStep: (delta) =>
@@ -378,6 +380,7 @@ export function FixedDocumentViewer({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof Element && e.target.closest("[data-reference],dialog[open]")) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -448,12 +451,20 @@ export function FixedDocumentViewer({
   const currentNotes = metaByPage[currentPage]?.notes?.trim() ?? "";
 
   const handleRecognizeDjvuPage = useCallback(
-    async (pageIdx: number, engine: string | null, lang: string | null) => {
-      const res = await ocrBookPage(bookId, pageIdx, engine, lang);
-      setOcrByPage((prev) => ({ ...prev, [pageIdx]: res }));
+    async (pageIdx: number, engine: string | null, lang: string | null, options?: import("../../lib/ocrPreparation").ScanOptions) => {
+      options?.signal?.throwIfAborted();
+      const res = await ocrBookPage(bookId, pageIdx, engine, lang, options?.expected);
+      if (!options?.signal?.aborted && res.plainText.trim()) setOcrByPage((prev) => {
+        // Keep the visible spread and a few recent scans, not every page in the queue.
+        const next = {...prev, [pageIdx]: res};
+        for (const key of Object.keys(next).map(Number)) {
+          if (Math.abs(key-currentPage)>2 && key!==pageIdx) delete next[key];
+        }
+        return next;
+      });
       return res;
     },
-    [bookId],
+    [bookId, currentPage],
   );
 
   return (
@@ -539,7 +550,7 @@ export function FixedDocumentViewer({
 
         <div className="flex shrink-0 items-center gap-1">
           {isDjvu && (
-            <OcrPopoverControl
+            <OcrPopoverControl key={bookId}
               bookId={bookId}
               currentPage={currentPage}
               totalPages={totalPages}
@@ -549,6 +560,7 @@ export function FixedDocumentViewer({
               showBoxes={showOcrBoxes}
               onToggleBoxes={setShowOcrBoxes}
               onRecognizePage={handleRecognizeDjvuPage}
+              onCorrected={page => setOcrByPage(prev=>({...prev,[page.pageIndex]:page}))}
               onCacheCleared={() => setOcrByPage({})}
               onStatus={onStatus}
             />

@@ -1,3 +1,4 @@
+import { pdfSurface } from "./pdfRetention";
 import * as pdfjsLib from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { buildYomiriUrl, readBookRawBytes, saveBookCover } from "./tauri";
@@ -37,8 +38,13 @@ export async function loadPdfDocument(
     void streamTask.destroy().catch(() => undefined);
     const bytes = await readBookRawBytes(bookId);
     const dataTask = pdfjsLib.getDocument({ data: bytes, ...resources });
-    const doc = await dataTask.promise;
-    return { doc, task: dataTask };
+    try {
+      const doc = await dataTask.promise;
+      return { doc, task: dataTask };
+    } catch (error) {
+      await dataTask.destroy().catch(() => undefined);
+      throw error;
+    }
   }
 }
 
@@ -48,17 +54,23 @@ export async function renderPdfCoverDataUrl(
 ): Promise<string | null> {
   const page = await doc.getPage(1);
   const base = page.getViewport({ scale: 1 });
-  const scale = Math.min(1.2, 360 / Math.max(base.width, 1));
+  const size = pdfSurface(base.width, base.height, 1.2, 360 * 720);
+  if (!size) return null;
+  const scale = Math.min(1.2, 360 / base.width, 720 / base.height);
   const vp = page.getViewport({ scale });
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.floor(vp.width));
   canvas.height = Math.max(1, Math.floor(vp.height));
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return null;
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  await page.render({ canvasContext: ctx, viewport: vp, canvas }).promise;
-  return canvas.toDataURL("image/jpeg", 0.84);
+  try {
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: ctx, viewport: vp, canvas }).promise;
+    return canvas.toDataURL("image/jpeg", 0.84);
+  } finally {
+    canvas.width = canvas.height = 0;
+  }
 }
 
 /** Background cover extraction for PDFs imported without an embedded cover. */

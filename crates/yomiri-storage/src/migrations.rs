@@ -375,6 +375,14 @@ pub fn run_migrations(conn: &Connection) -> YomiriResult<()> {
             .and_then(|()| tx.commit())
             .map_err(crate::reading_activity::db)?;
     }
+    if !is_migration_applied(conn, 10)? {
+        let tx = conn
+            .unchecked_transaction()
+            .map_err(crate::reading_activity::db)?;
+        tx.execute_batch(include_str!("reader_v10.sql"))
+            .and_then(|()| tx.commit())
+            .map_err(crate::reading_activity::db)?;
+    }
     Ok(())
 }
 
@@ -635,8 +643,121 @@ fn discovery_migrates_an_existing_v8_library_atomically() {
       CREATE TABLE discovery_series(conflict TEXT);").unwrap();
     assert!(run_migrations(&db).is_err());
     assert!(!is_migration_applied(&db, 9).unwrap());
-    db.execute_batch("DROP TABLE discovery_series").unwrap();
+    db.execute_batch("DROP TABLE discovery_series; CREATE TABLE reader_model(conflict TEXT)")
+        .unwrap();
+    assert!(run_migrations(&db).is_err());
+    assert!(is_migration_applied(&db, 9).unwrap());
+    assert!(!is_migration_applied(&db, 10).unwrap());
+    assert!(db.prepare("SELECT * FROM reader_sections").is_err());
+    db.execute_batch("DROP TABLE reader_model").unwrap();
     run_migrations(&db).unwrap();
     run_migrations(&db).unwrap();
+    assert!(is_migration_applied(&db, 10).unwrap());
     assert_eq!(db.query_row("SELECT page FROM reading_state p JOIN notes n ON p.book_id=n.book_id JOIN shelf_books sb ON sb.book_id=n.book_id WHERE n.quote_text='text' AND sb.shelf_id='r'",[],|r|r.get::<_,i64>(0)).unwrap(),49);
 }
+
+#[test]
+fn upgrades_v9_on_disk_and_restores_v10_without_changing_reading_data() {
+    use crate::StorageEngine;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("library");
+    let vault = crate::LocalVault::open(&root).unwrap();
+    let db = Connection::open(vault.database_path()).unwrap();
+    migrate_through_v6(&db).unwrap();
+    for sql in [
+        include_str!("reading_v7.sql"),
+        include_str!("reading_v8.sql"),
+        include_str!("discovery_v9.sql"),
+    ] {
+        db.execute_batch(sql).unwrap();
+    }
+    let stamp = "2026-12-28T08:09:10Z";
+    db.execute_batch(r#"
+        INSERT INTO books(id,title,md5,format,added_at,updated_at) VALUES('a','Buku','one','pdf','2026-12-28T08:09:10Z','2026-12-28T08:09:10Z');
+        INSERT INTO reading_progress(book_id,chapter_index,page,percentage,xpath,snippet_text,updated_at)
+        VALUES('a',48,49,51.5,'/root/p[2]','Pesan','2026-12-28T08:09:10Z');
+        INSERT INTO notes(id,book_id,quote_text,range_json,created_at,updated_at,deleted_at)
+        VALUES ('n','a','Pesan','{"offset":49}','2026-12-28T08:09:10Z','2026-12-28T08:09:10Z',NULL),
+        ('old','a','Dihapus','{}','2026-12-28T08:09:10Z','2026-12-28T08:09:10Z','2026-12-28T08:09:10Z');
+        INSERT INTO bookmarks(id,book_id,label,xpath,created_at,updated_at)
+        VALUES('b','a','Tujuan','/root/p[2]','2026-12-28T08:09:10Z','2026-12-28T08:09:10Z');
+        INSERT INTO ocr_pages(book_id,page_index,engine,lang,plain_text,updated_at)
+        VALUES('a',48,'local','ind','Koreksi','2026-12-28T08:09:10Z');
+        INSERT INTO ocr_pages_fts(book_id,page_index,plain_text) VALUES('a',48,'Koreksi');
+    "#).unwrap();
+    assert!(is_migration_applied(&db, 9).unwrap() && !is_migration_applied(&db, 10).unwrap());
+    drop(db);
+    let verify = |store: &StorageEngine| {
+        let position = store.get_reading_progress("a").unwrap().unwrap();
+        assert_eq!(
+            (
+                position.page,
+                position.chapter_index,
+                position.xpath.as_deref()
+            ),
+            (49, 48, Some("/root/p[2]"))
+        );
+        assert_eq!(position.snippet_text.as_deref(), Some("Pesan"));
+        assert_eq!(
+            store.get_note("n").unwrap().unwrap().range_json,
+            r#"{"offset":49}"#
+        );
+        assert_eq!(
+            store.get_ocr_page("a", 48).unwrap().unwrap().plain_text,
+            "Koreksi"
+        );
+        let conn = store.lock_conn().unwrap();
+        assert!(is_migration_applied(&conn, 10).unwrap());
+        assert_eq!(
+            conn.query_row("SELECT deleted_at FROM notes WHERE id='old'", [], |r| {
+                r.get::<_, String>(0)
+            })
+            .unwrap(),
+            stamp
+        );
+        assert_eq!(
+            conn.query_row(
+                "SELECT updated_at FROM bookmarks WHERE id='b' AND xpath='/root/p[2]'",
+                [],
+                |r| r.get::<_, String>(0)
+            )
+            .unwrap(),
+            stamp
+        );
+        assert_eq!(
+            conn.query_row(
+                "SELECT count(*) FROM ocr_pages_fts WHERE ocr_pages_fts MATCH 'Koreksi'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
+        );
+        assert_eq!(
+            conn.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))
+                .unwrap(),
+            "ok"
+        );
+        assert!(
+            !conn
+                .prepare("PRAGMA foreign_key_check")
+                .unwrap()
+                .exists([])
+                .unwrap()
+        );
+    };
+    let store = StorageEngine::open_in_vault(&root).unwrap();
+    verify(&store);
+    store.index_sections("a", &[(48, "Pesan".into())]).unwrap();
+    let snapshot = store.create_snapshot(2).unwrap();
+    store.remove_reader_index("a").unwrap();
+    store.restore_snapshot(&snapshot.file_name).unwrap();
+    verify(&store);
+    assert_eq!(store.phrase_candidates("a", 48, 48, "Pesan").unwrap(), [48]);
+    drop(store);
+    verify(&StorageEngine::open_in_vault(&root).unwrap());
+}
+
+#[cfg(test)]
+#[path = "upgrade_fixture.rs"]
+mod upgrade_fixture;

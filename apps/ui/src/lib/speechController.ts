@@ -167,6 +167,7 @@ export class OfflineSpeechController {
     voiceUri: string | null;
     langHint: string;
     availableVoices?: FriendlyVoiceOption[];
+    onStarted?: () => void;
     onFinished: () => void;
     onError: (reason: string) => void;
   }): number {
@@ -193,6 +194,7 @@ export class OfflineSpeechController {
         text: clean,
         rate: params.rate,
         voiceId: resolvedNativeId || null,
+        onStarted: params.onStarted,
         onFinished: params.onFinished,
         onError: params.onError,
       });
@@ -203,8 +205,13 @@ export class OfflineSpeechController {
       token,
       text: clean,
       rate: params.rate,
-      voiceUri: params.voiceUri,
+      voiceUri:
+        params.availableVoices?.length &&
+        !params.availableVoices.some((v) => v.uri === params.voiceUri)
+          ? null
+          : params.voiceUri,
       langHint: params.langHint,
+      onStarted: params.onStarted,
       onFinished: params.onFinished,
       onError: params.onError,
     });
@@ -216,6 +223,11 @@ export class OfflineSpeechController {
     langHint: string,
     availableVoices: FriendlyVoiceOption[],
   ): string | null {
+    if (
+      availableVoices.length &&
+      !availableVoices.some((v) => v.uri === voiceUri)
+    )
+      voiceUri = null;
     if (voiceUri?.startsWith(NATIVE_PREFIX)) {
       return voiceUri.slice(NATIVE_PREFIX.length);
     }
@@ -228,6 +240,16 @@ export class OfflineSpeechController {
     if (nativeList.length === 0) return null;
 
     const hintPrefix = (langHint || "id").slice(0, 2).toLowerCase();
+    if (
+      !nativeList.some((v) => v.lang.toLowerCase().startsWith(hintPrefix)) &&
+      availableVoices.some(
+        (v) =>
+          v.source === "browser" &&
+          v.localService &&
+          v.lang.toLowerCase().startsWith(hintPrefix),
+      )
+    )
+      return null;
     const matched =
       nativeList.find((v) => v.lang.toLowerCase().startsWith(hintPrefix)) ??
       nativeList.find((v) => v.lang.toLowerCase().startsWith("id")) ??
@@ -240,9 +262,19 @@ export class OfflineSpeechController {
     text: string;
     rate: number;
     voiceId: string | null;
+    onStarted?: () => void;
     onFinished: () => void;
     onError: (reason: string) => void;
   }): Promise<void> {
+    const settle = (ok: boolean, message?: string) => {
+      if (this.sessionToken !== params.token) return;
+      this.sessionToken++;
+      this.clearTimers();
+      this.cleanupAudio();
+      if (ok) params.onFinished();
+      else params.onError(message ?? tr("Pembacaan suara terhenti."));
+    };
+    this.watchdogTimer = window.setTimeout(() => settle(false), 30000);
     try {
       const wavBytes = await synthesizeSystemSpeech(
         params.text,
@@ -255,34 +287,25 @@ export class OfflineSpeechController {
       safeBytes.set(wavBytes);
       const blob = new Blob([safeBytes.buffer], { type: "audio/wav" });
       const url = URL.createObjectURL(blob);
+      this.activeObjectUrl = url;
       const audio = new Audio(url);
-
-      const settle = (ok: boolean, errMsg?: string) => {
-        if (this.sessionToken !== params.token) return;
-        this.clearTimers();
-        this.cleanupAudio();
-        if (ok) params.onFinished();
-        else params.onError(errMsg ?? tr("Pembacaan suara terhenti."));
-      };
+      this.clearTimers();
+      const limit = Math.max(
+        30000,
+        15000 + (params.text.length * 200) / params.rate,
+      );
+      this.watchdogTimer = window.setTimeout(() => settle(false), limit);
 
       audio.onended = () => settle(true);
       audio.onerror = () =>
         settle(false, tr("Suara tidak dapat diputar pada kalimat ini."));
 
-      this.activeObjectUrl = url;
       this.activeAudio = audio;
 
       await audio.play();
-    } catch (err) {
-      if (this.sessionToken !== params.token) return;
-      this.cleanupAudio();
-      params.onError(
-        typeof err === "string"
-          ? err
-          : err instanceof Error
-            ? err.message
-            : tr("Gagal memulai pembacaan suara."),
-      );
+      if (this.sessionToken === params.token) params.onStarted?.();
+    } catch {
+      settle(false, tr("Gagal memulai pembacaan suara."));
     }
   }
 
@@ -292,6 +315,7 @@ export class OfflineSpeechController {
     rate: number;
     voiceUri: string | null;
     langHint: string;
+    onStarted?: () => void;
     onFinished: () => void;
     onError: (reason: string) => void;
   }): void {
@@ -304,11 +328,18 @@ export class OfflineSpeechController {
     // 40ms post-cancel flush prevents Chromium/WebView2 dropping the next speak() call
     this.flushTimer = window.setTimeout(() => {
       if (this.sessionToken !== params.token) return;
-      const utt = new SpeechSynthesisUtterance(params.text);
+      let utt: SpeechSynthesisUtterance;
+      let voices: SpeechSynthesisVoice[];
+      try {
+        utt = new SpeechSynthesisUtterance(params.text);
+        voices = synth.getVoices().filter((v) => v.localService);
+      } catch {
+        params.onError(tr("Gagal memulai pembacaan suara."));
+        return;
+      }
       utt.rate = Math.max(0.5, Math.min(2.5, params.rate));
       utt.lang = params.langHint || "id-ID";
 
-      const voices = synth.getVoices().filter((v) => v.localService);
       const matched = params.voiceUri
         ? voices.find((v) => v.voiceURI === params.voiceUri)
         : (voices.find(
@@ -331,15 +362,20 @@ export class OfflineSpeechController {
 
       const settle = (ok: boolean, errMsg?: string) => {
         if (this.sessionToken !== params.token) return;
+        this.sessionToken++;
         this.clearTimers();
+        utt.onend = null;
+        utt.onerror = null;
         this.activeUtterance = null;
         if (ok) params.onFinished();
         else params.onError(errMsg ?? tr("Pembacaan suara terhenti."));
       };
 
+      utt.onstart = () => {
+        if (this.sessionToken === params.token) params.onStarted?.();
+      };
       utt.onend = () => settle(true);
-      utt.onerror = (ev) => {
-        if (ev.error === "canceled" || ev.error === "interrupted") return;
+      utt.onerror = () => {
         settle(false, tr("Suara tidak dapat diputar pada kalimat ini."));
       };
 
@@ -353,11 +389,13 @@ export class OfflineSpeechController {
       this.watchdogTimer = window.setTimeout(() => {
         if (this.sessionToken !== params.token) return;
         try {
+          utt.onend = null;
+          utt.onerror = null;
           synth.cancel();
         } catch {
           /* ignore */
         }
-        settle(true);
+        settle(false);
       }, estMs);
 
       try {
@@ -372,8 +410,9 @@ export class OfflineSpeechController {
     this.sessionToken += 1;
     this.clearTimers();
     this.cleanupAudio();
+    const owned = this.activeUtterance;
     this.activeUtterance = null;
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+    if (owned && typeof window !== "undefined" && "speechSynthesis" in window) {
       try {
         window.speechSynthesis.cancel();
       } catch {

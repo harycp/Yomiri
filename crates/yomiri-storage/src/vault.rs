@@ -299,6 +299,58 @@ pub(crate) fn validate_safe_filename(name: &str) -> YomiriResult<()> {
     Ok(())
 }
 
+/// Publish only a complete, synced ZIP on the destination volume. A failed
+/// source read, encoder, flush, or rename leaves the previous export in place.
+pub(crate) fn publish_archive(
+    vault: &LocalVault,
+    dest: &Path,
+    write: impl FnOnce(&mut zip::ZipWriter<fs::File>) -> YomiriResult<()>,
+) -> YomiriResult<u64> {
+    let parent = dest
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    // Never include the output ZIP in its own input or replace a live book.
+    // Android's intermediate export lives in cache, outside those folders.
+    let parent_path = parent.canonicalize()?;
+    let root = vault.validate_child_path(vault.root())?;
+    if let Ok(relative) = parent_path.strip_prefix(&root) {
+        let managed = relative.iter().next().is_some_and(|dir| {
+            [
+                "books",
+                "dicts",
+                "covers",
+                "fonts",
+                "snapshots",
+                ".restore-active",
+            ]
+            .iter()
+            .any(|name| dir.to_string_lossy().eq_ignore_ascii_case(name))
+        });
+        let database = relative.as_os_str().is_empty()
+            && dest.file_name().is_some_and(|name| {
+                let name = name.to_string_lossy().to_ascii_lowercase();
+                name.starts_with("yomiri.db") || name.starts_with(".restore-")
+            });
+        if managed || database {
+            return Err(YomiriError::ValidationError(
+                "Pilih lokasi ekspor di luar folder data pustaka.".into(),
+            ));
+        }
+    }
+    let staged = tempfile::NamedTempFile::new_in(parent)?;
+    let mut zip = zip::ZipWriter::new(staged.reopen()?);
+    write(&mut zip)?;
+    let file = zip
+        .finish()
+        .map_err(|e| YomiriError::StorageError(e.to_string()))?;
+    file.sync_all()?;
+    let size = file.metadata()?.len();
+    drop(file);
+    staged.persist(dest).map_err(|e| e.error)?;
+    Ok(size)
+}
+
 /// Validate the entire index before importing a snapshot, backup or HDZ package.
 pub(crate) fn validate_archive_entries(
     archive: &mut zip::ZipArchive<fs::File>,
@@ -327,7 +379,7 @@ pub(crate) fn validate_archive_entries(
     Ok(())
 }
 
-fn sanitize_ext(ext: &str) -> String {
+pub(crate) fn sanitize_ext(ext: &str) -> String {
     let cleaned: String = ext
         .trim()
         .trim_start_matches('.')
@@ -339,5 +391,31 @@ fn sanitize_ext(ext: &str) -> String {
         "bin".to_string()
     } else {
         cleaned
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{ErrorKind, Write};
+
+    #[test]
+    fn failed_zip_writes_leave_no_partial_archive() {
+        let dir = tempfile::tempdir().unwrap();
+        let separate = tempfile::tempdir().unwrap();
+        let vault = LocalVault::open(separate.path()).unwrap();
+        let dest = dir.path().join("export.hdz");
+        fs::write(&dest, b"last good copy").unwrap();
+        for kind in [ErrorKind::StorageFull, ErrorKind::WriteZero] {
+            let result = publish_archive(&vault, &dest, |zip| {
+                zip.start_file("book/test.txt", zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                zip.write_all(b"partial book")?;
+                Err(std::io::Error::from(kind).into())
+            });
+            assert!(result.is_err());
+            assert_eq!(fs::read(&dest).unwrap(), b"last good copy");
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        }
     }
 }

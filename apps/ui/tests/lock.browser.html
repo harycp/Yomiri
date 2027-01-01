@@ -1,0 +1,141 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Yomiri startup access</title>
+<div id="root"></div>
+<pre id="result"></pre>
+<script type="module">
+  import React from "react";
+  import { createRoot } from "react-dom/client";
+  import { App } from "../src/App";
+  import { useYomiriStore } from "../src/store/useYomiriStore";
+
+  const output = document.querySelector("#result");
+  const host = document.querySelector("#root");
+  const root = createRoot(host);
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const check = (ok, reason) => {
+    if (!ok) throw Error(reason);
+  };
+  async function until(condition) {
+    for (let i = 0; i < 100; i++) {
+      if (condition()) return;
+      await sleep(30);
+    }
+    throw Error(String(condition));
+  }
+
+  async function verify() {
+    const locked = {
+      enabled: true,
+      has_secret: true,
+      lock_on_startup: true,
+      mode: "password",
+      idle_timeout_minutes: 0,
+    };
+    const disabled = { ...locked, enabled: false, has_secret: false };
+    const stale = Promise.withResolvers();
+    let attempt = 0,
+      checks = 0,
+      reads = 0;
+    const unexpected = [];
+    const ipc = {
+      async invoke(cmd) {
+        if (cmd === "get_app_lock_status") {
+          switch (++attempt) {
+            case 1:
+              return stale.promise;
+            case 2:
+              throw Error("provider unavailable");
+            case 3:
+              return { ...locked, has_secret: false };
+            case 4:
+              return {};
+            case 5:
+              return locked;
+            case 6:
+              delete window.__TAURI_INTERNALS__;
+              return disabled;
+            case 7:
+              delete window.__TAURI_INTERNALS__;
+              return { ...locked, lock_on_startup: false };
+          }
+        }
+        if (cmd === "verify_app_lock_secret") {
+          if (++checks === 1) throw Error("keyring unavailable");
+          if (checks === 2) return false;
+          delete window.__TAURI_INTERNALS__;
+          return true;
+        }
+        unexpected.push(cmd);
+        throw Error(cmd);
+      },
+    };
+    useYomiriStore.setState({
+      bootstrap: async () => {
+        reads++;
+      },
+    });
+    const mount = (key) => {
+      window.__TAURI_INTERNALS__ = ipc;
+      root.render(React.createElement(App, { key }));
+    };
+    function sealed() {
+      check(
+        !reads && !unexpected.length,
+        "library accessed before unlock " + unexpected.join(","),
+      );
+      check(
+        !host.querySelector(
+          ".hr-safe-x.relative, dialog, [data-yomiri-app-css]",
+        ),
+        "library mounted",
+      );
+    }
+    mount(1);
+    await until(() => attempt === 1);
+    await sleep(5300);
+    sealed();
+    check(host.querySelector("[role=status]"), "checking after splash timeout");
+    await untilTimeout();
+    async function untilTimeout() {
+      await sleep(4800);
+      await until(() => host.querySelector("[role=alert]"));
+    }
+    for (let i = 2; i <= 5; i++) {
+      sealed();
+      host.querySelector("button").click();
+      await until(() => attempt === i);
+      if (i < 5) await until(() => host.querySelector("[role=alert]"));
+    }
+    await until(() => host.querySelector("input"));
+    stale.resolve(disabled);
+    await sleep(100);
+    sealed();
+    for (let i = 1; i <= 3; i++) {
+      const input = host.querySelector("input");
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      ).set.call(input, "synthetic");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await sleep(40);
+      input.form.requestSubmit();
+      await until(() => checks === i);
+      await sleep(60);
+      if (i < 3) sealed();
+    }
+    await until(() => reads === 1);
+    for (const key of [2, 3]) {
+      mount(key);
+      await until(() => reads === key);
+    }
+    check(!unexpected.length, "unexpected IPC");
+    root.unmount();
+    output.dataset.status = "passed";
+  }
+  verify().catch((error) => {
+    output.dataset.status = "failed";
+    output.textContent = String(error.stack ?? error);
+    console.error(output.textContent);
+  });
+</script>

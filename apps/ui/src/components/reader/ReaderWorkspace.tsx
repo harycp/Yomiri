@@ -1,3 +1,14 @@
+import {Columns2, ArrowRight as HistoryForward} from "lucide-react";
+import {emptyTrail,localIllustration,travel,visit} from "../../lib/readerReferences";
+import {Illustration,ReferencePanel} from "./ReferencePanel";
+import { readBoundary, type StudyView } from "../../lib/readerStudy";
+import { androidAudio,NativeSpeech } from "../../lib/nativeSpeech";
+import { languageOf } from "../../lib/readerLanguage";
+import { readerAudio,readerState } from "../../lib/tauri";
+import { planSpeech,skipSpeech,resumeSpeech,pauseAfter,duration,speechBatch,speechExcerpt,speechRate } from "../../lib/readAloudEngine";
+import { locateExample } from "../../lib/highlightEngine";
+import {mergeStyle,patchForFormat,effectiveTypography,spreadEnabled,isNight,pageMotion,tapAction,type TapAction} from "../../lib/readerProfiles";
+import {useReaderEnvironment,useReaderGestures} from "../../lib/useReaderGestures";
 import { UndoNote } from "../reader/UndoNote";
 import { usePageSwipe } from "../../lib/usePageSwipe";
 import { appLocale, tr } from "../../lib/i18n";
@@ -13,6 +24,8 @@ import {
   useState,
 } from "react";
 import {
+  Maximize2,
+  Minimize2,
   AlignLeft,
   ArrowLeft,
   Bookmark as BookmarkIcon,
@@ -56,7 +69,7 @@ import {
 import {
   analyzePdfDocumentProfile,
   selectPdfText,
-  reflowPdfPage,
+  readPdfLayout,
 } from "../../lib/pdfReflowEngine";
 import {
   type NoteBadgePin,
@@ -71,13 +84,12 @@ import {
   animateContainerScroll,
   applyAntiDriftSearchHighlight,
   buildLocationCfi,
-  calculateByteWeightedProgress,
   clearAntiDriftSearchHighlight,
   findFirstVisibleBlock,
   resolveInternalLink,
   resolveXPath,
   resumePageIndex,
-  resumeRange,
+  resumeRange,getXPathForNode,
   splitHrefFragment,
 } from "../../lib/readerEngine";
 import {
@@ -107,7 +119,6 @@ import {
   buildYomiriUrl,
   createBookmark,
   bookmarkFeedback,
-  deleteBookStyleOverride,
   deleteBookmark,
   deleteNote,
   deleteTextRule,
@@ -121,34 +132,36 @@ import {
   listTextRules,
   ocrPdfPageBytes,
   pickAndImportFont,
-  saveBookStyleOverride,
-  searchInBook,
   upsertNote,
   upsertTextRule,
 } from "../../lib/tauri";
 import {
   type OpenBookTab,
+  bookStyleWrites,
   readingProgress,
   useYomiriStore,
 } from "../../store/useYomiriStore";
 import { type QuoteCardData, QuoteCardModal } from "../library/QuoteCardModal";
 import { ComicViewer } from "./ComicViewer";
-import { DictionaryPopover } from "./DictionaryPopover";
 import { FixedDocumentViewer } from "./FixedDocumentViewer";
 import { FootnotePopover } from "./FootnotePopover";
-import { NoteEditorDrawer } from "./NoteEditorDrawer";
+import { DictionaryPopover } from "./DictionaryPopover";
+import { ReadAloudBar } from "./ReadAloudBar";
+import { useReadingProgress, type TextPosition } from "./useReadingProgress";
 import { PaperTurnOverlay, type PaperTurnSnapshot } from "./PaperTurnOverlay";
 import type { PdfSelectionPayload } from "./PdfCanvasViewer";
-import { ReadAloudBar } from "./ReadAloudBar";
 import { ReadingRulerOverlay } from "./ReadingRulerOverlay";
-import { RsvpOverlay } from "./RsvpOverlay";
 import {
   SelectionPopover,
   type SelectionPopoverAnchor,
 } from "./SelectionPopover";
 import { TocTree, collectSectionTocNodes, filterTocTree } from "./TocTree";
-import { TypographyInspector } from "./TypographyInspector";
 
+const ReaderStudy = lazy(() => import("./ReaderStudy").then(m => ({ default: m.ReaderStudy })));
+const PdfCorrection = lazy(() => import("./PdfCorrection").then(m => ({ default: m.PdfCorrection })));
+const RsvpOverlay = lazy(() => import("./RsvpOverlay").then(m => ({ default: m.RsvpOverlay })));
+const TypographyInspector = lazy(() => import("./TypographyInspector").then(m => ({ default: m.TypographyInspector })));
+const NoteEditorDrawer = lazy(() => import("./NoteEditorDrawer").then(m => ({ default: m.NoteEditorDrawer })));
 const PdfCanvasViewer = lazy(() =>
   import("./PdfCanvasViewer").then(m => ({ default: m.PdfCanvasViewer })),
 );
@@ -170,6 +183,7 @@ interface ActiveSelectionState {
   mode: "reflowable" | "pdf";
   anchor: SelectionPopoverAnchor;
   textAnchor?: TextAnchor;
+  canCorrect?: boolean;
   pdfRange?: PdfHighlightRange;
   pageIndex?: number;
 }
@@ -234,9 +248,12 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
   const { session, currentSection, bookId, pendingJump } = tab;
   const isMobile = useIsMobile();
   const [tocOpen, setTocOpen] = useState(() =>
-    typeof window !== "undefined" ? window.innerWidth >= 768 : true,
+    !isMobile,
   );
   const [mobileChromeVisible, setMobileChromeVisible] = useState(true);
+  useEffect(()=>{
+    if(isMobile)setTocOpen(false);
+  },[isMobile]);
   const [paperTurn, setPaperTurn] = useState<PaperTurnSnapshot | null>(null);
   const paginatedHostRef = useRef<HTMLDivElement | null>(null);
   const paperTurnIdRef = useRef(0);
@@ -251,7 +268,7 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
   const [sectionError, setSectionError] = useState<string | null>(null);
   const [pdfPageCount, setPdfPageCount] = useState<number | null>(null);
   const [pdfOutline, setPdfOutline] = useState<TocNode[] | null>(null);
-  const [pdfViewMode, setPdfViewMode] = useState<"fixed" | "reflow">(
+  const [pdfViewMode, setPdfViewMode] = useState<"fixed" | "reflow" | "adaptive">(
     () => session.book.format.toLowerCase() === "pdf" && session.progress?.cfi && !pendingJump ? "reflow" : "fixed",
   );
   const [rsvpPlaying, setRsvpPlaying] = useState(false);
@@ -270,9 +287,12 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
 
   // In-book search state
   const [searchInput, setSearchInput] = useState("");
-  const [searchResults, setSearchResults] = useState<BookSearchMatch[]>([]);
-  const [searching, setSearching] = useState(false);
-  const [activeSearchQuery, setActiveSearchQuery] = useState("");
+  type StudyStart = { view: StudyView; boundary?: ReturnType<typeof readBoundary>; chapter?: number };
+  const [studyStart, resetStudy] = useState<StudyStart & { revision: number }>({view:"search",revision:0});
+  const setStudyStart = useCallback((start: StudyStart) => {
+    resetStudy(previous => ({...start,revision:previous.revision+1}));
+  }, []);
+  const activeSearchRef = useRef<(PendingSearchTarget & {section:number}) | null>(null);
 
   // Phase 2: Annotations, Bookmarks, Per-Book Styles, Text Rules, Footnotes & Aids
   const [bookNotes, setBookNotes] = useState<Note[]>([]);
@@ -288,14 +308,26 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
   const [quoteCard, setQuoteCard] = useState<QuoteCardData | null>(null);
   const [dictLookup, setDictLookup] = useState<{
     word: string;
+    chapter: number;
     sentence?: string;
+    anchor?:TextAnchor;
+    paragraph?:string;
     rect: { left: number; top: number; bottom: number; width: number };
   } | null>(null);
 
-  // Phase 5: Offline Read Aloud (Zero-DOM CSS.highlights + Sleep Timer)
+  // Local speech, immutable highlight ranges and sleep deadline
+  const native=useRef(new NativeSpeech());
+  const speechGeneration=useRef(0);
+  const speechTime=useRef<number[]>([]);
+  const speechDelay=useRef<number|undefined>(undefined);
+  const startSpeechRef=useRef<(index:number)=>void>(()=>{});
   const speechCtrlRef = useRef<OfflineSpeechController | null>(null);
   const readAloudSegmentsRef = useRef<ReadAloudSegment[]>([]);
-  const readAloudPendingContinueRef = useRef(false);
+  const readAloudPendingContinueRef = useRef<number|null>(null);
+  const expireSleep=useRef(()=>{});
+  const speechSource=useRef<ReadAloudSegment[]>([]);
+  const pendingSelection=useRef<{page:number;text:string}|null>(null);
+  const speechCursor=useRef(0);
   const readAloudEmptySkipsRef = useRef(0);
   const sleepDeadlineRef = useRef<number | null>(null);
   const sleepModeRef = useRef<SleepTimerMode>("off");
@@ -320,7 +352,26 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
     null,
   );
   const [noteBadges, setNoteBadges] = useState<NoteBadgePin[]>([]);
-  const [returnBanner, setReturnBanner] = useState<ReturnSnapshot | null>(null);
+  const [trail, setTrail] = useState(emptyTrail<ReturnSnapshot>);
+  const returnBanner = trail.past[0] ?? null;
+  const previousStop = trail.past.at(-1);
+  const linkRevision = useRef(0);
+  const [references,setReferences] = useState(false);
+  const [referenceSheet,setReferenceSheet] = useState(()=>window.matchMedia("(max-width: 959px)").matches);
+  useEffect(()=>{
+    if(!references)return;
+    const media=window.matchMedia("(max-width: 959px)");
+    const sync=()=>setReferenceSheet(media.matches);
+    sync();
+    media.addEventListener("change",sync);
+    return ()=>media.removeEventListener("change",sync);
+  },[references]);
+  const [illustration,setIllustration] = useState<string|null>(null);
+  const referenceButton = useRef<HTMLButtonElement>(null);
+  const closeReferences = useCallback(()=>{
+    setReferences(false);
+    referenceButton.current?.focus({preventScroll:true});
+  },[]);
   const [history, setHistory] = useState<ReadingProgress[]>([]);
   const [resumeNotice, setResumeNotice] = useState(() => pendingJump ? null : session.progress);
   const excerptRef = useRef<string | null>(null);
@@ -378,20 +429,47 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
   const [positionedSection, setPositionedSection] =
     useState<SectionPayload | null>(null);
   const resumePageRef = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    // A slow cross-chapter lookup cannot reopen a dismissed note or move
+    // another tab after the reader has continued elsewhere.
+    return () => { linkRevision.current++; };
+  }, [bookId, currentSection, currentPage, suspended, references, sectionPayload, illustration]);
   const cancelAnimRef = useRef<(() => void) | null>(null);
-  const lastWheelTurnRef = useRef<number>(0);
 
   // Pending post-load navigation goals
   const pendingPageGoalRef = useRef<"start" | "end" | null>("start");
   const pendingAnchorRef = useRef<string | null>(null);
   const pendingSearchRef = useRef<PendingSearchTarget | null>(null);
+  const pendingExample=useRef<TextAnchor|null>(null);
   const pendingRestoreXPathRef = useRef<string | null>(null);
   const pendingHighlightNoteIdRef = useRef<string | null>(null);
   const restoredBookRef = useRef<string | null>(null);
 
   const format = session.book.format.toLowerCase();
   const isPdf = format === "pdf";
-  const isPdfReflow = isPdf && pdfViewMode === "reflow";
+  // Keep one lease for the open reader, including the handoff between the
+  // canvas and reflow views when idle retention is disabled.
+  useEffect(() => {
+    if (!isPdf) return;
+    let disposed = false;
+    let release: (() => void) | undefined;
+    void import("../../lib/pdfDocumentCache").then(async ({ acquirePdfDocument }) => {
+      if (disposed) return;
+      const lease = await acquirePdfDocument(bookId, protocolOrigin);
+      if (disposed) lease.release();
+      else release = lease.release;
+    }).catch(() => {
+      // The active view reports document errors and handles retries.
+    });
+    return () => {
+      disposed = true;
+      release?.();
+    };
+  }, [bookId, isPdf, protocolOrigin]);
+  const isPdfReflow = isPdf && pdfViewMode !== "fixed";
+  const adaptive = isPdf && pdfViewMode === "adaptive";
+  const [correction, setCorrection] = useState<string | null>(null);
+  const [adaptiveWarning, setAdaptiveWarning] = useState(false);
   const isComic =
     format === "cbz" ||
     format === "cbr" ||
@@ -410,32 +488,33 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
 
   useEffect(() => {
     setPdfSource(null);
+    setCorrection(null);
     attemptedScans.current.clear();
   }, [bookId]);
 
-  // Merge effective typography: global + per-book sparse override when enabled
-  const typography: ReaderTypography = useMemo(() => {
-    if (bookStyleOverride?.enabled && bookStyleOverride.style_patch) {
-      return {
-        ...globalTypography,
-        ...bookStyleOverride.style_patch,
-        text_color: {
-          ...globalTypography.text_color,
-          ...(bookStyleOverride.style_patch.text_color ?? {}),
-        },
-      };
-    }
-    return globalTypography;
-  }, [globalTypography, bookStyleOverride]);
+  // Resolve global defaults, then the format profile and the enabled book override.
+  const typography = useMemo(()=>effectiveTypography(globalTypography,format,
+    bookStyleOverride?.enabled?bookStyleOverride.style_patch:undefined),
+    [globalTypography,format,bookStyleOverride]);
+  const options = typography.reader_options ?? {};
+  const audioOptions=globalTypography.reader_options?.audio;
+  const soundPrefs=useRef(audioOptions);
+  soundPrefs.current=audioOptions;
+  const setSoundPrefs=(patch:NonNullable<typeof audioOptions>)=>{
+     const opts=useYomiriStore.getState().settings.typography.reader_options;
+     soundPrefs.current={...opts?.audio,...patch};
+     updateTypography({reader_options:{...opts,audio:soundPrefs.current}});
+  };
+  const {hour,reduced} = useReaderEnvironment(options);
+  const night = options.schedule && isNight(hour,options.nightStart,options.nightEnd);
+  const measure = Math.max(520,Math.min(1160,Number(options.measure)||860));
 
   const isVerticalMode = typography.direction === "verticalrl";
   const isPaginated =
     isReflowable && typography.view_mode !== "scroll" && !isVerticalMode;
-  const isDouble =
-    !isMobile &&
-    isPaginated &&
-    typography.view_mode === "double" &&
-    stageSize.width >= 700;
+  const isDouble = isPaginated && spreadEnabled(
+    typography.view_mode, options.autoSpread, isMobile, stageSize.width, stageSize.height,
+  );
   const isRtl = typography.direction === "rtl";
 
   const totalUnits = Math.max(
@@ -443,8 +522,20 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
     1,
   );
 
+  const withinSection = isPaginated && totalUnits === 1;
+  const sliderTotal = withinSection ? Math.max(totalPages, 1) : totalUnits;
+  const sliderValue = Math.min(sliderTotal, (withinSection ? currentPage : currentSection) + 1);
+
+  const sliderText = withinSection || isPdf || isComic || isFixedDoc
+    ? tr("Halaman {0} dari {1}", sliderValue, sliderTotal)
+    : tr("Bagian {0} dari {1}", sliderValue, sliderTotal);
+
   // Resolve reader canvas background & foreground colors (Custom Hex > Preset > Workspace Theme)
   const effectivePaperColors = useMemo(() => {
+    if(night){
+      const paper=findPaperPreset("charcoal");
+      if(paper)return {bg:paper.bg,fg:paper.fg};
+    }
     if (typography.custom_bg_hex || typography.custom_fg_hex) {
       return {
         bg: typography.custom_bg_hex || "var(--hr-bg)",
@@ -459,10 +550,10 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
   }, [
     typography.custom_bg_hex,
     typography.custom_fg_hex,
-    typography.preset_theme,
+    typography.preset_theme,night,
   ]);
 
-  const pageTurnMode = typography.page_turn_mode ?? "curl";
+  const pageTurnMode = pageMotion(typography.page_turn_mode,reduced,options);
   const pageTurnSoundEnabled = typography.page_turn_sound ?? true;
   const pageTurnSoundVolume = typography.page_turn_sound_volume ?? 0.55;
 
@@ -631,79 +722,106 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
     ],
   );
 
-  // Patch typography (writes to Per-Book Override when enabled, else Global Settings)
-  const handlePatchTypography = useCallback(
-    (patch: Partial<ReaderTypography>) => {
-      if (bookStyleOverride?.enabled) {
-        const nextOverride: BookStyleOverride = {
-          ...bookStyleOverride,
-          style_patch: {
-            ...(bookStyleOverride.style_patch ?? {}),
-            ...patch,
-          },
-          updated_at: new Date().toISOString(),
-        };
-        setBookStyleOverride(nextOverride);
-        void saveBookStyleOverride(nextOverride);
-      } else {
-        updateTypography(patch);
+  // Rapid slider events can arrive before React has rendered the previous edit.
+  const [styleReady, setStyleReady] = useState(false);
+  const [retryStyle, setRetryStyle] = useState(0);
+  const activeStyle = useRef<BookStyleOverride | null>(null);
+  const editBookStyle = useCallback((change: Partial<BookStyleOverride> | null, keepMode = false) => {
+    if (!styleReady) {
+      setStatusMessage(tr("Pengaturan buku belum dapat dimuat."));
+      return Promise.resolve(false);
+    }
+    const previous = activeStyle.current;
+    const next: BookStyleOverride | null = keepMode ? {
+      book_id:bookId, enabled:false, custom_css:"",style_patch:{pdf_adaptive:true},updated_at:new Date().toISOString(),
+    } : change && {
+      enabled: previous?.enabled ?? false,
+      custom_css: previous?.custom_css ?? "",
+      ...change,
+      book_id: bookId,
+      style_patch: mergeStyle(previous?.style_patch ?? {}, change.style_patch ?? {}),
+      updated_at: new Date().toISOString(),
+    };
+    activeStyle.current = next;
+    setBookStyleOverride(next);
+    return bookStyleWrites.write(bookId, previous, next, saved => {
+      if (activeStyle.current !== next) return;
+      activeStyle.current = saved;
+      setBookStyleOverride(saved);
+      setStatusMessage(tr("Pilihan tampilan belum tersimpan."));
+    });
+  }, [bookId,styleReady,setStatusMessage]);
+
+  const handlePatchTypography = useCallback((patch: Partial<ReaderTypography>) => {
+    if (!styleReady) return;
+    if (activeStyle.current?.enabled) {
+      void editBookStyle({style_patch:patch});
+    } else {
+      const current=useYomiriStore.getState().settings.typography;
+      void updateTypography(patchForFormat(current, format, patch));
+    }
+  }, [editBookStyle, styleReady, updateTypography, format]);
+
+  const applyBookProfile = (style: Partial<ReaderTypography>) =>
+    editBookStyle({enabled:true,style_patch:style});
+  const handleTogglePerBookOverride = (enabled:boolean) => {
+    void editBookStyle({enabled});
+  };
+  const handleUpdateBookCustomCss = (css:string) => {
+    void editBookStyle({custom_css:css});
+  };
+  const handleResetBookOverride = async () => {
+    const keepMode = activeStyle.current?.style_patch.pdf_adaptive === true;
+    if (await editBookStyle(null,keepMode)) setStatusMessage(tr("Gaya khusus buku direset."));
+  };
+
+  const chosenPdfMode = useRef(false);
+  const switchPdfMode = (mode: "fixed" | "reflow" | "adaptive") => {
+    chosenPdfMode.current = true;
+    setPdfSource(null);
+    setPdfViewMode(mode);
+    setFootnote(null);
+    setSelectionState(null);
+    if (!styleReady || mode === "fixed" ||
+        Boolean(bookStyleOverride?.style_patch?.pdf_adaptive) === (mode === "adaptive")) return;
+    void editBookStyle({style_patch:{pdf_adaptive:mode==="adaptive"}});
+  };
+
+  useEffect(()=>{
+    let alive=true;
+    void bookStyleWrites.flush(bookId).then(()=>getBookStyleOverride(bookId)).then(override=>{
+      if(!alive)return;
+      activeStyle.current=override;
+      setBookStyleOverride(override);
+      if (!chosenPdfMode.current && override?.style_patch?.pdf_adaptive) {
+        setPdfViewMode(current=>current==="reflow"?"adaptive":current);
       }
-    },
-    [bookStyleOverride, updateTypography],
-  );
+      setStyleReady(true);
+    }).catch(()=>{
+      if(alive)setStatusMessage(tr("Pengaturan buku belum dapat dimuat."));
+    });
+    return ()=>{alive=false;};
+  },[bookId,setStatusMessage,retryStyle]);
 
-  const handleTogglePerBookOverride = useCallback(
-    (enabled: boolean) => {
-      const next: BookStyleOverride = {
-        book_id: bookId,
-        enabled,
-        style_patch: bookStyleOverride?.style_patch ?? {},
-        custom_css: bookStyleOverride?.custom_css ?? "",
-        updated_at: new Date().toISOString(),
-      };
-      setBookStyleOverride(next);
-      void saveBookStyleOverride(next);
-    },
-    [bookId, bookStyleOverride],
-  );
-
-  const handleUpdateBookCustomCss = useCallback(
-    (css: string) => {
-      const next: BookStyleOverride = {
-        book_id: bookId,
-        enabled: bookStyleOverride?.enabled ?? false,
-        style_patch: bookStyleOverride?.style_patch ?? {},
-        custom_css: css,
-        updated_at: new Date().toISOString(),
-      };
-      setBookStyleOverride(next);
-      void saveBookStyleOverride(next);
-    },
-    [bookId, bookStyleOverride],
-  );
-
-  const handleResetBookOverride = useCallback(() => {
-    setBookStyleOverride(null);
-    void deleteBookStyleOverride(bookId);
-    setStatusMessage(tr("Gaya khusus buku direset ke pengaturan global."));
-  }, [bookId, setStatusMessage]);
-
-  const reloadBookData = useCallback(async () => {
-    const [notes, bookmarks, overrideCfg, rules] = await Promise.all([
+  const reloadBookData = useCallback(async (signal: AbortSignal) => {
+    const [notes, bookmarks, rules] = await Promise.all([
       listNotes({ book_id: bookId, sort_by: "progress_asc" }),
       listBookmarks(bookId),
-      getBookStyleOverride(bookId),
       listTextRules(bookId),
     ]);
+    if (signal.aborted) return;
     setBookNotes(notes);
     setBookBookmarks(bookmarks);
-    setBookStyleOverride(overrideCfg);
     setTextRules(rules);
   }, [bookId]);
 
   useEffect(() => {
-    void reloadBookData();
-  }, [reloadBookData]);
+    const controller = new AbortController();
+    void reloadBookData(controller.signal).catch(() => {
+      if (!controller.signal.aborted) setStatusMessage(tr("Pengaturan buku belum dapat dimuat."));
+    });
+    return () => controller.abort();
+  }, [reloadBookData, setStatusMessage]);
 
   // Track only the foreground reader and flush before leaving this book.
   useEffect(() => {
@@ -732,7 +850,7 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
     const availH = Math.max(1, stageSize.height - padY * 2);
 
     if (isDouble) {
-      const doubleCanvas = Math.min(stageSize.width, 1360);
+      const doubleCanvas = Math.min(stageSize.width, measure * 2, 1360);
       const padX = Math.min(
         Math.max(16, typography.margin_horizontal_px),
         Math.floor(doubleCanvas * 0.16),
@@ -754,7 +872,7 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
       };
     }
 
-    const singleCanvas = Math.min(stageSize.width, 860);
+    const singleCanvas = Math.min(stageSize.width, measure);
     const padX = compact
       ? Math.min(Math.max(18, typography.margin_horizontal_px), 28)
       : Math.min(
@@ -780,7 +898,7 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
     stageSize.height,
     typography.margin_horizontal_px,
     typography.margin_vertical_px,
-    typography.page_gap_px,
+    typography.page_gap_px,measure,
   ]);
   pageMetricsRef.current = {
     colWidth: pageMetrics.colWidth,
@@ -796,8 +914,8 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
     setPdfOutline(null);
     setPdfPageCount(null);
     setSearchInput("");
-    setSearchResults([]);
-    setActiveSearchQuery("");
+    setStudyStart({view:'search'});
+    activeSearchRef.current=null;
     setSelectionState(null);
     setOverlapPicker(null);
     setBookmarkFilter("");
@@ -806,7 +924,9 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
     setZenParagraphIndex(0);
     setFootnote(null);
     setEditingNote(null);
-    setReturnBanner(null);
+    setTrail(emptyTrail());
+    setReferences(false);
+    setIllustration(null);
     setAutoScrollActive(false);
     setRsvpState(null);
     clearAntiDriftSearchHighlight();
@@ -851,12 +971,12 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
   }, [isReflowable, tocOpen, inspectorOpen, editingNote]);
 
   const scrollToPageIndex = useCallback(
-    (pageIdx: number, animated: boolean) => {
+    (pageIdx: number, animated: boolean, pageCount = totalPages) => {
       const scroller = scrollerRef.current;
       if (!scroller || !isPaginated) return;
       const clamped = Math.max(
         0,
-        Math.min(pageIdx, Math.max(totalPages - 1, 0)),
+        Math.min(pageIdx, Math.max(pageCount - 1, 0)),
       );
       const fromPage = currentPage;
       const fromScrollLeft = scroller.scrollLeft;
@@ -891,7 +1011,15 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
         setPaperTurn(null);
       }
 
-      if (animated && pageTurnMode !== "none") {
+      if (animated && clamped!==fromPage && (pageTurnMode==="fade"||pageTurnMode==="push")) {
+        const frames=pageTurnMode==="fade"?[{opacity:0},{opacity:1}]:
+          [{transform:"translateX("+(clamped>fromPage?1:-1)*18+"%)"},{transform:"translateX(0)"}];
+        scroller.scrollLeft=targetLeft;
+        scroller.scrollTop=0;
+        const animation=scroller.animate(frames,{duration:190,easing:"ease-out"});
+        cancelAnimRef.current=()=>animation.cancel();
+        if(pageTurnSoundEnabled)paperSound.playTurn({direction:clamped>fromPage?"forward":"backward",volume:pageTurnSoundVolume,intensity:.6});
+      } else if (animated && pageTurnMode !== "none") {
         if (clamped !== fromPage && pageTurnSoundEnabled) {
           paperSound.playTurn({
             direction: clamped > fromPage ? "forward" : "backward",
@@ -934,7 +1062,7 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
 
   // Jump viewport directly to a DOM element or Range (works in scroll, single, and double)
   const revealDomTarget = useCallback(
-    (target: Element | Range, animated = false) => {
+    (target: Element | Range, animated = false, pageCount?: number) => {
       const scroller = scrollerRef.current;
       if (!scroller) return;
       const rect = target.getBoundingClientRect();
@@ -949,7 +1077,7 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
           0,
           Math.floor(Math.max(0, offsetFromStart + 2) / pageMetrics.stride),
         );
-        scrollToPageIndex(pageIdx, animated);
+        scrollToPageIndex(pageIdx, animated, pageCount);
       } else {
         const nextTop = Math.max(
           0,
@@ -979,24 +1107,21 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
     return root.querySelector(`a[name="${CSS.escape(fragment)}"]`);
   }, []);
 
-  const captureReturnPoint = useCallback(
-    (label: string) => {
-      if (peek.current) return;
-      void readingProgress.flush(bookId);
-      const scroller = scrollerRef.current;
-      const prose = proseRef.current;
-      const visible = scroller && prose ? findFirstVisibleBlock(scroller, prose, typography.view_mode) : null;
-      setReturnBanner((previous) => previous ?? ({
-        xpath: visible?.xpath,
-        snippet: visible?.snippet,
-        sectionIndex: currentSection,
-        page: currentPage,
-        scrollTop: scrollerRef.current?.scrollTop ?? 0,
-        label,
-      }));
-    },
-    [bookId, currentPage, currentSection, typography.view_mode],
-  );
+  const snapshot = useCallback((label: string): ReturnSnapshot => {
+    const scroller = scrollerRef.current;
+    const prose = proseRef.current;
+    const visible = scroller && prose ? findFirstVisibleBlock(scroller, prose, typography.view_mode) : null;
+    return {
+      xpath: visible?.xpath, snippet: visible?.snippet, sectionIndex: currentSection,
+      page: currentPage, scrollTop: scroller?.scrollTop ?? 0, label,
+    };
+  },[currentPage, currentSection, typography.view_mode]);
+
+  const captureReturnPoint = useCallback((label:string)=>{
+    if(!peek.current) void readingProgress.flush(bookId);
+    const point=snapshot(label);
+    setTrail(previous=>visit(previous,point));
+  },[bookId,snapshot]);
 
   const goToSection = useCallback(
     (
@@ -1005,8 +1130,18 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
         pageGoal?: "start" | "end";
         anchor?: string | null;
         recordReturn?: boolean;
+        xpath?: string | null;
       },
     ) => {
+      linkRevision.current++;
+      if (!Number.isInteger(nextIndex) || nextIndex < 0 || nextIndex >= totalUnits) return;
+      const same = nextIndex === currentSection;
+      const target = same && opts?.anchor ? findAnchorElement(opts.anchor)
+        : same && opts?.xpath ? resolveXPath(opts.xpath, proseRef.current) : null;
+      if (same && opts?.anchor && !target) {
+        setStatusMessage(tr("Tujuan tidak ditemukan."));
+        return;
+      }
       if (opts?.recordReturn) {
         const curTitle =
           session.sections[currentSection]?.title ??
@@ -1014,15 +1149,21 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
         captureReturnPoint(curTitle);
       }
       const clamped = Math.max(0, Math.min(nextIndex, totalUnits - 1));
-      pendingPageGoalRef.current = opts?.pageGoal ?? "start";
-      pendingAnchorRef.current = opts?.anchor ?? null;
+      pendingSearchRef.current = null;
+      pendingExample.current = null;
+      pendingHighlightNoteIdRef.current = null;
+      pendingRestoreXPathRef.current = same ? null : opts?.xpath ?? null;
+      resumePageRef.current = null;
+      excerptRef.current = null;
+      returnTop.current = null;
+      pendingPageGoalRef.current = same ? null : opts?.pageGoal ?? "start";
+      pendingAnchorRef.current = same ? null : opts?.anchor ?? null;
       setSelectionState(null);
       setFootnote(null);
 
       if (clamped === currentSection) {
-        if (opts?.anchor) {
-          const anchorEl = findAnchorElement(opts.anchor);
-          if (anchorEl) revealDomTarget(anchorEl, true);
+        if (target) {
+          revealDomTarget(target, true);
         } else if (isPaginated) {
           scrollToPageIndex(
             opts?.pageGoal === "end" ? Math.max(totalPages - 1, 0) : 0,
@@ -1057,14 +1198,30 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
     void readingProgress.flush(bookId);
     const original = useYomiriStore.getState().progressByBookId[bookId] ?? session.progress;
     if (original) {
-      setReturnBanner(previous => previous ?? {
+      setTrail(previous => previous.past.length ? previous : visit(previous, {
         sectionIndex: original.chapter_index,
         label: original.chapter_title ?? "",
         page: Math.max(0, original.page - 1),
         xpath: original.xpath, snippet: original.snippet_text, scrollTop: 0,
-      });
+      }));
     }
     resumePageRef.current = null;
+    pendingAnchorRef.current = pendingJump.anchor ?? null;
+    pendingExample.current = pendingJump.example ?? null;
+    if (pendingJump.anchor !== undefined) {
+      pendingRestoreXPathRef.current=null;
+      pendingSearchRef.current=null;
+      pendingHighlightNoteIdRef.current=null;
+      pendingPageGoalRef.current="start";
+      returnTop.current=null;
+      excerptRef.current=null;
+    }
+    if (pendingJump.example !== undefined) {
+      pendingRestoreXPathRef.current = null;
+      excerptRef.current = null;
+      if (isPdf && pendingJump.example === null) setPdfViewMode("fixed");
+      else if (isPdf && !isPdfReflow) setPdfViewMode("reflow");
+    }
     if (pendingJump.xpath) {
       pendingRestoreXPathRef.current = pendingJump.xpath;
     }
@@ -1073,6 +1230,16 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
     }
     if (pendingJump.chapterIndex !== currentSection) {
       setTabSection(bookId, pendingJump.chapterIndex);
+    } else if (pendingJump.anchor !== undefined && !pendingJump.xpath && !pendingJump.noteId &&
+      proseRef.current && positionedSection === sectionPayload && sectionPayload?.index === currentSection && !loadingSection) {
+      goToSection(currentSection, {anchor:pendingJump.anchor});
+      pendingAnchorRef.current = null;
+    } else if (pendingJump.example && proseRef.current && !loadingSection &&
+        sectionPayload?.index === currentSection && isReflowable) {
+      const range=locateExample(proseRef.current,pendingJump.example);
+      if(range)revealDomTarget(range,true);
+      else setStatusMessage(tr("Belum bisa kembali ke kalimat asal."));
+      pendingExample.current=null;
     } else if (pendingJump.noteId) {
       const hit = resolvedHighlightsRef.current.find(
         (e) => e.note.id === pendingJump.noteId,
@@ -1175,6 +1342,8 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
     setNeedsTailSpacer(false);
 
     if (isPdfReflow) {
+      const controller = new AbortController();
+      setAdaptiveWarning(false);
       setPdfReflowMeta({
         usedOcr: false,
         hasDigital: false,
@@ -1200,12 +1369,13 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
           ]);
           if (cancelled) return;
           let scan = cached?.plainText.trim() ? cached : null;
-          const digital = await reflowPdfPage(
+          const layout = await readPdfLayout(
             acquired.doc,
             currentSection,
             profile,
           );
           if (cancelled) return;
+          const { digital } = layout;
           const hasDigital = Boolean(digital.charCount);
           const shouldCheck =
             !scan &&
@@ -1232,15 +1402,20 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
               const { bytes } = await renderPdfPageToPngBytes(
                 acquired.doc,
                 currentSection + 1,
+                2.2,
+                controller.signal,
               );
               if (cancelled) return;
-              attemptedScans.current.add(currentSection);
               const result = await ocrPdfPageBytes(
                 bookId,
                 currentSection,
                 bytes,
+                null,
+                null,
+                { clean: true, rotation: "auto", signal: controller.signal },
               );
               if (cancelled) return;
+              attemptedScans.current.add(currentSection);
               if (result.plainText.trim()) scan = result;
               else
                 setStatusMessage(
@@ -1259,8 +1434,32 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
           const reflowed = scan
             ? selectPdfText(digital, scan, sourceMode)
             : digital;
+          let html = reflowed.html;
+          let usedOcr = reflowed.usedOcr;
+          if (adaptive && sourceMode === "auto") {
+            try {
+              const { renderAdaptivePage, preferFullScan } = await import(
+                "../../lib/pdfAdaptiveRenderer"
+              );
+              if (cancelled) return;
+              const result = await renderAdaptivePage(
+                acquired.doc, layout, profile, scan, controller.signal,
+              );
+              if (cancelled) return;
+              // A saved scan without compatible geometry is still readable on its own.
+              const needsScan = preferFullScan(reflowed.usedOcr, result);
+              if (!needsScan && result.html && (result.plain || !reflowed.plainText)) {
+                html = result.html;
+                usedOcr = result.added > 0;
+              }
+              setAdaptiveWarning(needsScan || result.uncertain);
+            } catch {
+              if (cancelled) return;
+              setAdaptiveWarning(true);
+            }
+          }
           setPdfReflowMeta({
-            usedOcr: reflowed.usedOcr,
+            usedOcr,
             hasDigital,
             hasScan: Boolean(scan),
             scanning: false,
@@ -1268,7 +1467,7 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
           setSectionPayload({
             index: currentSection,
             href: `page-${currentSection + 1}`,
-            html: reflowed.html,
+            html,
             base_path: "",
             scoped_css: [],
           });
@@ -1285,6 +1484,7 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
 
       return () => {
         cancelled = true;
+        controller.abort();
         releasePdf?.();
       };
     }
@@ -1311,6 +1511,7 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
     currentSection,
     isPdfReflow,
     isReflowable,
+    adaptive,
     pdfSource,
     sourceMode,
     setStatusMessage,
@@ -1510,7 +1711,7 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
         hasActiveSelection ||
         Boolean(selectionState) ||
         Boolean(editingNote) ||
-        Boolean(footnote) ||
+        references || Boolean(illustration) || Boolean(footnote) ||
         Boolean(rsvpState);
 
       const scroller = scrollerRef.current;
@@ -1537,6 +1738,7 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
     currentSection,
     editingNote,
     footnote,
+    references,illustration,
     goToSection,
     handlePatchTypography,
     isPaginated,
@@ -1550,8 +1752,12 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
 
   // Retain the last settled text anchor across layout-only changes, even when
   // a delayed measurement runs before a pending IPC save has returned.
-  const settledAnchor = useRef<{
-    section: number; page: number; xpath: string; snippet: string | null;
+  const settledAnchor = useRef<TextPosition | null>(null);
+
+  // A partial line above a restored paragraph (or the first column of a
+  // spread) is not a new reading position. Keep the target until navigation.
+  const restoredLayout = useRef<{
+    scroller: HTMLElement; top: number; anchor: NonNullable<typeof settledAnchor.current>;
   } | null>(null);
 
   // Recompute total column/spread count & execute pending jump (XPath / anchor / search / end-of-chapter)
@@ -1587,17 +1793,19 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
         setNeedsTailSpacer(false);
       }
 
+      restoredLayout.current = null;
       setPositionedSection(sectionPayload);
       if (pendingSearchRef.current) {
         const { query, occurrence } = pendingSearchRef.current;
         pendingSearchRef.current = null;
         const range = applyAntiDriftSearchHighlight(prose, query, occurrence);
         if (range) {
-          revealDomTarget(range, false);
+          pendingPageGoalRef.current=null;
+          revealDomTarget(range, false, computedTotalPages);
           return;
         }
-      } else if (activeSearchQuery) {
-        applyAntiDriftSearchHighlight(prose, activeSearchQuery, 0);
+      } else if (activeSearchRef.current?.section===currentSection) {
+        applyAntiDriftSearchHighlight(prose,activeSearchRef.current.query,activeSearchRef.current.occurrence);
       }
 
       if (pendingAnchorRef.current) {
@@ -1605,22 +1813,35 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
         pendingAnchorRef.current = null;
         const el = findAnchorElement(frag);
         if (el) {
-          revealDomTarget(el, false);
+          pendingPageGoalRef.current=null;
+          revealDomTarget(el, false, computedTotalPages);
           return;
         }
+        setStatusMessage(tr("Tujuan tidak ditemukan."));
       }
 
       const previous = settledAnchor.current;
+      let restoringLayout = false;
       if (previous && previous.section === currentSection &&
           !pendingPageGoalRef.current && !pendingRestoreXPathRef.current &&
           resumePageRef.current === null && returnTop.current === null && !peek.current) {
+        restoringLayout = true;
         pendingRestoreXPathRef.current = previous.xpath;
         excerptRef.current = previous.snippet;
         resumePageRef.current = previous.page;
       }
       const savedPage = resumePageRef.current;
       const block = resolveXPath(pendingRestoreXPathRef.current, prose);
-      const exact = resumeRange(block, excerptRef.current);
+      // A figure or a recovered paragraph can shift the old XPath. Only
+      // recover by content when the excerpt has a single match on this page.
+      const example=pendingExample.current;
+      const source=example?.spine_index===currentSection?locateExample(prose,example):null;
+      if(example?.spine_index===currentSection){
+        pendingExample.current=null;
+        if(!source)setStatusMessage(tr("Belum bisa kembali ke kalimat asal."));
+      }
+      const exact = source ?? resumeRange(block, excerptRef.current) ??
+        (isPdfReflow ? resumeRange(prose, excerptRef.current) : null);
       const anchor = exact ?? block;
       excerptRef.current = null;
       const savedTop = returnTop.current;
@@ -1635,8 +1856,9 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
       pendingRestoreXPathRef.current = null;
       pendingPageGoalRef.current = null;
 
+      let finalIdx = 0;
       if (isPaginated) {
-        let finalIdx = Math.min(currentPage, computedTotalPages - 1);
+        finalIdx = Math.min(currentPage, computedTotalPages - 1);
         if (savedPage !== null || anchor) {
           finalIdx = resumePageIndex(
             savedPage ?? 1,
@@ -1666,6 +1888,11 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
         scroller.scrollTop = 0;
         setScrollRatio(0);
       }
+      if (restoringLayout && previous && anchor && !source) {
+        const target = { ...previous, page: finalIdx + 1 };
+        settledAnchor.current = target;
+        restoredLayout.current = { scroller, top: scroller.scrollTop, anchor: target };
+      }
     };
 
     const raf1 = requestAnimationFrame(() => {
@@ -1674,8 +1901,10 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
 
     const proseEl = proseRef.current;
     const imgs = proseEl ? Array.from(proseEl.querySelectorAll("img")) : [];
+    let imageFrame=0;
     const onImgLoad = () => {
-      requestAnimationFrame(() => {
+      cancelAnimationFrame(imageFrame);
+      imageFrame=requestAnimationFrame(() => {
         const scroller = scrollerRef.current;
         const prose = proseRef.current;
         if (!scroller || !prose || !isPaginated) return;
@@ -1698,6 +1927,7 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
 
     return () => {
       cancelAnimationFrame(raf1);
+      cancelAnimationFrame(imageFrame);
       imgs.forEach((img) => img.removeEventListener("load", onImgLoad));
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1717,7 +1947,8 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
     typography.sub_font_family,
     typography.font_size_px,
     typography.line_height,
-    typography.letter_spacing_px,
+    options.wordSpace,options.hyphens,typography.letter_spacing_px,
+    bookStyleOverride?.enabled,bookStyleOverride?.custom_css,
     typography.paragraph_spacing_px,
     typography.text_align,
     typography.direction,
@@ -1726,51 +1957,16 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
     typography.paragraph_indent,
   ]);
 
-  // Compute live byte-weighted progress ratio
-  const intraSectionRatio = useMemo(() => {
-    if (!isReflowable) return 1;
-    if (isPaginated) {
-      if (totalPages <= 1) return 1;
-      return currentPage / (totalPages - 1);
-    }
-    return scrollRatio;
-  }, [currentPage, isPaginated, isReflowable, scrollRatio, totalPages]);
-
-  const computedProgressPct = useMemo(() => {
-    // The same physical PDF page has the same percentage in both renderers.
-    if (isPdf) return Number((((currentSection + 1) / totalUnits) * 100).toFixed(2));
-    if (isReflowable && session.sections.length > 0) {
-      return calculateByteWeightedProgress(
-        session.sections,
-        currentSection,
-        intraSectionRatio,
-      );
-    }
-    if (totalUnits <= 1) return 100;
-    return Number((((currentSection + 1) / totalUnits) * 100).toFixed(1));
-  }, [
-    currentSection,
-    intraSectionRatio,
-    isPdf,
-    isReflowable,
-    session.sections,
-    totalUnits,
-  ]);
-
-  useLayoutEffect(() => {
-    return () => {
-      void readingProgress.flush(bookId);
-      if (peek.current) setTabSection(bookId, peek.current.sectionIndex);
-    };
-  }, [bookId, setTabSection]);
-
-  const resumeReady = isReflowable
-    ? positionedSection != null && positionedSection === sectionPayload
-    : !isPdf || Boolean(pdfPageCount);
-  const readingReady = resumeReady && (!isReflowable ||
-    (!loadingSection && !sectionError && sectionPayload?.index === currentSection));
+  const { computedProgressPct, resumeReady, readingReady } = useReadingProgress({
+    tab, currentPage, totalPages, totalUnits, scrollRatio,
+    stride: pageMetrics.stride, viewMode: typography.view_mode,
+    isPaginated, isReflowable, isPdf, pdfPageCount,
+    sectionPayload, positionedSection, loadingSection, sectionError,
+    paperTurn, illustration, returnBanner, peek, setTabSection,
+    scrollerRef, proseRef, settledAnchor, restoredLayout,
+  });
   const focus = useFocusSession(tab,sessionSeconds,bookNotes,readingReady&&!suspended);
-  const trackerMode = suspended || focus.panel || quoteCard || !readingReady || inspectorOpen ||
+  const trackerMode = suspended || illustration || (references && referenceSheet) || focus.panel || quoteCard || !readingReady || inspectorOpen ||
     (isMobile && tocOpen) ? "paused"
     : editingNote || inkActive ? "study"
     : readAloudPlaying ? "listening"
@@ -1782,7 +1978,7 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
 
   const previousPage = useRef<{section:number; page:number} | null>(null);
   useEffect(() => {
-    if (!readingReady || pendingJump || returnBanner) return;
+    if (!readingReady || pendingJump || returnBanner || illustration) return;
     const page = isPaginated ? currentPage : currentSection;
     const prior = previousPage.current;
     previousPage.current = {section: currentSection, page};
@@ -1800,16 +1996,17 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
     if (trackerRef.current) trackerRef.current.layout = [isReflowable ? "text" : "page",isPaginated,typography.font_size_px,window.innerWidth,window.innerHeight].join("-");
     const nextEta = trackerRef.current?.updateProgressPct(computedProgressPct);
     if (nextEta !== undefined) setEtaMinutes(nextEta);
-  }, [readingReady, pendingJump, returnBanner, currentPage, currentSection,
+  }, [readingReady, pendingJump, returnBanner, illustration, currentPage, currentSection,
     typography.font_size_px, isPaginated, isReflowable, isPdf, isPdfReflow, computedProgressPct]);
 
   useEffect(() => {
     if (!resumeNotice) return;
-    const dismiss = () => {
+    const dismiss = (event?: Event) => {
+      if(event?.target instanceof Element && event.target.closest("[data-review]")) return;
       CSS.highlights?.delete("hr-resume");
       setResumeNotice(null);
     };
-    const timer = resumeReady ? window.setTimeout(dismiss, 4200) : undefined;
+    const timer = resumeReady ? window.setTimeout(dismiss, Date.now()-Date.parse(resumeNotice.updated_at)>=172800000 ? 10000 : 4200) : undefined;
     const events = ["pointerdown", "keydown", "wheel"];
     events.forEach((key) => window.addEventListener(key, dismiss, { passive: true }));
     return () => {
@@ -1818,91 +2015,6 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
     };
   }, [resumeNotice, resumeReady]);
   useEffect(() => () => { CSS.highlights?.delete("hr-resume"); }, []);
-
-  useLayoutEffect(() => {
-    if (returnBanner || pendingJump || (isPdf && !pdfPageCount)) return;
-    // Ignore the temporary first page while the new chapter is loading.
-    if (
-      isReflowable &&
-      (loadingSection ||
-        sectionError ||
-        !sectionPayload ||
-        sectionPayload.index !== currentSection ||
-        positionedSection !== sectionPayload ||
-        paperTurn?.dragging)
-    ) return;
-
-    const secInfo = session.sections[currentSection];
-    const scroller = scrollerRef.current;
-    const prose = proseRef.current;
-    readingProgress.schedule(bookId, () => {
-      let xpath: string | null = null;
-      let cfi: string | null = null;
-      let snippet: string | null = null;
-
-      // During a slide the DOM may still show the preceding page.
-      const expectedLeft = currentPage * pageMetrics.stride;
-      const settled =
-        !isPaginated ||
-        (scroller && Math.abs(Math.abs(scroller.scrollLeft) - expectedLeft) < 2);
-      if (isReflowable && scroller && prose && settled) {
-        const visible = findFirstVisibleBlock(
-          scroller,
-          prose,
-          typography.view_mode,
-        );
-        if (visible) {
-          xpath = visible.xpath;
-          snippet = visible.snippet;
-          settledAnchor.current = {
-            section: currentSection, page: currentPage + 1, xpath, snippet,
-          };
-          cfi = buildLocationCfi(
-            currentSection,
-            visible.xpath,
-            currentPage + 1,
-          );
-        } else {
-          cfi = buildLocationCfi(currentSection, "/root", currentPage + 1);
-        }
-      }
-
-      return {
-        book_id: bookId,
-        user_id: null,
-        cfi,
-        xpath,
-        chapter_index: currentSection,
-        chapter_href: secInfo?.href ?? null,
-        chapter_title: secInfo?.title ?? tr("Bagian {0}", currentSection + 1),
-        percentage: computedProgressPct,
-        page: isPaginated ? currentPage + 1 : currentSection + 1,
-        snippet_text: snippet,
-        device_id: null,
-        updated_at: new Date().toISOString(),
-      };
-    });
-  }, [
-    isPdf,
-    pdfPageCount,
-    returnBanner,
-    pendingJump,
-    positionedSection,
-    pageMetrics.stride,
-    scrollRatio,
-    bookId,
-    computedProgressPct,
-    currentPage,
-    currentSection,
-    isPaginated,
-    isReflowable,
-    loadingSection,
-    sectionError,
-    sectionPayload,
-    paperTurn,
-    session.sections,
-    typography.view_mode,
-  ]);
 
   // Check if current location already has a structural bookmark
   const currentLocationBookmark = useMemo(() => {
@@ -1923,8 +2035,8 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
     isPaginated,
   ]);
 
-  const handleToggleBookmark = useCallback(async () => {
-    if (currentLocationBookmark) {
+  const handleToggleBookmark = useCallback(async (spoken?:ReadAloudSegment) => {
+    if (currentLocationBookmark && !spoken) {
       await deleteBookmark(currentLocationBookmark.id);
       setBookBookmarks((prev) =>
         prev.filter((b) => b.id !== currentLocationBookmark.id),
@@ -1950,6 +2062,15 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
       }
     }
 
+    if(spoken){
+      snippet=spoken.rawText.trim();
+      const block=spoken.range?.startContainer.parentElement?.closest("p,li,h1,h2,h3,h4,blockquote,td");
+      if(block&&proseRef.current?.contains(block)){
+        xpath=getXPathForNode(block,proseRef.current);
+        cfi=buildLocationCfi(currentSection,xpath,currentPage+1);
+      }
+      if(currentLocationBookmark?.label===snippet.slice(0,84))return;
+    }
     const chapterTitle =
       session.sections[currentSection]?.title ??
       tr("Bagian {0}", currentSection + 1);
@@ -2095,6 +2216,9 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
     const rect = range.getBoundingClientRect();
     const selPayload: ActiveSelectionState = {
       mode: "reflowable",
+      canCorrect: range.startContainer === range.endContainer &&
+        range.startContainer.nodeType === Node.TEXT_NODE &&
+        Boolean(range.startContainer.textContent?.includes(text)),
       anchor: {
         text,
         rect: {
@@ -2175,27 +2299,47 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
   );
 
   const refreshReadAloudVoices = useCallback(async () => {
-    const list = await discoverLocalVoices();
+    const list: FriendlyVoiceOption[] = androidAudio()
+      ? (
+          (await readerAudio({ action: "voices", token: "" }).catch(() => null))
+            ?.voices ?? []
+        ).map((v) => ({
+          uri: v.name,
+          name: v.name,
+          lang: v.lang,
+          langLabel: v.lang,
+          source: "native",
+          localService: true,
+        }))
+      : await discoverLocalVoices();
     readAloudVoicesRef.current = list;
     setReadAloudVoices(list);
   }, []);
 
-  // Phase 5: Read Aloud controller lifecycle, voice discovery & sleep countdown
+  // Speech controller lifecycle, voice discovery and sleep countdown
   useEffect(() => {
     const ctrl = new OfflineSpeechController();
     speechCtrlRef.current = ctrl;
-    void refreshReadAloudVoices();
-    const onUnload = () => ctrl.stop();
+    if (!androidAudio()) void refreshReadAloudVoices();
+    const bridge = native.current;
+    const onUnload = () => {
+      speechGeneration.current++;
+      window.clearTimeout(speechDelay.current);
+      bridge.stop();
+      ctrl.stop();
+    };
     window.addEventListener("beforeunload", onUnload);
     return () => {
       window.removeEventListener("beforeunload", onUnload);
-      ctrl.stop();
+      onUnload();
       clearReadAloudHighlight();
     };
   }, [refreshReadAloudVoices]);
 
   useEffect(() => {
     sleepModeRef.current = sleepMode;
+    const deadline=["off","chapter"].includes(sleepMode)?null:Date.now()+Number(sleepMode)*60000;
+    native.current.update(deadline,soundPrefs.current?.unplug!==false);
     if (sleepMode === "off" || sleepMode === "chapter") {
       sleepDeadlineRef.current = null;
       setSleepRemainingSec(null);
@@ -2203,7 +2347,7 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
     }
     const mins = Number(sleepMode);
     if (!Number.isFinite(mins) || mins <= 0) return;
-    sleepDeadlineRef.current = Date.now() + mins * 60_000;
+    sleepDeadlineRef.current = deadline;
     setSleepRemainingSec(mins * 60);
     const timer = window.setInterval(() => {
       if (!sleepDeadlineRef.current) {
@@ -2215,6 +2359,7 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
         Math.ceil((sleepDeadlineRef.current - Date.now()) / 1000),
       );
       setSleepRemainingSec(rem);
+      if(rem===0)expireSleep.current();
     }, 1000);
     return () => window.clearInterval(timer);
   }, [sleepMode]);
@@ -2227,123 +2372,243 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
     readAloudVoiceRef.current = readAloudVoiceUri;
   }, [readAloudVoiceUri]);
 
-  const stopReadAloud = useCallback(() => {
-    readAloudPendingContinueRef.current = false;
-    readAloudEmptySkipsRef.current = 0;
+  const pauseSpeech = useCallback(() => {
+    speechGeneration.current++;
+    window.clearTimeout(speechDelay.current);
+    native.current.stop();
+    readAloudPendingContinueRef.current = null;
+    pendingSelection.current=null;
     speechCtrlRef.current?.stop();
-    clearReadAloudHighlight();
     setReadAloudPlaying(false);
-    setReadAloudOpen(false);
   }, []);
-
-  // Stop speech cleanly when switching books
+  expireSleep.current=()=>{
+    sleepDeadlineRef.current=null;
+    setSleepMode("off");
+    pauseSpeech();
+    setStatusMessage(tr("Waktu tidur tercapai. Baca suara dijeda."));
+  };
+  const stopReadAloud = useCallback(() => {
+    pauseSpeech();
+    readAloudEmptySkipsRef.current = 0;
+    clearReadAloudHighlight();
+    setReadAloudOpen(false);
+    setSleepMode("off");
+    readAloudSegmentsRef.current = [];
+    speechTime.current = [];
+    speechSource.current=[];
+    sleepDeadlineRef.current=null;
+    speechCursor.current=0;
+    setReadAloudIndex(0);
+    setReadAloudTotal(0);
+    setReadAloudActiveText("");
+  }, [pauseSpeech]);
   useEffect(() => {
     stopReadAloud();
     setDictLookup(null);
+    const prefs = soundPrefs.current;
+    readAloudRateRef.current = speechRate(prefs?.rate);
+    readAloudVoiceRef.current = typeof prefs?.voice==="string"?prefs.voice:null;
+    setReadAloudRate(readAloudRateRef.current);
+    setReadAloudVoiceUri(readAloudVoiceRef.current);
   }, [bookId, stopReadAloud]);
+
+  useLayoutEffect(() => {
+    if (readAloudPendingContinueRef.current !== currentSection) stopReadAloud();
+    else {
+      // Never allow an old chapter's speech callbacks or controls to run
+      // against a new section while its DOM or PDF text is still loading.
+      speechGeneration.current++;
+      window.clearTimeout(speechDelay.current);
+      readAloudSegmentsRef.current=[];
+      speechSource.current=[];
+      setReadAloudTotal(0);
+      setReadAloudIndex(0);
+      setReadAloudActiveText("");
+      clearReadAloudHighlight();
+    }
+    setDictLookup(null);
+  }, [currentSection, pdfViewMode, stopReadAloud]);
+  useLayoutEffect(()=>{
+    if(suspended){
+      pendingSelection.current=null;
+      pauseSpeech();
+      setDictLookup(null);
+    }
+  },[suspended,pauseSpeech]);
+
+  const syncSpeech = useRef<(idx: number, playing: boolean) => void>(() => {});
+  syncSpeech.current = (idx, playing) => {
+    const seg = readAloudSegmentsRef.current[idx];
+    if (!seg) return;
+    speechCursor.current=idx;
+    setReadAloudIndex(idx);
+    setReadAloudActiveText(seg.rawText.trim());
+    setReadAloudPlaying(playing);
+    setReadAloudHighlight(seg.range);
+    if (seg.range && scrollerRef.current) {
+      const rect = seg.range.getBoundingClientRect();
+      const vp = scrollerRef.current.getBoundingClientRect();
+      if (
+        rect.right < vp.left + 8 ||
+        rect.left > vp.right - 8 ||
+        (!isPaginated && (rect.top < vp.top || rect.bottom > vp.bottom))
+      )
+        revealDomTarget(seg.range, false);
+    }
+    if (!playing && !native.current.active) saveListeningPosition(idx);
+  };
+
+  function saveListeningPosition(idx:number){
+    const seg=readAloudSegmentsRef.current[idx];
+    if (seg) void readerState(bookId, {
+        kind: "listen",
+        position: {
+          chapter: currentSection,
+          index: idx,
+          excerpt: speechExcerpt(seg.rawText),
+        },
+      }).catch(() => setStatusMessage(tr("Posisi dengar belum tersimpan.")));
+  }
 
   const speakSegmentAt = useCallback(
     (idx: number) => {
-      const segs = readAloudSegmentsRef.current;
-      if (idx < 0 || idx >= segs.length) {
-        clearReadAloudHighlight();
-        setReadAloudPlaying(false);
+      const items = readAloudSegmentsRef.current;
+      const seg = items[idx];
+      if (!seg) return;
+      if(sleepDeadlineRef.current!==null&&Date.now()>=sleepDeadlineRef.current){
+        expireSleep.current();
         return;
       }
-      const seg = segs[idx];
-      setReadAloudIndex(idx);
-      setReadAloudActiveText(seg.spokenText);
-      setReadAloudPlaying(true);
-      setReadAloudHighlight(seg.range);
-
-      // Keep spoken sentence visible in viewport (paginated or scroll)
-      if (seg.range && scrollerRef.current) {
-        const rect = seg.range.getBoundingClientRect();
-        const vp = scrollerRef.current.getBoundingClientRect();
-        if (isPaginated) {
-          if (rect.right < vp.left + 8 || rect.left > vp.right - 8) {
-            const relLeft =
-              rect.left - vp.left + scrollerRef.current.scrollLeft;
-            const stride = Math.max(scrollerRef.current.clientWidth, 1);
-            const targetP = Math.max(0, Math.floor(relLeft / stride));
-            if (targetP !== currentPage) {
-              setCurrentPage(targetP);
-              scrollerRef.current.scrollLeft = targetP * stride;
-            }
-          }
-        } else if (
-          rect.top < vp.top + vp.height * 0.14 ||
-          rect.bottom > vp.bottom - vp.height * 0.18
+      const generation = ++speechGeneration.current;
+      window.clearTimeout(speechDelay.current);
+      const prefs = soundPrefs.current;
+      const language = (s: ReadAloudSegment) =>
+        languageOf(s.spokenText, session.metadata.language || "id");
+      const rate = readAloudRateRef.current;
+      const voice = readAloudVoiceRef.current;
+      const batch=androidAudio()?speechBatch(items,idx):null;
+      const finish = (reason: string) => {
+        if (generation !== speechGeneration.current) return;
+        if (
+          reason === "sleep" ||
+          (sleepDeadlineRef.current !== null &&
+            Date.now() >= sleepDeadlineRef.current)
         ) {
-          const targetTop =
-            scrollerRef.current.scrollTop +
-            (rect.top - vp.top) -
-            vp.height * 0.35;
-          scrollerRef.current.scrollTo({
-            top: Math.max(0, targetTop),
-            behavior: "smooth",
-          });
+          sleepDeadlineRef.current = null;
+          setSleepMode("off");
+          setReadAloudPlaying(false);
+          setStatusMessage(tr("Waktu tidur tercapai. Baca suara dijeda."));
+          return;
         }
+        if (reason !== "ended") {
+          setReadAloudPlaying(false);
+          if (reason === "error")
+            setStatusMessage(tr("Suara luring tidak tersedia."));
+          if (reason === "stopped") stopReadAloud();
+          return;
+        }
+        if(batch&&batch.end<items.length){
+          startSpeechRef.current(batch.end);
+          return;
+        }
+        if (sleepModeRef.current === "chapter") {
+          setSleepMode("off");
+          setReadAloudPlaying(false);
+          setStatusMessage(tr("Selesai membacakan bab ini."));
+          return;
+        }
+        if (currentSection < totalUnits - 1) {
+          readAloudPendingContinueRef.current = currentSection+1;
+          setTabSection(bookId, currentSection + 1);
+        } else {
+          clearReadAloudHighlight();
+          setReadAloudPlaying(false);
+          setSleepMode("off");
+          void readerState(bookId, { kind: "finish" }).catch(() => setStatusMessage(tr("Posisi dengar belum tersimpan.")));
+          setStatusMessage(tr("Selesai membacakan buku."));
+        }
+      };
+      if (batch) {
+        syncSpeech.current(idx,true);
+        const clips = items.slice(batch.offset,batch.end).map((s) => ({
+          text: s.spokenText,
+          excerpt: speechExcerpt(s.rawText),
+          lang: language(s),
+          pause: pauseAfter(s, prefs?.pauses),
+        }));
+        native.current.play(
+          bookId,
+          currentSection,
+          clips,
+          batch.offset,
+          idx,
+          rate,
+          voice,
+          sleepDeadlineRef.current,
+          prefs?.unplug !== false,
+          (i, playing) => {
+            if (generation === speechGeneration.current)
+              syncSpeech.current(i, playing);
+          },
+          finish,
+        );
+        return;
       }
-
+      syncSpeech.current(idx, true);
       speechCtrlRef.current?.speakText({
         text: seg.spokenText,
-        rate: readAloudRateRef.current,
-        voiceUri: readAloudVoiceRef.current,
-        langHint: session.metadata.language || "id-ID",
+        rate,
+        voiceUri: voice,
+        langHint: language(seg),
         availableVoices: readAloudVoicesRef.current,
+        onStarted:()=>{if(generation===speechGeneration.current)saveListeningPosition(idx)},
         onFinished: () => {
-          // Soft stop if sleep timer expired during this sentence
-          if (
-            sleepDeadlineRef.current !== null &&
-            Date.now() >= sleepDeadlineRef.current
-          ) {
-            sleepDeadlineRef.current = null;
-            setSleepMode("off");
-            setReadAloudPlaying(false);
-            setStatusMessage(tr("Waktu tidur tercapai. Baca suara dijeda."));
-            return;
-          }
-          if (idx + 1 < readAloudSegmentsRef.current.length) {
-            speakSegmentAt(idx + 1);
-            return;
-          }
-          // End of section / page
-          if (sleepModeRef.current === "chapter") {
-            setSleepMode("off");
-            setReadAloudPlaying(false);
-            setStatusMessage(tr("Selesai membacakan bab ini."));
-            return;
-          }
-          if (currentSection < totalUnits - 1) {
-            readAloudPendingContinueRef.current = true;
-            setTabSection(bookId, currentSection + 1);
-          } else {
-            clearReadAloudHighlight();
-            setReadAloudPlaying(false);
-            setStatusMessage(tr("Selesai membacakan buku."));
-          }
+          if (generation !== speechGeneration.current) return;
+          speechDelay.current = window.setTimeout(
+            () => {
+              if (generation !== speechGeneration.current) return;
+              if (
+                idx + 1 === items.length ||
+                (sleepDeadlineRef.current !== null &&
+                  Date.now() >= sleepDeadlineRef.current)
+              )
+                finish("ended");
+              else startSpeechRef.current(idx + 1);
+            },
+            pauseAfter(seg, prefs?.pauses),
+          );
         },
         onError: (msg) => {
-          setReadAloudPlaying(false);
-          setStatusMessage(msg);
+          if (generation === speechGeneration.current) {
+            setReadAloudPlaying(false);
+            setStatusMessage(msg);
+          }
         },
       });
     },
     [
       bookId,
-      currentPage,
       currentSection,
-      isPaginated,
       session.metadata.language,
       setStatusMessage,
       setTabSection,
       totalUnits,
+      stopReadAloud,
     ],
   );
+  startSpeechRef.current = speakSegmentAt;
 
   const buildAndStartReadAloud = useCallback(
-    async (startFromText?: string | null) => {
+    async (startFromText?: string | null,selection?:Range|null) => {
+      if(suspended)return;
+      window.clearTimeout(speechDelay.current);
+      speechCtrlRef.current?.stop();
+      native.current.stop();
+      const generation = ++speechGeneration.current;
+      const continuing = readAloudPendingContinueRef.current===currentSection;
+      if(!continuing)readAloudPendingContinueRef.current=null;
+      if (androidAudio() && readAloudVoicesRef.current.length === 0)
+        void refreshReadAloudVoices();
       const lang = session.metadata.language || "id";
       let segments: ReadAloudSegment[] = [];
 
@@ -2360,7 +2625,9 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
               lang,
             );
           } else {
-            const { acquirePdfDocument } = await import("../../lib/pdfDocumentCache");
+            const { acquirePdfDocument } = await import(
+              "../../lib/pdfDocumentCache"
+            );
             const acquired = await acquirePdfDocument(bookId, protocolOrigin);
             try {
               const page = await acquired.doc.getPage(currentSection + 1);
@@ -2378,18 +2645,25 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
         }
       }
 
+      const saved =
+        continuing || startFromText
+          ? null
+          : (await readerState(bookId).catch(() => null))?.listening;
+      if (generation !== speechGeneration.current) return;
+      speechSource.current=segments;
+      segments = planSpeech(segments, soundPrefs.current);
       if (segments.length === 0) {
         if (
-          readAloudPendingContinueRef.current &&
+          continuing &&
           readAloudEmptySkipsRef.current < 5 &&
           currentSection < totalUnits - 1
         ) {
           readAloudEmptySkipsRef.current += 1;
+          readAloudPendingContinueRef.current=currentSection+1;
           setTabSection(bookId, currentSection + 1);
           return;
         }
-        readAloudPendingContinueRef.current = false;
-        setReadAloudPlaying(false);
+        stopReadAloud();
         setStatusMessage(
           tr("Belum ada teks yang dapat dibacakan pada halaman ini."),
         );
@@ -2397,8 +2671,18 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
       }
 
       readAloudEmptySkipsRef.current = 0;
-      readAloudPendingContinueRef.current = false;
+      readAloudPendingContinueRef.current = null;
       readAloudSegmentsRef.current = segments;
+      const times = Array<number>(segments.length + 1).fill(0);
+      for (let i = segments.length - 1; i >= 0; i--)
+        times[i] =
+          times[i + 1] +
+          duration(
+            segments[i],
+            readAloudRateRef.current,
+            soundPrefs.current?.pauses,
+          );
+      speechTime.current = times;
       setReadAloudTotal(segments.length);
       setReadAloudOpen(true);
 
@@ -2406,8 +2690,10 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
         segments,
         scrollerRef.current,
         startFromText,
+        selection,
       );
-      speakSegmentAt(initialIdx);
+      const last = resumeSpeech(segments, currentSection, saved);
+      speakSegmentAt(continuing&&!startFromText?0:last >= 0 ? last : initialIdx);
     },
     [
       bookId,
@@ -2419,36 +2705,52 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
       setStatusMessage,
       setTabSection,
       speakSegmentAt,
+      stopReadAloud,
+      suspended,
       totalUnits,
     ],
   );
 
   // Auto-continue Read Aloud after chapter/page finishes loading
   useEffect(() => {
-    if (!readAloudPendingContinueRef.current) return;
-    if (isReflowable && (loadingSection || !sectionPayload)) return;
+    if(suspended||readAloudPendingContinueRef.current!==currentSection)return;
+    if(isReflowable&&sectionError){stopReadAloud();return;}
+    if (isReflowable && (loadingSection || sectionPayload?.index!==currentSection || positionedSection!==sectionPayload)) return;
     const t = window.setTimeout(() => {
-      if (readAloudPendingContinueRef.current) {
-        void buildAndStartReadAloud(null);
+      if (readAloudPendingContinueRef.current===currentSection) {
+        const selected=pendingSelection.current;
+        pendingSelection.current=null;
+        void buildAndStartReadAloud(selected?.page===currentSection?selected.text:null);
       }
     }, 180);
     return () => window.clearTimeout(t);
-  }, [
-    buildAndStartReadAloud,
-    currentSection,
-    isReflowable,
-    loadingSection,
-    sectionPayload,
-  ]);
+  }, [buildAndStartReadAloud,currentSection,isReflowable,loadingSection,sectionPayload,positionedSection,suspended,sectionError,stopReadAloud]);
+
+  function seekSpeech(idx:number){
+    if(!readAloudSegmentsRef.current[idx])return;
+    if(readAloudPlaying)speakSegmentAt(idx);
+    else{
+      pauseSpeech();
+      syncSpeech.current(idx,false);
+    }
+  }
 
   const handleToggleReadAloud = useCallback(() => {
+    if (suspended) return;
+    if(readAloudPendingContinueRef.current!==null){pauseSpeech();return;}
     if (!readAloudOpen) {
       void buildAndStartReadAloud(null);
       return;
     }
+    if (
+      androidAudio() &&
+      native.current.control(readAloudPlaying ? "pause" : "play")
+    ){
+      setReadAloudPlaying(!readAloudPlaying);
+      return;
+    }
     if (readAloudPlaying) {
-      speechCtrlRef.current?.stop();
-      setReadAloudPlaying(false);
+      pauseSpeech();
     } else if (readAloudSegmentsRef.current.length > 0) {
       speakSegmentAt(readAloudIndex);
     } else {
@@ -2456,6 +2758,7 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
     }
   }, [
     buildAndStartReadAloud,
+    suspended,pauseSpeech,
     readAloudIndex,
     readAloudOpen,
     readAloudPlaying,
@@ -2465,10 +2768,18 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
   // Keyboard shortcuts: Page stepping + Search + Bookmark + Read Aloud + Escape dismiss
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (focus.panel) return;
+      if (e.defaultPrevented || illustration || editingNote || quoteCard ||
+          (e.target instanceof Element && e.target.closest("[data-reference]"))) return;
+      if(suspended)return;
+      if (e.key==="Escape") linkRevision.current++;
+      if (references && e.key==="Escape"){e.preventDefault();closeReferences();return}
+      if ((references && referenceSheet) || correction || dictLookup || focus.panel || (e.target instanceof Element &&
+          e.target.closest("input,textarea,select,[contenteditable=true]")) || (e.target instanceof Element &&
+          e.target.closest(".hr-pdf-table") && ["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key))) return;
       if (eventMatchesAction(e, "reader_search", userShortcuts)) {
+        setStudyStart({view:"search"});
         e.preventDefault();
-        setTocOpen(true);
+        setReferences(false);setTocOpen(true);
         setLeftTab("search");
         requestAnimationFrame(() => searchInputRef.current?.focus());
         return;
@@ -2493,17 +2804,10 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
         }
       }
 
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.tagName === "SELECT")
-      ) {
-        return;
-      }
-
-      if (rsvpState) return;
+      if (rsvpState || (isMobile && (inspectorOpen || tocOpen)) ||
+          window.getSelection()?.isCollapsed === false ||
+          (e.target instanceof Element && e.target.closest("button,summary,a,[role=button]") &&
+            (e.key === " " || e.key === "Enter"))) return;
 
       if (
         isReflowable &&
@@ -2544,6 +2848,8 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
+    references,referenceSheet,illustration,closeReferences,suspended,correction,dictLookup,
+    editingNote,quoteCard,isMobile,inspectorOpen,tocOpen,
     focus.panel,
     handlePatchTypography,
     handleToggleBookmark,
@@ -2561,61 +2867,57 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
     zenParagraphs.length,
   ]);
 
-  // Debounced full-text in-book search via Rust backend (includes FTS5 OCR results for PDF/Comic/DjVu)
-  useEffect(() => {
-    if (leftTab !== "search") return;
-    const trimmed = searchInput.trim();
-    if (trimmed.length < 2) {
-      setSearchResults([]);
-      setSearching(false);
-      if (!trimmed) {
-        setActiveSearchQuery("");
-        clearAntiDriftSearchHighlight();
-      }
-      return;
-    }
-
-    let cancelled = false;
-    setSearching(true);
-    const timer = window.setTimeout(() => {
-      searchInBook(bookId, trimmed, 100)
-        .then((matches) => {
-          if (!cancelled) {
-            setSearchResults(matches);
-            setSearching(false);
-          }
-        })
-        .catch(() => {
-          if (!cancelled) {
-            setSearchResults([]);
-            setSearching(false);
-          }
-        });
-    }, 240);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [bookId, isReflowable, leftTab, searchInput]);
+  const performTap = (action:TapAction)=>{
+    if(action==="next")nextStep();
+    if(action==="previous")prevStep();
+    if(action==="bookmark")void handleToggleBookmark();
+    if(action==="controls")setMobileChromeVisible(v=>!v);
+  };
+  const inputBlocked=Boolean(suspended || loadingSection || sectionError || correction ||
+    illustration || editingNote || quoteCard || dictLookup || focus.panel || rsvpState ||
+    (isMobile && (inspectorOpen || tocOpen)) || (references && referenceSheet));
+  const gestures=useReaderGestures({
+    enabled:isReflowable&&!inputBlocked&&styleReady,
+    rtl:isRtl,paginated:isPaginated,
+    key:[bookId,currentSection,currentPage,isPaginated,isRtl,stageSize.width,stageSize.height].join(":"),
+    options,size:typography.font_size_px,brightness:typography.brightness,
+    apply:handlePatchTypography,perform:performTap,
+    chapter:delta=>{
+      const section=currentSection+(isRtl?-delta:delta);
+      if(section>=0&&section<totalUnits)goToSection(section,{pageGoal:"start"});
+    },
+  });
 
   // Handle clicking inside EPUB/HTML prose: Footnote Popover > Internal Link > Highlight Hit-Test > Edge Turn
   const handleProseClick = useCallback(
     (e: React.MouseEvent<HTMLElement>) => {
       setSelectionState(null);
 
+      const revision=++linkRevision.current;
       const targetEl = e.target as HTMLElement | null;
+      const link=targetEl?.closest("a");
+      if (link) e.preventDefault();
+      if (inputBlocked||targetEl?.closest(".hr-pdf-table,button,summary,input,textarea,select,[role=button],[contenteditable=true]")) {
+        gestures.cancelTap();return;
+      }
+      if(targetEl?.closest("a,img"))gestures.cancelTap();
       const anchor = targetEl?.closest("a[href]");
+      if(!anchor && targetEl instanceof HTMLImageElement){
+        const src=targetEl.currentSrc||targetEl.src;
+        if(localIllustration(src,protocolOrigin,bookId)){
+          e.preventDefault();setIllustration(src);return;
+        }
+      }
       if (anchor && proseRef.current) {
         const rawHref = anchor.getAttribute("href");
         if (!rawHref) return;
 
-        if (rawHref.startsWith("http://") || rawHref.startsWith("https://")) {
-          e.preventDefault();
-          return;
-        }
-
-        e.preventDefault();
+        const root=proseRef.current;
+        const viewport=scrollerRef.current;
+        const top=viewport?.scrollTop;
+        const resolved=resolveInternalLink(currentSection,sectionPayload?.href??"",rawHref,session.sections);
+        if(!resolved)return;
+        setFootnote(null);
         void tryExtractFootnote(
           targetEl as Element,
           proseRef.current,
@@ -2623,24 +2925,18 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
           currentSection,
           sectionPayload?.href ?? "",
           session.sections,
-        ).then((extracted) => {
+        ).catch(()=>null).then((extracted) => {
+          if (revision !== linkRevision.current || root !== proseRef.current ||
+              !root.contains(anchor) || top !== viewport?.scrollTop) return;
           if (extracted) {
             setFootnote(extracted);
             return;
           }
-          const resolved = resolveInternalLink(
-            currentSection,
-            sectionPayload?.href ?? "",
-            rawHref,
-            session.sections,
-          );
-          if (resolved) {
-            goToSection(resolved.sectionIndex, {
-              pageGoal: "start",
-              anchor: resolved.fragment,
-              recordReturn: true,
-            });
-          }
+          goToSection(resolved.sectionIndex, {
+            pageGoal: "start",
+            anchor: resolved.fragment,
+            recordReturn: true,
+          });
         });
         return;
       }
@@ -2674,25 +2970,17 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
       setOverlapPicker(null);
 
       // Subtle left/right edge click / mobile 3-zone tap turning + center chrome toggle
-      if (!isPaginated || !stageRef.current) {
-        if (isMobile) setMobileChromeVisible((v) => !v);
+      if (!stageRef.current) return;
+      if (!isPaginated && !options.left && !options.right) {
+        gestures.activate(options.center??(isMobile?"controls":"off"),e.clientX,e.clientY);
         return;
       }
       const rect = stageRef.current.getBoundingClientRect();
       const relX = (e.clientX - rect.left) / Math.max(rect.width, 1);
-      const edge = isMobile ? 0.26 : 0.14;
-      if (relX < edge) {
-        if (isRtl) nextStep();
-        else prevStep();
-      } else if (relX > 1 - edge) {
-        if (isRtl) prevStep();
-        else nextStep();
-      } else if (isMobile) {
-        setMobileChromeVisible((v) => !v);
-      }
+      gestures.activate(tapAction(relX,options,isMobile,isRtl),e.clientX,e.clientY);
     },
     [
-      bookId,
+      gestures,options,bookId,inputBlocked,
       currentSection,
       goToSection,
       isMobile,
@@ -2701,13 +2989,14 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
       nextStep,
       prevStep,
       sectionPayload?.href,
+      protocolOrigin,
       session.sections,
     ],
   );
 
   // Mobile touch selection support (Android WebView fires `selectionchange` on long-press drag)
   useEffect(() => {
-    if (!isMobile || !isReflowable) return;
+    if (!isMobile || !isReflowable || dictLookup) return;
     let timer: number | null = null;
     const onSelChange = () => {
       if (timer !== null) window.clearTimeout(timer);
@@ -2722,7 +3011,7 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
       if (timer !== null) window.clearTimeout(timer);
       document.removeEventListener("selectionchange", onSelChange);
     };
-  }, [handleProseMouseUp, isMobile, isReflowable]);
+  }, [handleProseMouseUp, isMobile, isReflowable,dictLookup]);
 
   useLayoutEffect(() => {
     paperTurnIdRef.current++;
@@ -2734,13 +3023,15 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
     isPaginated,
     isRtl,
     pageTurnMode,
+    options.swipe,
+    inputBlocked,
     stageSize.width,
     stageSize.height,
     sectionPayload,
   ]);
 
   const pageSwipe = usePageSwipe({
-    enabled: isPaginated && !loadingSection && !sectionError,
+    enabled: options.swipe!==false && isPaginated && !inputBlocked,
     pageKey: [
       bookId,
       currentSection,
@@ -2802,28 +3093,6 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
     },
   });
 
-  // Debounced mouse wheel page turning in paginated mode
-  const handlePaginatedWheel = useCallback(
-    (e: React.WheelEvent<HTMLDivElement>) => {
-      if (!isPaginated) return;
-      const delta =
-        Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
-      if (Math.abs(delta) < 12) return;
-      e.preventDefault();
-
-      const now = performance.now();
-      if (now - lastWheelTurnRef.current < 150) return;
-      lastWheelTurnRef.current = now;
-
-      if (delta > 0) {
-        nextStep();
-      } else {
-        prevStep();
-      }
-    },
-    [isPaginated, nextStep, prevStep],
-  );
-
   const handleScrollContainerScroll = useCallback(() => {
     if (isPaginated || !scrollerRef.current) return;
     const el = scrollerRef.current;
@@ -2853,12 +3122,25 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
     [goToSection],
   );
 
+  function openSelectionStudy(text:string,view:StudyView) {
+    const root=proseRef.current;
+    const anchor=selectionState?.textAnchor;
+    const range=root && anchor ? locateExample(root,anchor) : null;
+    const boundary=range ? readBoundary(root,scrollerRef.current,range) : {prefix:"",raw:""};
+    setStudyStart({view,chapter:currentSection,boundary});
+    setSearchInput(text.replace(/\s+/g," ").trim().slice(0,180));
+    window.getSelection()?.removeAllRanges();
+    setSelectionState(null);
+    setReferences(false);setTocOpen(true);
+    setLeftTab("search");
+  }
+
   const handleSelectSearchMatch = useCallback(
     (match: BookSearchMatch) => {
-      const q = searchInput.trim();
+      const q = match.match_text.trim();
       if (!q) return;
       captureReturnPoint(session.sections[currentSection]?.title ?? tr("Bagian {0}", currentSection + 1));
-      setActiveSearchQuery(q);
+      activeSearchRef.current={query:q,occurrence:match.occurrence_in_section,section:match.section_index};
       pendingSearchRef.current = {
         query: q,
         occurrence: match.occurrence_in_section,
@@ -2882,7 +3164,6 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
       captureReturnPoint,
       currentSection,
       revealDomTarget,
-      searchInput,
       session.sections,
       setTabSection,
     ],
@@ -2930,7 +3211,7 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
           tr("Bagian {0}", currentSection + 1),
       );
       pendingRestoreXPathRef.current = bm.xpath ?? null;
-      const snippet = "snippet_text" in bm ? (bm.snippet_text ?? null) : null;
+      const snippet = "snippet_text" in bm ? (bm.snippet_text ?? null) : "label" in bm ? bm.label : null;
       if (bm.chapter_index !== currentSection && isPaginated) resumePageRef.current = bm.page;
       if (bm.chapter_index !== currentSection) excerptRef.current = snippet;
       if (bm.chapter_index === currentSection) {
@@ -2963,29 +3244,39 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
     ],
   );
 
-  const handleReturnToPrevious = useCallback(() => {
-    if (!returnBanner) return;
-    const snap = returnBanner;
-    setReturnBanner(null);
+  function navigateHistory(direction:"past"|"future"|"origin") {
+    const point=snapshot(session.sections[currentSection]?.title ?? tr("Bagian {0}",currentSection+1));
+    const result=direction==="origin"&&returnBanner
+      ? {target:returnBanner,trail:emptyTrail<ReturnSnapshot>()}
+      : travel(trail,point,direction==="future"?"future":"past");
+    if(!result)return;
+    if(!returnBanner)void readingProgress.flush(bookId);
+    const snap=result.target;
+    linkRevision.current++;
+    cancelAnimRef.current?.();
+    pendingHighlightNoteIdRef.current=null;
+    pendingExample.current=null;
+    setTrail(result.trail);
+    setFootnote(null);
+    setSelectionState(null);
+    pendingSearchRef.current=null;
+    pendingPageGoalRef.current=null;
+    pendingAnchorRef.current=null;
     if (snap.sectionIndex !== currentSection) {
       pendingRestoreXPathRef.current = snap.xpath ?? null;
       excerptRef.current = snap.snippet ?? null;
       resumePageRef.current = snap.page + 1;
-      if (!isPaginated && snap.scrollTop) returnTop.current = snap.scrollTop;
+      returnTop.current = isPaginated ? null : snap.scrollTop;
       setTabSection(bookId, snap.sectionIndex);
     } else if (isPaginated) {
-      scrollToPageIndex(snap.page, false);
+      const block=proseRef.current && snap.xpath ? resolveXPath(snap.xpath,proseRef.current) : null;
+      const anchor=resumeRange(block,snap.snippet)??block;
+      const scroller=scrollerRef.current;
+      scrollToPageIndex(scroller&&anchor ? resumePageIndex(snap.page+1,totalPages,anchor,scroller,pageMetrics.stride,isRtl):snap.page,false);
     } else if (scrollerRef.current) {
       scrollerRef.current.scrollTop = snap.scrollTop;
     }
-  }, [
-    bookId,
-    currentSection,
-    isPaginated,
-    returnBanner,
-    scrollToPageIndex,
-    setTabSection,
-  ]);
+  }
 
   const handleOpenRsvp = useCallback(() => {
     if (!proseRef.current) return;
@@ -3154,9 +3445,10 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
     const s = ".hr-book-scope.hr-reader-prose";
 
     const rules: string[] = [
+      `${s} p,${s} li {hyphens:${options.hyphens===false?"none":"auto"}!important;-webkit-hyphens:${options.hyphens===false?"none":"auto"}!important;}`,
       ...(isPdfReflow
         ? [
-            `${s} :is(h1,h2,h3) {text-align:start;text-wrap:balance;} ${s} > :is(h1,h2,h3):first-child {margin-top:0!important;} ${s} table {width:100%;table-layout:fixed;overflow-wrap:anywhere;}`,
+            `${s} :is(h1,h2,h3) {text-align:start;text-wrap:balance;} ${s} > :is(h1,h2,h3):first-child {margin-top:0!important;} ${s} table {width:max-content;min-width:100%;table-layout:auto;}`,
           ]
         : []),
       `${s} { font-family: ${safeFamily} !important; font-size: ${fs}px !important; line-height: ${lh} !important; letter-spacing: ${ls}px !important; color: ${fg} !important; background-color: transparent !important; ${typography.direction === "verticalrl" ? "writing-mode: vertical-rl !important; text-orientation: mixed !important;" : "writing-mode: horizontal-tb !important;"} }`,
@@ -3207,7 +3499,7 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
     typography.font_family,
     typography.font_size_px,
     typography.italic_text,
-    typography.letter_spacing_px,
+    options.wordSpace,options.hyphens,typography.letter_spacing_px,
     typography.line_height,
     typography.paragraph_indent,
     typography.paragraph_spacing_px,
@@ -3227,6 +3519,7 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
     fontSize: `${typography.font_size_px}px`,
     lineHeight: typography.line_height,
     letterSpacing: `${typography.letter_spacing_px}px`,
+    wordSpacing: Math.max(0,Math.min(12,options.wordSpace??0))+"px",
     fontWeight: typography.bold_text ? 600 : 400,
     fontStyle: typography.italic_text ? "italic" : "normal",
     textAlign: typography.text_align === "justify" ? "justify" : "left",
@@ -3300,15 +3593,35 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
 
   const etaLabel = formatEtaMinutes(etaMinutes);
 
+  const shell=useRef<HTMLDivElement>(null);
+  const [fullscreen,setFullscreen]=useState(false);
+  useEffect(()=>{
+    const refresh=()=>setFullscreen(!!shell.current&&document.fullscreenElement===shell.current);
+    document.addEventListener("fullscreenchange",refresh);
+    return ()=>document.removeEventListener("fullscreenchange",refresh);
+  },[]);
+  // A fullscreen reader would otherwise cover the app lock and external dialogs.
+  useLayoutEffect(() => {
+    if (suspended && fullscreen && shell.current === document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => undefined);
+    }
+  }, [fullscreen, suspended]);
+  useEffect(()=>{
+    if(editingNote || suspended){
+      setReferences(false);
+      setIllustration(null);
+    }
+  },[editingNote,suspended]);
   const chromeShown =
-    (!focus.hidden && (!isMobile || mobileChromeVisible)) ||
+    references || (!focus.hidden && mobileChromeVisible) ||
     tocOpen ||
     inspectorOpen ||
     Boolean(editingNote) ||
     readAloudOpen;
 
   return (
-    <div className="hr-open-reader relative flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div ref={shell} style={{backgroundColor:"var(--hr-bg)",visibility:suspended&&fullscreen?"hidden":undefined}} className="hr-open-reader relative flex min-h-0 flex-1 flex-col overflow-hidden">
+      {!chromeShown&&!focus.hidden&&(!isMobile||options.center&&options.center!=="controls")&&<button className="hr-pill-btn absolute right-3 top-3 z-40" onClick={()=>setMobileChromeVisible(true)}>{tr("Panel baca")}</button>}
       {focus.overlay}
       {focus.active && !chromeShown && (
         <div className="flex min-h-10 shrink-0 items-center justify-end px-3">
@@ -3318,21 +3631,31 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
       {chromeShown && <div className="hr-progress-line pointer-events-none absolute inset-x-0 bottom-0 z-20 h-0.5"
         aria-hidden="true" style={{ transformOrigin: isRtl ? "right" : "left", background: "var(--hr-accent)", opacity: .42,
           transform: "scaleX(" + Math.min(1, Math.max(0, computedProgressPct / 100)) + ")" }} />}
-      {returnBanner ? (
+      {returnBanner || trail.future.length ? (
         <div className="hr-popover hr-fade-in absolute bottom-16 left-1/2 z-30 flex w-max max-w-[95%] -translate-x-1/2 flex-wrap items-center justify-center gap-1 rounded-2xl p-2 text-xs">
-          <span className="max-w-52 truncate px-2">{isPaginated
-            ? tr("{0} · hlm. {1}", returnBanner.label, returnBanner.page + 1)
-            : !isReflowable ? tr("Halaman {0}", returnBanner.sectionIndex + 1) : returnBanner.label}</span>
-          <button type="button" className="hr-pill-btn" onClick={handleReturnToPrevious}>
+          {previousStop && <><span className="max-w-52 truncate px-2">{isPaginated
+            ? tr("{0} · hlm. {1}", previousStop.label, previousStop.page + 1)
+            : !isReflowable ? tr("Halaman {0}", previousStop.sectionIndex + 1) : previousStop.label}</span>
+          <button type="button" className="hr-pill-btn" onClick={()=>navigateHistory("past")}>
             <RotateCcw size={14} /> {tr("Kembali")}
           </button>
-          <button type="button" className="hr-btn-primary-sm" onClick={() => setReturnBanner(null)}>
+          {trail.past.length>1 && <button type="button" className="hr-btn-ghost" onClick={()=>navigateHistory("origin")}>{tr("Kembali ke awal penelusuran")}</button>}</>}
+          {!!trail.future.length && <button className="hr-pill-btn" onClick={()=>navigateHistory("future")}><HistoryForward size={14}/>{tr("Maju")}</button>}
+          <button type="button" className="hr-btn-primary-sm" onClick={() => setTrail(emptyTrail())}>
             {tr("Lanjutkan dari sini")}
           </button>
         </div>
       ) : resumeNotice && resumeReady && (
         <div role="status" className="hr-popover hr-fade-in pointer-events-none absolute bottom-16 left-1/2 z-20 w-max max-w-[94%] -translate-x-1/2 rounded-full px-4 py-2 text-xs">
           {tr("Terakhir dibaca {0}", new Date(resumeNotice.updated_at).toLocaleString(appLocale, { dateStyle: "medium", timeStyle: "short" }))}
+          {Date.now()-Date.parse(resumeNotice.updated_at)>=172800000 && (
+            <button data-review type="button" className="hr-btn-ghost pointer-events-auto ml-1 underline"
+              onClick={()=>{
+                CSS.highlights?.delete("hr-resume");setResumeNotice(null);
+                setStudyStart({view:"memory",chapter:currentSection,boundary:readBoundary(proseRef.current,scrollerRef.current)});
+                setLeftTab("search");setReferences(false);setTocOpen(true);
+              }}>{tr("Tinjau sebentar")}</button>
+          )}
         </div>
       )}
       {deletedNote && <UndoNote key={deletedNote.id} note={deletedNote} restore={handleSaveEditedNote} dismiss={() => setDeletedNote(null)} />}
@@ -3366,6 +3689,8 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
             <button
               type="button"
               onClick={() => {
+                setReferences(false);
+                if (!tocOpen) setStudyStart({view:"search"});
                 setTocOpen((v) => !v);
                 if (isMobile) {
                   setInspectorOpen(false);
@@ -3380,6 +3705,12 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
               <ListTree className="h-4 w-4" />
             </button>
 
+            {!isMobile && document.fullscreenEnabled && (
+              <button type="button" className="hr-icon-btn" title={fullscreen?tr("Keluar layar penuh"):tr("Layar penuh")}
+                onClick={()=>void (fullscreen?document.exitFullscreen():shell.current?.requestFullscreen())?.catch(()=>setStatusMessage(tr("Layar penuh tidak tersedia.")))}>
+                {fullscreen?<Minimize2 className="h-4 w-4"/>:<Maximize2 className="h-4 w-4"/>}
+              </button>
+            )}
             {!isMobile && (
               <button
                 type="button"
@@ -3396,7 +3727,8 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
               <button
                 type="button"
                 onClick={() => {
-                  setTocOpen(true);
+                  setReferences(false);setTocOpen(true);
+                  setStudyStart({view:"search"});
                   setLeftTab("search");
                   requestAnimationFrame(() => searchInputRef.current?.focus());
                 }}
@@ -3502,6 +3834,8 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
               <button
                 type="button"
                 onClick={() => {
+                  setReferences(false);
+                  if(!styleReady){setRetryStyle(n=>n+1);return;}
                   setInspectorOpen((v) => !v);
                   setEditingNote(null);
                   if (isMobile) setTocOpen(false);
@@ -3574,6 +3908,7 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
                     key={item.id}
                     type="button"
                     onClick={() => {
+                      setStudyStart({view:"search"});
                       setLeftTab(item.id);
                       if (item.id === "search") {
                         requestAnimationFrame(() =>
@@ -3623,91 +3958,26 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
                 </div>
               </>
             ) : leftTab === "search" ? (
-              <>
-                <div className="px-3 pb-2">
-                  <div className="relative flex items-center">
-                    <input
-                      ref={searchInputRef}
-                      value={searchInput}
-                      onChange={(e) => setSearchInput(e.target.value)}
-                      placeholder={tr("Cari frasa di seluruh buku…")}
-                      className="h-8 w-full rounded-full pr-7 pl-3.5 text-xs outline-none placeholder:text-[var(--hr-text-faint)]"
-                      style={{
-                        backgroundColor: "var(--hr-bg)",
-                        color: "var(--hr-text)",
-                      }}
-                    />
-                    {searchInput && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSearchInput("");
-                          setSearchResults([]);
-                          setActiveSearchQuery("");
-                          clearAntiDriftSearchHighlight();
-                        }}
-                        className="absolute right-2 rounded-full p-0.5 transition-colors hover:bg-[var(--hr-hover)]"
-                        style={{ color: "var(--hr-text-muted)" }}
-                        title={tr("Bersihkan Pencarian")}
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    )}
-                  </div>
-                  <div
-                    className="mt-1.5 flex items-center justify-between px-1 text-[10px]"
-                    style={{ color: "var(--hr-text-faint)" }}
-                  >
-                    <span>
-                      {searching
-                        ? tr("Mencari…")
-                        : searchInput.trim().length < 2
-                          ? tr("Ketik min. 2 karakter")
-                          : tr("{0} hasil ditemukan", searchResults.length)}
-                    </span>
-                    <span className="tabular-nums">Ctrl+F</span>
-                  </div>
-                </div>
-                <div className="flex-1 overflow-y-auto px-2.5 pb-3">
-                  {searchResults.length === 0 &&
-                  !searching &&
-                  searchInput.trim().length >= 2 ? (
-                    <div
-                      className="px-2 py-8 text-center text-xs"
-                      style={{ color: "var(--hr-text-faint)" }}
-                    >
-                      {tr("Tidak ditemukan kecocokan.")}
-                    </div>
-                  ) : (
-                    <div className="flex flex-col gap-1.5">
-                      {searchResults.map((match, idx) => (
-                        <button
-                          key={`${match.section_index}-${match.occurrence_in_section}-${idx}`}
-                          type="button"
-                          onClick={() => handleSelectSearchMatch(match)}
-                          className="rounded-xl p-2.5 text-left transition-colors hover:bg-[var(--hr-hover)]"
-                          style={{
-                            backgroundColor: "var(--hr-bg)",
-                          }}
-                        >
-                          <div
-                            className="truncate text-[11px] font-medium"
-                            style={{ color: "var(--hr-text)" }}
-                          >
-                            {match.section_title}
-                          </div>
-                          <div
-                            className="mt-1 line-clamp-3 text-[11px] leading-snug"
-                            style={{ color: "var(--hr-text-muted)" }}
-                          >
-                            {match.snippet}
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </>
+              <Suspense fallback={null}><ReaderStudy key={bookId+":"+currentSection+":"+studyStart.revision}
+                bookId={bookId} chapter={currentSection} total={totalUnits}
+                page={isPaginated ? currentPage+1 : null}
+                initial={studyStart.view} inputRef={searchInputRef} query={searchInput}
+                getBoundary={()=>studyStart.chapter===currentSection && studyStart.boundary
+                  ? studyStart.boundary : readBoundary(proseRef.current,scrollerRef.current)}
+                getText={()=>proseRef.current?.textContent??""}
+                title={(i)=>isPdf||!isReflowable ? tr("Halaman {0}",i+1) : session.sections[i]?.title || tr("Bagian {0}",i+1)}
+                progress={session.progress} history={history} notes={visibleBookNotes}
+                onChange={value=>{
+                  setSearchInput(value);
+                  if(!value){activeSearchRef.current=null;clearAntiDriftSearchHighlight()}
+                }}
+                onHit={match=>{
+                  handleSelectSearchMatch(match);
+                  if(isMobile)setTocOpen(false);
+                }}
+                onNote={note=>{handleJumpToNote(note);if(isMobile)setTocOpen(false)}}
+                onPoint={point=>{handleJumpToBookmark(point);if(isMobile)setTocOpen(false)}}
+              /></Suspense>
             ) : leftTab === "bookmarks" ? (
               <>
                 <div className="space-y-1.5 px-3 pb-2">
@@ -3928,7 +4198,9 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
         {isPdf && !isPdfReflow ? (
           <Suspense fallback={<p className="m-auto text-sm">{tr("Memuat…")}</p>}>
           <PdfCanvasViewer
-            motion={pageTurnMode}
+            key={bookId}
+            suspended={suspended}
+            motion={pageTurnMode} allowSwipe={!suspended&&options.swipe!==false}
             rtl={isRtl}
             bookId={bookId}
             protocolOrigin={protocolOrigin}
@@ -3936,7 +4208,7 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
             hasCover={Boolean(session.book.cover_hash)}
             notes={visibleBookNotes}
             onInkActive={setInkActive}
-            onSwitchToReflow={() => setPdfViewMode("reflow")}
+            onSwitchToReflow={switchPdfMode}
             onTotalPagesLoaded={setPdfPageCount}
             onOutlineLoaded={setPdfOutline}
             onChangePage={(page) => goToSection(page)}
@@ -3951,7 +4223,7 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
           </Suspense>
         ) : isComic ? (
           <ComicViewer
-            motion={pageTurnMode}
+            motion={pageTurnMode} allowSwipe={!suspended&&options.swipe!==false}
             bookId={bookId}
             protocolOrigin={protocolOrigin}
             totalPages={totalUnits}
@@ -3961,7 +4233,7 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
           />
         ) : isFixedDoc ? (
           <FixedDocumentViewer
-            motion={pageTurnMode}
+            motion={pageTurnMode} allowSwipe={!suspended&&options.swipe!==false}
             rtl={isRtl}
             bookId={bookId}
             format={format}
@@ -3974,7 +4246,6 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
           />
         ) : (
           <div
-            onWheel={isPaginated ? handlePaginatedWheel : undefined}
             className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
             style={{
               backgroundColor: effectivePaperColors.bg,
@@ -4002,7 +4273,7 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
                   >
                     <button
                       type="button"
-                      onClick={() => setPdfViewMode("fixed")}
+                      onClick={() => switchPdfMode("fixed")}
                       className="hr-segment-btn"
                       data-active={false}
                     >
@@ -4012,10 +4283,21 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
                     <button
                       type="button"
                       className="hr-segment-btn"
-                      data-active={true}
+                      data-active={!adaptive}
+                      aria-pressed={!adaptive}
+                      onClick={() => switchPdfMode("reflow")}
                     >
-                      <AlignLeft className="h-3.5 w-3.5" />
+                      <AlignLeft className="hidden h-3.5 w-3.5 sm:block" />
                       <span>{tr("Teks")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="hr-segment-btn"
+                      data-active={adaptive}
+                      aria-pressed={adaptive}
+                      onClick={() => switchPdfMode("adaptive")}
+                    >
+                      {tr("Adaptif")}
                     </button>
                   </div>
                   <span
@@ -4033,6 +4315,7 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
                     (pdfReflowMeta.usedOcr && !pdfReflowMeta.hasDigital)
                   }
                   onClick={() => {
+                    switchPdfMode("reflow");
                     setPdfSource({
                       key: sourceKey,
                       mode: pdfReflowMeta.usedOcr ? "digital" : "image",
@@ -4051,8 +4334,15 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
                 </button>
               </div>
             )}
+            {adaptive && adaptiveWarning && !loadingSection && sectionPayload?.html && (
+              <button type="button" className="hr-btn-ghost self-center text-xs"
+                onClick={() => switchPdfMode("fixed")}>
+                {tr("Periksa tata letak di halaman asli")}
+              </button>
+            )}
             <div
-              ref={stageRef}
+              ref={el=>{stageRef.current=el;gestures.host.current=el;}}
+              style={{touchAction:options.pinch?"pan-y":undefined}}
               className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
             >
               {/* Scoped book stylesheet -> User Typography Override -> Per-Book Custom CSS */}
@@ -4060,7 +4350,7 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
                 <style data-yomiri-book-css="true">{scopedCssText}</style>
               )}
               <style data-yomiri-user-typo="true">{userTypographyCss}</style>
-              {bookStyleOverride?.custom_css && (
+              {bookStyleOverride?.enabled && bookStyleOverride.custom_css && (
                 <style data-yomiri-per-book-css="true">
                   {bookStyleOverride.custom_css}
                 </style>
@@ -4275,6 +4565,7 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
                     paddingTop: `${pageMetrics.padY}px`,
                     paddingBottom: `${pageMetrics.padY}px`,
                   }}
+                  onAuxClick={e=>{if(e.target instanceof Element && e.target.closest("a"))e.preventDefault()}}
                   onClick={handleProseClick}
                   onMouseUp={handleProseMouseUp}
                   {...pageSwipe}
@@ -4298,7 +4589,7 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
                       }}
                     >
                       <article
-                        id="yomiri-prose-root"
+                        id="yomiri-prose-root" lang={session.metadata.language||undefined}
                         ref={proseRef}
                         className={`hr-book-scope hr-reader-prose ${typography.paragraph_focus ? "hr-focus-mode" : ""}`}
                         style={proseInlineStyle}
@@ -4333,16 +4624,17 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
                 <div
                   ref={scrollerRef}
                   onScroll={handleScrollContainerScroll}
+                  onAuxClick={e=>{if(e.target instanceof Element && e.target.closest("a"))e.preventDefault()}}
                   onClick={handleProseClick}
                   onMouseUp={handleProseMouseUp}
                   className="flex-1 overflow-y-auto"
                 >
                   <article
-                    id="yomiri-prose-root"
+                    id="yomiri-prose-root" lang={session.metadata.language||undefined}
                     ref={proseRef}
                     className={`hr-book-scope hr-reader-prose mx-auto ${typography.paragraph_focus ? "hr-focus-mode" : ""}`}
                     style={{
-                      maxWidth: "860px",
+                      maxWidth: measure+"px",
                       paddingLeft: isMobile
                         ? "22px"
                         : `${typography.margin_horizontal_px}px`,
@@ -4401,6 +4693,19 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
           </div>
         )}
 
+        {references && !suspended && <ReferencePanel
+          primary={session} sheet={referenceSheet} start={currentSection} primaryReflow={isPdfReflow}
+          origin={protocolOrigin} outline={effectiveToc} onImage={setIllustration}
+          onClose={closeReferences}
+          onOpen={point=>{
+            closeReferences();
+            const note=point.noteId && bookNotes.find(n=>n.id===point.noteId && !n.deleted_at);
+            if(note)handleJumpToNote(note);
+            else goToSection(point.index,{anchor:point.anchor,xpath:point.xpath,recordReturn:true});
+          }}
+          onSaved={mark=>setBookBookmarks(old=>[mark,...old.filter(m=>m.id!==mark.id)])}
+        />}
+        {illustration && !suspended && <Illustration src={illustration} onClose={()=>setIllustration(null)}/>}
         {/* Right Sidebars: Typography Inspector OR Note Editor Drawer */}
         {editingNote ? (
           isMobile ? (
@@ -4410,7 +4715,7 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
               onClick={() => setEditingNote(null)}
             >
               <div onClick={(e) => e.stopPropagation()}>
-                <NoteEditorDrawer key={editingNote.id}
+                <Suspense fallback={null}><NoteEditorDrawer key={editingNote.id}
                   note={editingNote}
                   availableTags={globalNoteTags}
                   onSave={handleSaveEditedNote}
@@ -4429,11 +4734,11 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
                   }
                   onClose={() => setEditingNote(null)}
                   mobileSheet
-                />
+                /></Suspense>
               </div>
             </div>
           ) : (
-            <NoteEditorDrawer key={editingNote.id}
+            <Suspense fallback={null}><NoteEditorDrawer key={editingNote.id}
               note={editingNote}
               availableTags={globalNoteTags}
               onSave={handleSaveEditedNote}
@@ -4451,7 +4756,7 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
                 })
               }
               onClose={() => setEditingNote(null)}
-            />
+            /></Suspense>
           )
         ) : (
           isReflowable &&
@@ -4463,7 +4768,7 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
               onClick={() => setInspectorOpen(false)}
             >
               <div onClick={(e) => e.stopPropagation()}>
-                <TypographyInspector
+                <Suspense fallback={null}><TypographyInspector format={format} applyBook={applyBookProfile}
                   bookId={bookId}
                   theme={theme}
                   typography={typography}
@@ -4483,11 +4788,11 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
                   onOpenRsvp={handleOpenRsvp}
                   mobileSheet
                   onClose={() => setInspectorOpen(false)}
-                />
+                /></Suspense>
               </div>
             </div>
           ) : (
-            <TypographyInspector
+            <Suspense fallback={null}><TypographyInspector format={format} applyBook={applyBookProfile}
               bookId={bookId}
               theme={theme}
               typography={typography}
@@ -4505,7 +4810,7 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
               onDeleteTextRule={handleDeleteTextRule}
               onToggleAutoScroll={() => setAutoScrollActive((v) => !v)}
               onOpenRsvp={handleOpenRsvp}
-            />
+            /></Suspense>
           ))
         )}
       </div>
@@ -4523,23 +4828,29 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
           }}
         >
           {focus.button}
+          <button type="button" className="hr-icon-btn shrink-0" aria-label={tr("Pratinjau referensi")}
+            title={tr("Pratinjau referensi")} aria-expanded={references} data-active={references} ref={referenceButton}
+            onClick={()=>{
+              if(references){closeReferences();return}
+              void readingProgress.flush(bookId);
+              setTocOpen(false);setInspectorOpen(false);setEditingNote(null);
+              setReferenceSheet(window.matchMedia("(max-width: 959px)").matches);
+              setFootnote(null);setSelectionState(null);setReferences(true);
+            }}><Columns2 size={16}/></button>
           <span className="shrink-0 font-medium tabular-nums">
             {computedProgressPct.toFixed(1)}%
           </span>
           <input
             type="range"
-            min={0}
-            max={
-              isPaginated && totalUnits === 1
-                ? Math.max(totalPages - 1, 0)
-                : Math.max(totalUnits - 1, 0)
-            }
-            value={
-              isPaginated && totalUnits === 1 ? currentPage : currentSection
-            }
+            aria-label={tr("Posisi membaca")}
+            aria-valuetext={sliderText}
+            aria-description={sliderText}
+            min={1}
+            max={sliderTotal}
+            value={sliderValue}
             onChange={(e) => {
-              const val = Number(e.target.value);
-              if (isPaginated && totalUnits === 1) {
+              const val = Number(e.target.value) - 1;
+              if (withinSection) {
                 scrollToPageIndex(val, false);
               } else {
                 goToSection(val, { pageGoal: "start" });
@@ -4590,6 +4901,13 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
           onAddNote={(style, colorHex) =>
             void persistSelectionAsNote(selectionState, style, colorHex, true)
           }
+          onCorrect={isPdfReflow && selectionState.canCorrect && selectionState.anchor.text.length <= 256
+            ? (text) => {
+                setSelectionState(null);
+                window.getSelection()?.removeAllRanges();
+                setCorrection(text);
+              }
+            : undefined}
           onCopy={(text) => {
             void navigator.clipboard.writeText(text);
             window.getSelection()?.removeAllRanges();
@@ -4615,32 +4933,56 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
               ? `${selectionState.textAnchor.text_quote.prefix}${selectionState.textAnchor.text_quote.exact}${selectionState.textAnchor.text_quote.suffix}`.trim()
               : undefined;
             setSelectionState(null);
-            setDictLookup({ word: text, sentence, rect });
+            const anchor=selectionState.textAnchor;
+            const range=anchor&&proseRef.current?locateExample(proseRef.current,anchor):null;
+            const paragraph=range?.startContainer.parentElement?.closest("p,li,blockquote,h1,h2,h3,td")?.textContent?.trim();
+            window.getSelection()?.removeAllRanges();
+            setDictLookup({word:text,sentence,rect,anchor,paragraph:paragraph||sentence||text,
+              chapter:selectionState.pageIndex??anchor?.spine_index??currentSection});
           }}
           onReadFromHere={
             isReflowable || isPdf
               ? (text) => {
+                  const anchor=selectionState.textAnchor;
+                  const range=anchor&&proseRef.current?locateExample(proseRef.current,anchor):null;
+                  const page=selectionState.pageIndex;
                   setSelectionState(null);
-                  void buildAndStartReadAloud(text);
+                  window.getSelection()?.removeAllRanges();
+                  if(isPdf && page!==undefined && page!==currentSection){
+                    pauseSpeech();
+                    pendingSelection.current={page,text};
+                    readAloudPendingContinueRef.current=page;
+                    setTabSection(bookId,page);
+                  }else void buildAndStartReadAloud(text,range);
                 }
               : undefined
           }
-          onSearchInBook={
-            isReflowable
-              ? (text) => {
-                  setSelectionState(null);
-                  setTocOpen(true);
-                  setLeftTab("search");
-                  setSearchInput(text.slice(0, 64));
-                }
-              : undefined
-          }
+          onStudy={(text)=>openSelectionStudy(text,"assistant")}
+          onSearchInBook={(text)=>openSelectionStudy(text,"search")}
           onSearchWeb={(text) => {
             setSelectionState(null);
             openWebSearch(text);
           }}
           onDismiss={() => setSelectionState(null)}
         />
+      )}
+
+      {correction && (
+        <Suspense fallback={null}><PdfCorrection
+          original={correction}
+          onClose={() => setCorrection(null)}
+          onSave={async replacement => {
+            const now = new Date().toISOString();
+            await handleUpsertTextRule({
+              id: "", book_id: bookId, name: correction.slice(0, 24),
+              pattern: correction, replacement, action: "replace",
+              is_regex: false, case_sensitive: true, enabled: true,
+              sort_order: textRules.length, created_at: now, updated_at: now,
+            });
+            setStatusMessage(tr("Koreksi tersimpan."));
+            setCorrection(null);
+          }}
+        /></Suspense>
       )}
 
       {/* Overlapping Highlights Disambiguation Popover */}
@@ -4723,7 +5065,7 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
       )}
 
       {/* Inline Footnote Popover */}
-      {footnote && (
+      {footnote && !suspended && (
         <FootnotePopover
           footnote={footnote}
           onJumpToSource={() => {
@@ -4742,13 +5084,13 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
 
       {/* Host-Layer RSVP Speed Reading Modal */}
       {rsvpState && (
-        <RsvpOverlay
+        <Suspense fallback={null}><RsvpOverlay
           tokens={rsvpState.tokens}
           onPlayingChange={setRsvpPlaying}
           initialWpm={typography.rsvp_wpm}
           onChangeWpm={(wpm) => handlePatchTypography({ rsvp_wpm: wpm })}
           onClose={handleCloseRsvp}
-        />
+        /></Suspense>
       )}
 
       {/* Quote Card Studio Modal */}
@@ -4765,10 +5107,12 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
         <DictionaryPopover
           bookId={bookId}
           chapterTitle={
-            session.sections[currentSection]?.title ??
-            tr("Bagian {0}", currentSection + 1)
+            session.sections[dictLookup.chapter]?.title ??
+            tr("Bagian {0}", dictLookup.chapter + 1)
           }
           initialWord={dictLookup.word}
+          chapter={dictLookup.chapter} anchor={dictLookup.anchor} language={session.metadata.language}
+          paragraph={dictLookup.paragraph} pause={pauseSpeech}
           contextSentence={dictLookup.sentence}
           rect={dictLookup.rect}
           onClose={() => setDictLookup(null)}
@@ -4784,6 +5128,29 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
       {readAloudOpen && (
         <ReadAloudBar
           playing={readAloudPlaying}
+          preferences={audioOptions??{}}
+          updatePreferences={patch=>{
+            setSoundPrefs(patch);
+            native.current.update(sleepDeadlineRef.current,soundPrefs.current?.unplug!==false);
+            if(patch.pronunciation!==undefined||patch.skip!==undefined||patch.pauses!==undefined){
+              const previous=readAloudSegmentsRef.current[speechCursor.current];
+              if(!previous)return;
+              const items=planSpeech(speechSource.current,soundPrefs.current);
+              pauseSpeech();
+              if(!items.length){stopReadAloud();return;}
+              const found=resumeSpeech(items,currentSection,{chapter:currentSection,index:previous.index,excerpt:speechExcerpt(previous.rawText)});
+              const index=found>=0?found:findInitialSegmentIndex(items,scrollerRef.current,previous.rawText,previous.range);
+              readAloudSegmentsRef.current=items;
+              setReadAloudTotal(items.length);
+              speechTime.current=Array(items.length+1).fill(0);
+              for(let i=items.length-1;i>=0;i--)speechTime.current[i]=speechTime.current[i+1]+duration(items[i],readAloudRate,soundPrefs.current?.pauses);
+              if(readAloudPlaying)speakSegmentAt(index);
+              else syncSpeech.current(index,false);
+            }
+          }}
+          minutes={Math.ceil((speechTime.current[readAloudIndex]??0)/60)}
+          onBookmark={()=>{const segment=readAloudSegmentsRef.current[readAloudIndex];if(segment)void handleToggleBookmark(segment);}}
+          onSkip={seconds=>seekSpeech(skipSpeech(readAloudSegmentsRef.current,readAloudIndex,seconds,readAloudRate,soundPrefs.current?.pauses))}
           currentIndex={readAloudIndex}
           totalSegments={readAloudTotal}
           activeText={readAloudActiveText}
@@ -4794,23 +5161,27 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
           sleepRemainingSec={sleepRemainingSec}
           onTogglePlay={handleToggleReadAloud}
           onPrev={() => {
-            if (readAloudIndex > 0) speakSegmentAt(readAloudIndex - 1);
+            if (readAloudIndex > 0) seekSpeech(readAloudIndex - 1);
           }}
           onNext={() => {
             if (readAloudIndex + 1 < readAloudTotal) {
-              speakSegmentAt(readAloudIndex + 1);
+              seekSpeech(readAloudIndex + 1);
             }
           }}
           onStop={stopReadAloud}
           onChangeRate={(r) => {
-            setReadAloudRate(r);
+            setSoundPrefs({rate:r});setReadAloudRate(r);
             readAloudRateRef.current = r;
+            const items=readAloudSegmentsRef.current;
+            for(let i=items.length-1;i>=0;i--)speechTime.current[i]=speechTime.current[i+1]+duration(items[i],r,soundPrefs.current?.pauses);
             if (readAloudPlaying) speakSegmentAt(readAloudIndex);
+            else pauseSpeech();
           }}
           onChangeVoice={(uri) => {
-            setReadAloudVoiceUri(uri);
+            setSoundPrefs({voice:uri});setReadAloudVoiceUri(uri);
             readAloudVoiceRef.current = uri;
             if (readAloudPlaying) speakSegmentAt(readAloudIndex);
+            else pauseSpeech();
           }}
           onRefreshVoices={refreshReadAloudVoices}
           onChangeSleepMode={setSleepMode}

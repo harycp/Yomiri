@@ -209,7 +209,9 @@ export function findFirstVisibleBlock(
 
   if (!bestEl) return null;
   const xpath = getXPathForNode(bestEl, proseRoot);
-  const text = visibleExcerpt(bestEl, vpRect) || (bestEl.textContent ?? "").replace(/\s+/g, " ").trim();
+  const text =
+    visibleExcerpt(bestEl, vpRect) ||
+    (bestEl.textContent ?? "").replace(/\s+/g, " ").trim();
   const snippet = text.length > 120 ? `${text.slice(0, 117)}…` : text;
   return { xpath, cfi: "", snippet };
 }
@@ -219,28 +221,42 @@ export function findFirstVisibleBlock(
 function visibleExcerpt(block: HTMLElement, view: DOMRect) {
   const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
   const range = document.createRange();
-  const intersects = () => Array.from(range.getClientRects()).some((r) =>
-    r.width > 0 && r.height > 0 && r.right > view.left + 1 && r.left < view.right - 1 &&
-    r.bottom > view.top + 3 && r.top < view.bottom - 1);
+  const intersects = () =>
+    Array.from(range.getClientRects()).some(
+      (r) =>
+        r.width > 0 &&
+        r.height > 0 &&
+        r.right > view.left + 1 &&
+        r.left < view.right - 1 &&
+        r.bottom > view.top + 3 &&
+        r.top < view.bottom - 1,
+    );
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const value = node.textContent ?? "";
     if (!value.trim()) continue;
     range.selectNodeContents(node);
     if (!intersects()) continue;
-    let lo = 0, hi = value.length;
+    let lo = 0,
+      hi = value.length;
     while (hi - lo > 1) {
       const mid = (lo + hi) >>> 1;
       range.setEnd(node, mid);
       if (intersects()) hi = mid;
       else lo = mid;
     }
-    const excerpt = value.slice(lo, lo + 96).trim().replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g, "");
+    const excerpt = value
+      .slice(lo, lo + 96)
+      .trim()
+      .replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g, "");
     if (excerpt) return excerpt;
   }
   return "";
 }
 
-export function resumeRange(block: Element | null, snippet?: string | null): Range | null {
+export function resumeRange(
+  block: Element | null,
+  snippet?: string | null,
+): Range | null {
   if (!block || !snippet) return null;
   const text = block.textContent ?? "";
   if (text.indexOf(snippet) !== text.lastIndexOf(snippet)) return null;
@@ -309,49 +325,53 @@ export function resolveInternalLink(
 ): ResolvedInternalLink | null {
   const trimmed = clickedHref.trim();
   if (!trimmed) return null;
-  const lower = trimmed.toLowerCase();
+  const { path, fragment } = splitHrefFragment(trimmed);
+  const raw = decodeSafe(path.split("?")[0]).replace(/\\/g, "/");
+  // A foreign URL must never become a chapter match via its last filename.
   if (
-    lower.startsWith("http://") ||
-    lower.startsWith("https://") ||
-    lower.startsWith("mailto:") ||
-    lower.startsWith("javascript:")
-  ) {
+    /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(raw.trim()) ||
+    /[\u0000-\u001f]/.test(raw) ||
+    fragment?.includes("\0")
+  )
     return null;
-  }
-
-  const hashIdx = trimmed.indexOf("#");
-  const rawPath = hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed;
-  const fragment =
-    hashIdx >= 0 && hashIdx + 1 < trimmed.length
-      ? decodeSafe(trimmed.slice(hashIdx + 1))
-      : null;
-
-  if (!rawPath) {
+  if (!raw) {
+    if (
+      !Number.isInteger(currentSectionIndex) ||
+      currentSectionIndex < 0 ||
+      currentSectionIndex >= sections.length
+    )
+      return null;
     return { sectionIndex: currentSectionIndex, fragment };
   }
-
-  const baseDir = currentSectionHref.includes("/")
-    ? currentSectionHref.slice(0, currentSectionHref.lastIndexOf("/"))
-    : "";
-  const resolvedPath = normalizeArchivePath(baseDir, rawPath);
-  const resolvedLower = resolvedPath.toLowerCase();
-
-  const exactIdx = sections.findIndex(
-    (s) => s.href.toLowerCase() === resolvedLower,
+  const sectionPath = (href: string) =>
+    decodeSafe(href.split(/[?#]/, 1)[0]).replace(/\\/g, "/");
+  const base = sectionPath(currentSectionHref);
+  const resolved = normalizeArchivePath(
+    base.slice(0, base.lastIndexOf("/") + 1),
+    raw,
   );
-  if (exactIdx >= 0) {
-    return { sectionIndex: exactIdx, fragment };
+  if (!resolved) return null;
+  const lower = resolved.toLowerCase(),
+    file = lower.split("/").pop();
+  let best = 0,
+    candidate = -1;
+  for (let i = 0; i < sections.length; i++) {
+    const local = normalizeArchivePath("", sectionPath(sections[i].href));
+    const folded = local.toLowerCase();
+    const rank =
+      local === resolved
+        ? 3
+        : folded === lower
+          ? 2
+          : folded.split("/").pop() === file
+            ? 1
+            : 0;
+    if (rank > best) {
+      best = rank;
+      candidate = i;
+    } else if (rank === best) candidate = -1;
   }
-
-  // Fallback: match by filename tail
-  const targetFile = resolvedLower.split("/").pop() ?? resolvedLower;
-  const tailIdx = sections.findIndex(
-    (s) => (s.href.toLowerCase().split("/").pop() ?? "") === targetFile,
-  );
-  if (tailIdx >= 0) {
-    return { sectionIndex: tailIdx, fragment };
-  }
-
+  if (candidate >= 0) return { sectionIndex: candidate, fragment };
   return null;
 }
 
@@ -376,7 +396,7 @@ function decodeSafe(value: string): string {
 }
 
 function normalizeArchivePath(baseDir: string, relative: string): string {
-  const cleaned = relative.split("?")[0].replace(/\\/g, "/");
+  const cleaned = relative;
   const combined =
     cleaned.startsWith("/") || !baseDir
       ? cleaned.replace(/^\/+/, "")
@@ -386,6 +406,7 @@ function normalizeArchivePath(baseDir: string, relative: string): string {
   for (const seg of combined.split("/")) {
     if (!seg || seg === ".") continue;
     if (seg === "..") {
+      if (!stack.length) return "";
       stack.pop();
     } else {
       stack.push(seg);
@@ -395,9 +416,8 @@ function normalizeArchivePath(baseDir: string, relative: string): string {
 }
 
 /**
- * Highlights all occurrences of `query` inside `proseRoot` using the CSS Custom Highlight API
- * (`CSS.highlights`) WITHOUT mutating any DOM TextNode (preserves anti-drift offsets).
- * Returns the DOM `Range` of the requested `targetOccurrence` so the reader can jump to it.
+ * Locate the chosen occurrence across inline markup without changing book
+ * text. Highlight only the cited range so later occurrences stay undisclosed.
  */
 export function applyAntiDriftSearchHighlight(
   proseRoot: HTMLElement,
@@ -405,53 +425,54 @@ export function applyAntiDriftSearchHighlight(
   targetOccurrence = 0,
 ): Range | null {
   clearAntiDriftSearchHighlight();
-  const needle = query.trim().toLowerCase();
-  if (!needle) return null;
-
+  if (!query.trim()) return null;
   const walker = document.createTreeWalker(proseRoot, NodeFilter.SHOW_TEXT);
-  const ranges: Range[] = [];
-  let targetRange: Range | null = null;
-
-  let current = walker.nextNode();
-  while (current) {
-    const text = current.nodeValue ?? "";
-    const lower = text.toLowerCase();
-    let searchFrom = 0;
-
-    while (searchFrom < lower.length) {
-      const idx = lower.indexOf(needle, searchFrom);
-      if (idx < 0) break;
-      const range = document.createRange();
-      range.setStart(current, idx);
-      range.setEnd(current, idx + needle.length);
-      if (ranges.length === targetOccurrence) {
-        targetRange = range;
-      }
-      ranges.push(range);
-      searchFrom = idx + needle.length;
+  const chunks: string[] = [];
+  const positions: { node: Node; offset: number }[] = [];
+  let length = 0;
+  let previous: Element | null = null;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const value = node.nodeValue;
+    if (!value) continue;
+    const block =
+      node.parentElement?.closest(
+        "p,li,td,blockquote,div,h1,h2,h3,h4,h5,h6,section",
+      ) ?? null;
+    if (previous !== block && length) {
+      chunks.push(" ");
+      length++;
     }
-
-    current = walker.nextNode();
+    previous = block;
+    positions.push({ node, offset: length });
+    chunks.push(value);
+    length += value.length;
   }
-
-  // Register via CSS Custom Highlight API when supported by WebView2 / Chromium / WebKit
-  const cssApi = CSS as unknown as {
-    highlights?: Map<string, unknown>;
-  };
-  const HighlightCtor = (
-    window as unknown as {
-      Highlight?: new (...items: Range[]) => unknown;
+  const pattern = query
+    .trim()
+    .split(/\s+/)
+    .map((s) => s.replace(/[.*+?^$()|[\]\\{}]/g, "\\$&"))
+    .join("\\s+");
+  const matches = chunks.join("").matchAll(new RegExp(pattern, "giu"));
+  let seen = 0;
+  for (const match of matches) {
+    if (seen++ !== targetOccurrence) continue;
+    const start = match.index,
+      end = start + match[0].length;
+    let first = positions.length - 1;
+    while (first >= 0 && positions[first].offset >= end) first--;
+    const b = positions[first];
+    while (first >= 0 && positions[first].offset > start) first--;
+    const a = positions[first];
+    if (!a || !b) return null;
+    const range = document.createRange();
+    range.setStart(a.node, start - a.offset);
+    range.setEnd(b.node, end - b.offset);
+    if (CSS.highlights && typeof Highlight !== "undefined") {
+      CSS.highlights.set("hr-search-active", new Highlight(range));
     }
-  ).Highlight;
-
-  if (cssApi.highlights && HighlightCtor && ranges.length > 0) {
-    cssApi.highlights.set("hr-search-hit", new HighlightCtor(...ranges));
-    if (targetRange) {
-      cssApi.highlights.set("hr-search-active", new HighlightCtor(targetRange));
-    }
+    return range;
   }
-
-  return targetRange ?? ranges[0] ?? null;
+  return null;
 }
 
 export function clearAntiDriftSearchHighlight(): void {

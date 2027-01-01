@@ -220,16 +220,25 @@ pub fn lookup_across_dictionaries(
         });
     }
 
+    if trimmed.len() > 4096 || trimmed.contains(char::is_control) {
+        return Err(YomiriError::ValidationError("Istilah tidak valid".into()));
+    }
     let dicts = storage.list_local_dictionaries()?;
+    let mut attempted = false;
+    let mut available = false;
     let mut entries = Vec::new();
     let mut suggestions = Vec::new();
 
     for dict in dicts.into_iter().filter(|d| d.enabled) {
+        attempted = true;
         let Ok(handle) = pool.get_or_open(storage, &dict.id) else {
             continue;
         };
         if let Ok(hits) = handle.lookup_entries(&dict.id, &dict.name, trimmed, protocol_origin) {
+            available = true;
             entries.extend(hits);
+        } else {
+            continue;
         }
         if entries.is_empty() && suggestions.len() < 8 {
             for sug in handle.suggest(trimmed, 8 - suggestions.len()) {
@@ -240,6 +249,9 @@ pub fn lookup_across_dictionaries(
         }
     }
 
+    if attempted && !available {
+        return Err(YomiriError::StorageError("Kamus belum dapat dibuka".into()));
+    }
     Ok(DictionaryLookupResult {
         query: trimmed.to_string(),
         entries,

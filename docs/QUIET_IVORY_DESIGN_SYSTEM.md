@@ -227,6 +227,10 @@ Konsistensi bentuk di **Quiet Ivory** mengikuti tingkat kedekatan dan ukuran ele
 
 ### 6.2 Ruang Baca (`ReaderWorkspace.tsx`, `TocTree.tsx`, `PdfCanvasViewer.tsx`, `FixedDocumentViewer.tsx`, `ComicViewer.tsx`, `OcrPopoverControl.tsx`)
 
+Panel dua bahasa menempatkan teks asli di atas padanan frasa lokal dalam satu panel kamus yang bisa digulir. Tampilkan jumlah kata yang belum diterjemahkan. Pertahankan isi asli dokumen, sorotan dan jangkar seleksi. Simpan kontrol pengucapan, estimasi waktu, lompat singkat dan penanda audio di panel pemutar agar bilah utama tetap ringkas. Notifikasi layar kunci hanya memuat nama aplikasi dan kontrol umum.
+
+Pada pengembangan v0.6.0, pemilih mode PDF menggunakan satu segmen **Asli | Teks | Adaptif**. Pertahankan warna asli ilustrasi, tampilkan konteks lanjutan dengan tinta lebih ringan, dan biarkan tabel lebar menerima geseran sendiri. Koreksi tersedia pada seleksi singkat yang dapat diganti utuh.
+
 - **Top Bar (`h-12`)**: Tombol ghost `← Pustaka`, ikon panel kiri, ikon pencarian buku (`Ctrl+F` aktif di seluruh format termasuk teks hasil pengenalan gambar), ikon **Baca Suara** (`Headphones`), ikon bookmark (`--hr-amber` hanya saat halaman ditandai), tombol ikon **Kirim ke Kindle**, info judul + bab ringkas, stepper halaman `tabular-nums`, dan pil `Aa`.
 - **Kontrol Baca Suara (`ReadAloudBar.tsx`)**: Bilah sekunder tonal (`--hr-surface`, `border-b var(--hr-border-subtle)`) dengan tombol putar/jeda, kalimat sebelum/berikutnya, kecepatan (`0.5×`–`2.5×`), pemilih suara lokal, dan pengatur waktu tidur (`Mati` / `15` / `30` / `45` / `60 mnt` / `Akhir bab`). Kalimat aktif disorot murni via `::highlight(hr-read-aloud)` tanpa mutasi DOM.
 - **Popover Kamus Lokal (`DictionaryPopover.tsx`)**: Memakai `.hr-popover rounded-2xl`, entri arti ter-sanitasi di dalam `.hr-dict-scope` + tautan silang antar-entri, tombol **Simpan ke Kosakata**, serta pemicu dari `SelectionPopover` (**Arti** & **Baca dari sini**).
@@ -241,7 +245,7 @@ Konsistensi bentuk di **Quiet Ivory** mengikuti tingkat kedekatan dan ukuran ele
   - Pita bookmark di sudut kanan atas halaman memakai `--hr-accent` / `--hr-accent-fg` atau penanda sunyi.
   - Zen Focus Card dan Return Banner tampil sebagai permukaan melayang bersih (`rounded-2xl` / `rounded-full`).
 - **Fixed-Layout (PDF, XPS/OXPS, OFD, PPTX/PPT, DjVu & Komik)**:
-  - Toolbar sekunder memakai `h-11` dengan `.hr-segment` (`Tunggal | Dua halaman | Gulir`), `.hr-segment` perpindahan mode PDF (`Asli | Teks`), `.hr-btn-ghost` untuk seluruh aksi ringan (`Sampul solo`, `Tinta PDF`, `Kenali teks`, `Catatan pembicara`, `Fit lebar`, `Fit halaman`), tombol zoom `30×30`, dan kartu halaman `rounded-lg border bg-white shadow-lg` dengan border `--hr-border-subtle`.
+  - Toolbar sekunder memakai `h-11` dengan `.hr-segment` (`Tunggal | Dua halaman | Gulir`), `.hr-segment` perpindahan mode PDF (`Asli | Teks | Adaptif`), `.hr-btn-ghost` untuk seluruh aksi ringan (`Sampul solo`, `Tinta PDF`, `Kenali teks`, `Catatan pembicara`, `Fit lebar`, `Fit halaman`), tombol zoom `30×30`, dan kartu halaman `rounded-lg border bg-white shadow-lg` dengan border `--hr-border-subtle`.
   - **Popover Kenali Teks (`OcrPopoverControl.tsx`)**: Memakai `.hr-popover` (`p-4`), grup dalam memakai `.hr-card-inset`, pemilih bahasa bersih, checkbox kustom Quiet Ivory global, bar progres tipis `3px` + tombol **Batal**, tombol utama `.hr-btn-primary-sm` (**Baca Halaman**) / `.hr-pill-btn` (**Baca Semua**), dan footer **Salin teks** / **Hapus hasil** — tanpa aksen biru maupun istilah teknis (`OCR`, `Tesseract`, `WinRT`, `Cache`).
   - **Panel Catatan Pembicara (`FixedDocumentViewer.tsx`)**: Panel lipat tonal (`--hr-surface`, `border-t var(--hr-border-subtle)`) di bawah panggung slide untuk `PPTX`/`PPT`.
 
@@ -292,7 +296,7 @@ Konsistensi bentuk di **Quiet Ivory** mengikuti tingkat kedekatan dan ukuran ele
 | Status Pustaka        | `...diimpor ke LocalVault`, `...ke Trash`              | `...diimpor ke perpustakaan.`, `Buku dipindahkan ke Sampah.`                                    |
 | Penamaan Fitur        | `Quote Card Studio`, `WAL-Safe Snapshot`               | `Kartu Kutipan`, `Cadangan & Snapshot` / istilah pembaca yang wajar                             |
 | Status Sinkronisasi   | `Row-level LWW delta commit`, `Keyring secret missing` | `Tersinkron baru saja`, `Tersimpan aman di sistem`, `Perlu masuk ulang`                         |
-| Tombol & Tab          | Kata teknis internal (`Engine`, `Query`, `Index`, `OCR`, `Reflow`, `Cache`, `WinRT`, `Tesseract`, `TTS`, `SpeechSynthesis`, `OPDS XML`, `JSON-RPC`, `Argon2`, `XPointer`, `Semver`, `CSS Kustom`, `Regex`, `LTR/RTL`, `Bionic Reading`, `Semantik`, `SMTP`, `Path-Style URL`, `Unknown Author`) | Kata kerja & istilah pembaca langsung (`Impor`, `Buka`, `Isi`, `Cari`, `Catatan`, `Kenali teks`, `Asli | Teks`, `Hapus hasil`, `Baca Suara`, `Baca dari sini`, `Arti`, `Kosakata`, `Katalog Buku`, `Kunci Aplikasi`, `Simpan`, `Sinkronisasi`, `Gaya lanjutan`, `Pola lanjutan`, `Kiri → Kanan`, `Fokus awal kata`, `Sorot jenis teks`, `Email Pribadi`, `Penulis tidak diketahui`) |
+| Tombol & Tab          | Kata teknis internal (`Engine`, `Query`, `Index`, `OCR`, `Reflow`, `Cache`, `WinRT`, `Tesseract`, `TTS`, `SpeechSynthesis`, `OPDS XML`, `JSON-RPC`, `Argon2`, `XPointer`, `Semver`, `CSS Kustom`, `Regex`, `LTR/RTL`, `Bionic Reading`, `Semantik`, `SMTP`, `Path-Style URL`, `Unknown Author`) | Kata kerja & istilah pembaca langsung (`Impor`, `Buka`, `Isi`, `Cari`, `Catatan`, `Kenali teks`, `Asli | Teks | Adaptif`, `Hapus hasil`, `Baca Suara`, `Baca dari sini`, `Arti`, `Kosakata`, `Katalog Buku`, `Kunci Aplikasi`, `Simpan`, `Sinkronisasi`, `Gaya lanjutan`, `Pola lanjutan`, `Kiri → Kanan`, `Fokus awal kata`, `Sorot jenis teks`, `Email Pribadi`, `Penulis tidak diketahui`) |
 
 ---
 
@@ -313,3 +317,8 @@ Setiap perubahan UI di **Yomiri** wajib lolos pemeriksaan berikut sebelum diangg
 - Tampilkan **Lanjut membaca** sebagai satu baris ringkas yang dapat digeser di pustaka utama tanpa filter. Gunakan sampul kecil, judul, posisi baca, dan satu garis progres. Pembaca bisa menyembunyikannya.
 - Panel **Rekap baca** dibuka sesuai permintaan. Tampilkan periode kalender secara eksplisit. Gunakan stempel untuk pencapaian yang sudah diraih dan pertahankan area aman di atas serta bawah Story.
 - Pratinjau dan ekspor kartu memakai komposisi yang sama. Mulai setiap rekap tanpa judul dan sampul buku. Gunakan angka agregat untuk anotasi dan pertahankan isi catatan tetap pribadi.
+
+## Referensi dan tampilan berdampingan
+
+- Tombol referensi berada di dekat penggeser progres. Lebar layar mulai 960 px memakai panel samping. Layar yang lebih sempit memakai panel bawah dengan area aman dan tombol tutup. Fokus kembali ke pembaca saat panel ditutup.
+- Gunakan tata letak netral untuk teks dan gambar. Riwayat referensi terpisah dari posisi buku utama. Membuka catatan atau kamus tidak menambah penanda. Tombol sematkan memakai penanda buku yang sama dengan pembaca utama.

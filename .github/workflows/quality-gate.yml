@@ -81,6 +81,8 @@ jobs:
         run: cargo test --locked --workspace --exclude yomiri-desktop
       - name: Offline startup policy
         run: python3 .github/scripts/offline-policy.py
+      - name: Validate release version and changelog
+        run: python3 .github/scripts/release-notes.py "v$(jq -r .version package.json)" > "$RUNNER_TEMP/reader-notes.md"
 
   desktop:
     name: Windows host and permission tests
@@ -96,6 +98,8 @@ jobs:
           persist-credentials: false
       - run: cargo clippy --locked -p yomiri-desktop --all-targets -- -D warnings
       - run: cargo test --locked -p yomiri-desktop --lib
+      - name: Check backup integrity and Windows file locks
+        run: cargo test --locked -p yomiri-storage --test archive_integrity
 
   ui:
     name: UI typecheck and build
@@ -111,12 +115,95 @@ jobs:
           node-version: '24'
       - run: npm install --global pnpm@12.9.1
       - run: pnpm --dir apps/ui install --frozen-lockfile
-      - run: node --test apps/ui/tests/*.test.mjs
+      - name: Reader regression tests with bounded JavaScript heap
+        run: node --max-old-space-size=96 --test --test-concurrency=1 apps/ui/tests/*.test.mjs
+      - name: Verify text consistency during long PDF reflow
+        run: node --max-old-space-size=96 apps/ui/tests/reflow.bench.mjs
+      - name: Exercise long PDFs and cache eviction in Chrome
+        run: node apps/ui/tests/resources.browser.mjs
+      - name: Check page identity, restartable rendering and production canvas reuse
+        run: |
+          node apps/ui/tests/endurance.browser.mjs --production --lifecycle
+          YOMIRI_STEPS=50 node apps/ui/tests/endurance.browser.mjs --production
       - run: pnpm --dir apps/ui build
+
+  android:
+    name: Android ARM64 compilation and manifest
+    needs: policy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - run: npm install --global pnpm@12.9.1
+      - run: pnpm --dir apps/ui install --frozen-lockfile
+      - name: Build unsigned release from locked dependencies
+        run: bash .github/scripts/build-android-unsigned.sh
+      - name: Verify unsigned APK and merged manifest
+        run: |
+          set -euo pipefail
+          version=$(jq -er '.version' package.json)
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging unsigned.apk > manifest.txt
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions unsigned.apk > permissions.txt
+          grep -F 'android.permission.REQUEST_INSTALL_PACKAGES' permissions.txt
+          grep -F 'android.permission.ACCESS_NETWORK_STATE' permissions.txt
+          grep -F 'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK' permissions.txt
+          grep -F "'android.permission.FOREGROUND_SERVICE'" permissions.txt
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump xmltree unsigned.apk AndroidManifest.xml > manifest-tree.txt
+          grep -F '.ReaderAudioService' manifest-tree.txt
+          grep -F "package: name='app.yomiri.reader'" manifest.txt
+          grep -F "versionName='${version}'" manifest.txt
+          grep -Fx "native-code: 'arm64-v8a'" manifest.txt
+          grep -F "launchable-activity: name='app.yomiri.reader.MainActivity'" manifest.txt
+          if grep -q '^application-debuggable' manifest.txt; then exit 1; fi
+          if "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify unsigned.apk; then
+            echo "::error::Expected an unsigned APK"
+            exit 1
+          fi
+
+  upgrade:
+    name: Windows upgrade from v0.5.0 (${{ matrix.kind }})
+    needs: policy
+    runs-on: windows-2022
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [nsis, msi]
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}\target
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+      - run: npm install --global pnpm@12.9.1
+      - run: pnpm --dir apps/ui install --frozen-lockfile
+      - name: Build the candidate from the checked commit
+        working-directory: apps/desktop
+        run: |
+          ..\ui\node_modules\.bin\tauri.cmd build --bundles ${{ matrix.kind }} -- --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git diff --exit-code -- ../../Cargo.lock
+      - name: Install, migrate and restart with a synthetic library
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: ./.github/scripts/upgrade-windows.ps1 -Kind ${{ matrix.kind }}
 
   gate:
     name: Quality Gate
-    needs: [policy, rust, ui, desktop]
+    needs: [policy, rust, ui, desktop, android, upgrade]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2

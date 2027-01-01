@@ -28,7 +28,8 @@ export interface PdfReflowPageResult {
   needsRecognition: boolean;
 }
 
-interface ProjectedAtom {
+export interface ProjectedAtom {
+  figure?: { data: string; label: string; width: number; height: number };
   str: string;
   x: number;
   y: number; // top-down viewport Y (baseline/top)
@@ -39,6 +40,20 @@ interface ProjectedAtom {
   italic: boolean;
   rtl: boolean;
   spaceAfter?: boolean;
+  vertical?: boolean;
+  table?: TableCell[][];
+  equation?: EquationPart[];
+  fraction?: [string, string];
+}
+
+export interface TableCell {
+  value: string;
+  rows: number;
+  cols: number;
+}
+export interface EquationPart {
+  text: string;
+  script?: "sup" | "sub";
 }
 
 interface TextLine {
@@ -68,7 +83,7 @@ interface RawTextStyle {
   fontFamily?: string;
 }
 
-function escapeHtml(text: string): string {
+export function escapeHtml(text: string): string {
   return text
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
@@ -119,7 +134,9 @@ function extractPageAtoms(
       (Math.round((Math.atan2(tr[1], tr[0]) * 2) / Math.PI) + 4) % 4;
     weights[quadrant] += str.length;
   }
-  const angle = weights.indexOf(Math.max(...weights)) * 90;
+  const angle = weights.some(Boolean)
+    ? weights.indexOf(Math.max(...weights)) * 90
+    : (viewport.rotation ?? 0);
   const vp =
     (viewport.rotation ?? 0) === angle
       ? viewport
@@ -140,13 +157,16 @@ function extractPageAtoms(
     if (!tr || tr.length < 6 || !tr.every(Number.isFinite)) continue;
     const [x, baseline] = vp.convertToViewportPoint(tr[4], tr[5]);
     const scale = vp.userUnit || 1;
+    const vertical = item.dir === "ttb";
+    // PDF.js reports the advance on the vertical axis for true vertical fonts.
     const height =
-      (Math.abs(item.height ?? 0) ||
+      (Math.abs((vertical ? item.width : item.height) ?? 0) ||
         Math.hypot(tr[2], tr[3]) ||
         Math.hypot(tr[0], tr[1]) ||
         12) * scale;
     const width =
-      Math.abs(item.width ?? 0) * scale || str.length * height * 0.4;
+      Math.abs((vertical ? item.height : item.width) ?? 0) * scale ||
+      str.length * height * (vertical ? 1 : 0.4);
     if (![x, baseline, height, width].every(Number.isFinite)) continue;
     const key = [Math.round(x), Math.round(baseline), str].join(":");
     if (seen.has(key)) continue; // overprinted glyphs and duplicate hidden layers
@@ -161,8 +181,9 @@ function extractPageAtoms(
       str,
       x,
       y: baseline - height * 0.85,
-      width,
-      height,
+      width: vertical ? height : width,
+      height: vertical ? width : height,
+      vertical,
       fontSize: height,
       bold: /bold|black|heavy|demi/i.test(font),
       italic: /italic|oblique|slant/i.test(font),
@@ -170,10 +191,15 @@ function extractPageAtoms(
       spaceAfter: /\s$/.test(raw),
     });
   }
-  return { atoms, width: vp.width, height: vp.height };
+  return {
+    atoms,
+    width: vp.width,
+    height: vp.height,
+    rotation: vp.rotation ?? 0,
+  };
 }
 
-function visualRows(atoms: ProjectedAtom[]) {
+export function visualRows(atoms: ProjectedAtom[]) {
   const rows: ProjectedAtom[][] = [];
   for (const atom of [...atoms].sort((a, b) => a.y - b.y || a.x - b.x)) {
     const row = rows.at(-1);
@@ -190,6 +216,7 @@ function visualRows(atoms: ProjectedAtom[]) {
 
 // Compare complete marginal lines, never common individual words such as "the".
 function edgeKey(row: ProjectedAtom[], height: number) {
+  if (row.some((a) => a.vertical)) return null;
   const rel = row[0].y / Math.max(height, 1);
   if (rel >= 0.09 && rel <= 0.91) return null;
   const text = row.map((a) => a.str).join(" ");
@@ -381,9 +408,7 @@ function splitColumnsXY(
       Math.min(left.at(-1)!.y, right.at(-1)!.y) >
         Math.max(left[0].y, right[0].y)
     ) {
-      const rtl =
-        [...left, ...right].filter((a) => a.rtl).length >
-        (left.length + right.length) / 2;
+      const rtl = dominantRtl([...left, ...right]);
       const a = splitColumnsXY(left, cut - min, depth + 1);
       const b = splitColumnsXY(right, max - cut, depth + 1);
       result.push(...(rtl ? b : a), ...(rtl ? a : b));
@@ -421,6 +446,15 @@ function splitColumnsXY(
  * Stage 4: Clusters atoms inside a single column into sorted horizontal visual lines
  * with adaptive CJK-aware spacing and inline bold/italic formatting.
  */
+function dominantRtl(atoms: ProjectedAtom[]) {
+  let weight = 0;
+  for (const atom of atoms) {
+    const letters = atom.str.match(/\p{L}/gu)?.length ?? 0;
+    weight += atom.rtl ? letters : -letters;
+  }
+  return weight > 0;
+}
+
 function buildColumnLines(atoms: ProjectedAtom[]): TextLine[] {
   if (atoms.length === 0) return [];
   const rawRows = visualRows(atoms);
@@ -435,29 +469,46 @@ function buildColumnLines(atoms: ProjectedAtom[]): TextLine[] {
   for (const row of rawRows) {
     const x = row[0].x;
     const right = row.reduce((max, a) => Math.max(max, a.x + a.width), x);
-    const rtl = row.filter((a) => a.rtl).length > row.length / 2;
+    const rtl = dominantRtl(row);
+    // Strings from PDF.js are already logical. Reverse the order of runs,
+    // preserving LTR numbers, units and names within an RTL line (and vice versa).
     if (rtl) row.reverse();
+    for (let first = 0; first < row.length; ) {
+      if (row[first].rtl === rtl) {
+        first++;
+        continue;
+      }
+      let end = first + 1;
+      while (end < row.length && row[end].rtl !== rtl) end++;
+      for (let i = first, j = end - 1; i < j; i++, j--)
+        [row[i], row[j]] = [row[j], row[i]];
+      first = end;
+    }
     let plain = "";
     let html = "";
     let weightedFont = 0;
     let totalChars = 0;
     let boldChars = 0;
     let italicChars = 0;
-    let prevEnd = row[0].x;
     let prevChar = "";
 
     for (let i = 0; i < row.length; i++) {
       const a = row[i];
       const text = a.str;
       if (i > 0) {
-        const gap = rtl ? prevEnd - a.x - a.width : a.x - prevEnd;
+        const previous = row[i - 1];
+        const gap = Math.max(
+          previous.x - a.x - a.width,
+          a.x - previous.x - previous.width,
+        );
         const avgCharW = a.fontSize * 0.45;
         const firstCh = text.trimStart().charAt(0);
         const bothCjk = isCjkChar(prevChar) && isCjkChar(firstCh);
         const needsSpace =
           !plain.endsWith(" ") &&
           !text.startsWith(" ") &&
-          (row[i - 1].spaceAfter ||
+          (previous.spaceAfter ||
+            previous.rtl !== a.rtl ||
             (!bothCjk && gap > avgCharW * 0.32) ||
             (bothCjk && gap > a.fontSize * 0.9));
         if (needsSpace) {
@@ -480,7 +531,6 @@ function buildColumnLines(atoms: ProjectedAtom[]): TextLine[] {
 
       plain += text;
       html += piece;
-      prevEnd = rtl ? a.x : Math.max(prevEnd, a.x + a.width);
       const lastNonWs = text.trimEnd();
       if (lastNonWs.length > 0) {
         prevChar = lastNonWs.charAt(lastNonWs.length - 1);
@@ -732,68 +782,235 @@ function tableCells(row: ProjectedAtom[]) {
   }
   return cells;
 }
-function reconstruct(
+// Cluster explicit vertical font runs by their baseline, then order adjacent
+// columns from the right. Do not rotate horizontal text on the same page.
+function verticalColumns(atoms: ProjectedAtom[]) {
+  if (!atoms.some((a) => a.vertical)) return atoms;
+  const remaining = atoms.filter((a) => !a.vertical);
+  const ordered = atoms
+    .filter((a) => a.vertical)
+    .sort((a, b) => b.x - a.x || a.y - b.y);
+  const columns: ProjectedAtom[][] = [];
+  for (const a of ordered) {
+    const col = columns.at(-1);
+    if (
+      col &&
+      Math.abs(col[0].x - a.x) < Math.min(col[0].width, a.width) * 0.48
+    )
+      col.push(a);
+    else columns.push([a]);
+  }
+  let group: ProjectedAtom | undefined;
+  let lastLeft = Infinity;
+  for (const col of columns) {
+    col.sort((a, b) => a.y - b.y);
+    const first = col[0];
+    const top = first.y;
+    const bottom = col.reduce((v, a) => Math.max(v, a.y + a.height), top);
+    const text = col.map((a) => a.str).join("");
+    if (
+      group &&
+      lastLeft - first.x < first.width * 4 &&
+      top < group.y + group.height &&
+      bottom > group.y
+    ) {
+      const maxY = Math.max(group.y + group.height, bottom);
+      group.y = Math.min(group.y, top);
+      group.height = maxY - group.y;
+      group.width += lastLeft - first.x;
+      group.x = first.x;
+      group.str += text;
+    } else {
+      group = { ...first, str: text, height: bottom - top };
+      remaining.push(group);
+    }
+    lastLeft = first.x;
+  }
+  // Treat each assembled block as a single anchor for row grouping.
+  for (const atom of remaining) if (atom.vertical) atom.height = 1;
+  return remaining;
+}
+
+// Only infer blank slots if the remaining cells line up unambiguously.
+// An unruled gap alone never implies a merged cell.
+function alignCells(row: ProjectedAtom[][], header: ProjectedAtom[][]) {
+  if (row.length > header.length || row.length < 2) return null;
+  const aligned: ProjectedAtom[][] = Array.from(
+    { length: header.length },
+    () => [],
+  );
+  let next = 0;
+  for (const cell of row) {
+    const first = cell[0];
+    const fits = header
+      .map(([target], k) =>
+        k >= next &&
+        Math.abs(first.x - target.x) <
+          Math.min(first.fontSize, target.fontSize) * 2.5
+          ? k
+          : -1,
+      )
+      .filter((i) => i >= 0);
+    if (fits.length !== 1) return null;
+    aligned[fits[0]] = cell;
+    next = fits[0] + 1;
+  }
+  return aligned;
+}
+
+function tableBlock(rows: TableCell[][]) {
+  return {
+    html:
+      '<div class="hr-pdf-table" tabindex="0"><table><tbody>' +
+      rows
+        .map(
+          (row) =>
+            "<tr>" +
+            row
+              .map(
+                (c) =>
+                  "<td" +
+                  (c.rows > 1 ? ' rowspan="' + c.rows + '"' : "") +
+                  (c.cols > 1 ? ' colspan="' + c.cols + '"' : "") +
+                  ">" +
+                  escapeHtml(c.value) +
+                  "</td>",
+              )
+              .join("") +
+            "</tr>",
+        )
+        .join("") +
+      "</tbody></table></div>",
+    plain: rows.map((row) => row.map((c) => c.value).join("\t")).join("\n"),
+  };
+}
+
+export function reconstruct(
   atoms: ProjectedAtom[],
   width: number,
   profile: PdfReflowDocumentProfile,
 ) {
   const blocks: { html: string; plain: string }[] = [];
-  const rows = visualRows(atoms);
+  const rows = visualRows(verticalColumns(atoms));
   const cells = rows.map(tableCells);
   let start = 0;
   const proseUntil = (end: number) => {
     if (end <= start) return;
     for (const col of splitColumnsXY(rows.slice(start, end).flat(), width)) {
-      blocks.push(synthesizeLinesToHtml(buildColumnLines(col), profile));
+      let prose: ProjectedAtom[] = [];
+      const flush = () => {
+        if (prose.length)
+          blocks.push(synthesizeLinesToHtml(buildColumnLines(prose), profile));
+        prose = [];
+      };
+      for (const atom of col) {
+        if (atom.table) {
+          flush();
+          blocks.push(tableBlock(atom.table));
+          continue;
+        }
+        if (atom.vertical) {
+          flush();
+          blocks.push({
+            html: "<p>" + escapeHtml(atom.str) + "</p>",
+            plain: atom.str,
+          });
+          continue;
+        }
+        const image = atom.figure;
+        if (!image) {
+          prose.push(atom);
+          continue;
+        }
+        flush();
+        const caption = atom.str
+          ? '<figcaption class="hr-pdf-equation">' +
+            (atom.fraction
+              ? "<math><mfrac><mtext>" +
+                escapeHtml(atom.fraction[0]) +
+                "</mtext><mtext>" +
+                escapeHtml(atom.fraction[1]) +
+                "</mtext></mfrac></math>"
+              : (atom.equation
+                  ?.map((p) =>
+                    p.script === "sup" || p.script === "sub"
+                      ? "<" +
+                        p.script +
+                        ">" +
+                        escapeHtml(p.text) +
+                        "</" +
+                        p.script +
+                        ">"
+                      : escapeHtml(p.text),
+                  )
+                  .join("") ?? escapeHtml(atom.str))) +
+            "</figcaption>"
+          : "";
+        blocks.push({
+          html:
+            '<figure class="hr-pdf-figure"><img alt="' +
+            escapeHtml(image.label) +
+            '" src="' +
+            escapeHtml(image.data) +
+            '" width="' +
+            image.width +
+            '" height="' +
+            image.height +
+            '">' +
+            caption +
+            "</figure>",
+          plain: atom.str,
+        });
+      }
+      flush();
     }
   };
   for (let i = 0; i < cells.length; ) {
     const header = cells[i];
-    if (header.length < 3 || header.length > 8) {
+    if (
+      header.length < 2 ||
+      header.length > 8 ||
+      rows[i].some((a) => a.figure || a.table || a.vertical)
+    ) {
       i++;
       continue;
     }
     let end = i + 1;
-    let numericRows = 0;
+    let numericRows = 0,
+      fullRows = 0;
+    const aligned = [header];
     while (
       end < cells.length &&
-      cells[end].length === header.length &&
-      rows[end][0].y - rows[end - 1][0].y < rows[end][0].height * 3 &&
-      cells[end].every(
-        ([first], k) => Math.abs(first.x - header[k][0].x) < first.height * 2.5,
-      )
+      !rows[end].some((a) => a.figure || a.table || a.vertical) &&
+      rows[end][0].y - rows[end - 1][0].y < rows[end][0].height * 3
     ) {
-      if (
-        cells[end].filter((cell) => cell.some((a) => /\d/.test(a.str)))
-          .length >= 2
-      )
-        numericRows++;
+      const row = alignCells(cells[end], header);
+      if (!row) break;
+      const populated = cells[end].length;
+      const numbers = row.filter((cell) =>
+        /^[+\-−(]?\d[\d.,:%/)\s−–-]*$/u.test(cell.map((a) => a.str).join("")),
+      ).length;
+      if (numbers >= Math.min(2, populated - 1)) numericRows++;
+      if (populated === header.length) fullRows++;
+      aligned.push(row);
       end++;
     }
-    if (numericRows < 2 || numericRows < (end - i - 1) * 0.7) {
+    if (numericRows < 2 || numericRows < (end - i - 1) * 0.7 || fullRows < 1) {
       i = end;
       continue;
     }
     proseUntil(i);
-    const table = cells
-      .slice(i, end)
-      .map((row) => row.map((cell) => cell.map((a) => a.str).join(" ")));
-    blocks.push({
-      html:
-        "<table><tbody>" +
-        table
-          .map(
-            (row) =>
-              "<tr>" +
-              row
-                .map((value) => "<td>" + escapeHtml(value) + "</td>")
-                .join("") +
-              "</tr>",
-          )
-          .join("") +
-        "</tbody></table>",
-      plain: table.map((row) => row.join("\t")).join("\n"),
-    });
+    blocks.push(
+      tableBlock(
+        aligned.map((row) =>
+          row.map((cell) => ({
+            rows: 1,
+            cols: 1,
+            value: cell.map((a) => a.str).join(" "),
+          })),
+        ),
+      ),
+    );
     i = end;
     start = end;
   }
@@ -810,6 +1027,28 @@ function reconstruct(
   };
 }
 
+export function validLineBox({
+  x,
+  y,
+  w,
+  h,
+}: {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}) {
+  return (
+    [x, y, w, h].every(Number.isFinite) &&
+    x >= 0 &&
+    y >= 0 &&
+    w > 0 &&
+    h > 0 &&
+    x + w <= 1.01 &&
+    y + h <= 1.01
+  );
+}
+
 /** Converts a cached offline `OcrPageResult` into clean reflowable HTML paragraphs. */
 export function buildReflowHtmlFromOcr(ocr: OcrPageResult): {
   html: string;
@@ -817,11 +1056,13 @@ export function buildReflowHtmlFromOcr(ocr: OcrPageResult): {
 } {
   const raw = ocr.plainText.trim();
   const valid = (ocr.lines ?? []).filter(
-    (l) => l.text.trim() && l.w > 0 && l.h > 0,
+    (l) => l.text.trim() && validLineBox(l),
   );
   if (
     valid.length >= 2 &&
     valid.length === ocr.lines.length &&
+    Number.isFinite(ocr.width) &&
+    Number.isFinite(ocr.height) &&
     ocr.width > 0 &&
     ocr.height > 0
   ) {
@@ -834,7 +1075,7 @@ export function buildReflowHtmlFromOcr(ocr: OcrPageResult): {
       fontSize: l.h * ocr.height,
       bold: false,
       italic: false,
-      rtl: false,
+      rtl: /^[\u0590-\u08ff]/u.test(l.text),
     }));
     const heights = atoms.map((a) => a.height).sort((a, b) => a - b);
     const bodyFontSize = heights[Math.floor(heights.length / 2)];
@@ -872,11 +1113,25 @@ export async function reflowPdfPage(
   cachedOcr?: OcrPageResult | null,
   source: "auto" | "image" | "digital" = "auto",
 ): Promise<PdfReflowPageResult> {
+  const { digital } = await readPdfLayout(doc, pageIndex, profile);
+  return cachedOcr ? selectPdfText(digital, cachedOcr, source) : digital;
+}
+
+export async function readPdfLayout(
+  doc: pdfjsLib.PDFDocumentProxy,
+  pageIndex: number,
+  profile: PdfReflowDocumentProfile,
+) {
   const atoms: ProjectedAtom[] = [];
   let width = 1;
+  let height = 1;
+  let rotation = 0;
   try {
     const page = await doc.getPage(pageIndex + 1);
     const viewport = page.getViewport({ scale: 1 });
+    width = viewport.width;
+    height = viewport.height;
+    rotation = viewport.rotation ?? 0;
     const content = await page.getTextContent();
     const projected = extractPageAtoms(
       content.items as RawTextItem[],
@@ -884,6 +1139,8 @@ export async function reflowPdfPage(
       viewport,
     );
     width = projected.width;
+    height = projected.height;
+    rotation = projected.rotation;
     for (const row of visualRows(projected.atoms)) {
       const sig = edgeKey(row, projected.height);
       if (
@@ -921,8 +1178,10 @@ export async function reflowPdfPage(
     usedOcr: false,
     needsRecognition: broken || !plain.trim(),
   };
-  return cachedOcr ? selectPdfText(digital, cachedOcr, source) : digital;
+  return { atoms, width, height, rotation, digital };
 }
+
+export type PdfLayout = Awaited<ReturnType<typeof readPdfLayout>>;
 
 /** Keep native text unless the scan recovers substantially more content or the reader chooses it. */
 export function selectPdfText(
@@ -931,6 +1190,12 @@ export function selectPdfText(
   source: "auto" | "digital" | "image",
 ) {
   if (source === "digital" || !scan.plainText.trim()) return digital;
+  if (
+    source === "auto" &&
+    digital.charCount > 0 &&
+    !usableRecognition(scan.plainText)
+  )
+    return digital;
   const count = scan.plainText.replace(/\s/g, "").length;
   if (
     source === "auto" &&
@@ -947,4 +1212,15 @@ export function selectPdfText(
     usedOcr: true,
     needsRecognition: false,
   };
+}
+
+// A long string of replacement glyphs or repeated noise is not evidence of more content.
+export function usableRecognition(input: string) {
+  const text = input.replace(/\s/gu, "");
+  if (!text || /(.)\1{9,}/u.test(text)) return false;
+  const invalid = text.match(/[\uFFFD\p{Co}\p{Cc}]|\(cid:\d+\)/gu)?.length ?? 0;
+  return (
+    invalid * 25 < text.length &&
+    (text.match(/[\p{L}\p{N}]/gu)?.length ?? 0) >= text.length * 0.45
+  );
 }

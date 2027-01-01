@@ -103,6 +103,14 @@ private fun verifyUpdate(host: Activity, args: UpdateArgs): File {
 @TauriPlugin
 class ReaderActionsPlugin(private val host: Activity) : Plugin(host) {
   @Command
+  fun readerAudio(invoke: Invoke) {
+    host.runOnUiThread {
+      try { ReaderAudio.dispatch(host, invoke) }
+      catch (_: Exception) { invoke.reject("audio_unavailable") }
+    }
+  }
+
+  @Command
   fun updateWifi(invoke: Invoke) {
     val manager = host.getSystemService(ConnectivityManager::class.java)
     val wifi = manager.getNetworkCapabilities(manager.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true

@@ -31,6 +31,15 @@ pub fn open_book(
     path: &Path,
     format_hint: Option<BookFormat>,
 ) -> YomiriResult<Box<dyn BookDocument>> {
+    open_book_with_title(path, format_hint, None)
+}
+
+/// Keep magic-byte detection when opening a vault file whose name is an internal ID.
+pub fn open_book_with_title(
+    path: &Path,
+    format_hint: Option<BookFormat>,
+    title: Option<&str>,
+) -> YomiriResult<Box<dyn BookDocument>> {
     let mut header = [0u8; 512];
     let read_len = File::open(path)
         .and_then(|mut f| f.read(&mut header))
@@ -48,7 +57,7 @@ pub fn open_book(
     match detected {
         BookFormat::Epub => Ok(Box::new(epub::EpubDocument::open(path)?)),
         BookFormat::Pdf => Ok(Box::new(pdf::PdfDocument::open(path)?)),
-        BookFormat::Txt => Ok(Box::new(txt::TxtDocument::open(path)?)),
+        BookFormat::Txt => Ok(Box::new(txt::TxtDocument::open_with_title(path, title)?)),
         BookFormat::Md => Ok(Box::new(markdown::MarkdownDocument::open(path)?)),
         BookFormat::Html => Ok(Box::new(html::HtmlDocument::open(path, BookFormat::Html)?)),
         BookFormat::Mhtml => Ok(Box::new(html::HtmlDocument::open(path, BookFormat::Mhtml)?)),

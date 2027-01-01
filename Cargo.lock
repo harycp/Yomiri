@@ -60,9 +60,9 @@ dependencies = [
 
 [[package]]
 name = "ammonia"
-version = "4.2.7"
+version = "4.2.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "46e8e86c5554732f3adf61fa85d9e5acd628c3399fce7211147b32a724532156"
+checksum = "31d30c5f6bff153d139047bcfc412b8e37a2d1430153f5bcf4d09994889bc143"
 dependencies = [
  "cssparser",
  "html5ever",
@@ -5752,7 +5752,7 @@ dependencies = [
 
 [[package]]
 name = "yomiri-desktop"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -5782,7 +5782,7 @@ dependencies = [
 
 [[package]]
 name = "yomiri-formats"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "ammonia",
  "base64 0.22.1",
@@ -5810,7 +5810,7 @@ dependencies = [
 
 [[package]]
 name = "yomiri-models"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "chrono",
  "serde",
@@ -5821,7 +5821,7 @@ dependencies = [
 
 [[package]]
 name = "yomiri-services"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "ammonia",
  "argon2",
@@ -5843,13 +5843,15 @@ dependencies = [
 
 [[package]]
 name = "yomiri-storage"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "chrono",
  "libc",
+ "md-5 0.10.6",
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "uuid",
  "windows-sys 0.61.2",
@@ -5859,7 +5861,7 @@ dependencies = [
 
 [[package]]
 name = "yomiri-sync"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -5881,7 +5883,7 @@ dependencies = [
 
 [[package]]
 name = "yomiri-xml"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "quick-xml 0.41.0",
 ]

@@ -1,7 +1,18 @@
+import { coordinateSaves } from "../lib/librarySaves";
+import { flushReadingActivity } from "../lib/readingTracker";
+import { flushDrafts, hasPendingDrafts } from "../lib/noteDrafts";
+import {createInkWriter} from "../lib/pdfInkWrites";
+import { createPreferenceWriter } from "../lib/readerPreferenceWriter";
 import { createProgressWriter } from "../lib/readingProgress";
 import { tr } from "../lib/i18n";
 import { create } from "zustand";
 import {
+  savePdfInkPage,clearPdfInkPage,
+  type BookStyleOverride,
+  saveBookStyleOverride,
+  deleteBookStyleOverride,
+  flushListeningWrites,
+  hasPendingListeningWrites,
   type AppInfo,
   type AppTheme,
   type Book,
@@ -83,6 +94,8 @@ export type NavSection =
   | "trash";
 
 export interface PendingJumpTarget {
+  anchor?: string | null;
+  example?:import("../lib/tauri").TextAnchor|null;
   chapterIndex: number;
   page?: number;
   noteId?: string;
@@ -135,7 +148,7 @@ interface YomiriState {
 
   setTheme: (theme: AppTheme) => void;
   cycleTheme: () => void;
-  updateTypography: (patch: Partial<ReaderTypography>) => void;
+  updateTypography: (patch: Partial<ReaderTypography>) => Promise<boolean>;
   updateSettings: (patch: Partial<UserSettings>) => void;
   addGlobalNoteTag: (tag: string) => void;
   refreshCustomFonts: () => Promise<void>;
@@ -167,6 +180,8 @@ interface YomiriState {
   openBookAtLocation: (
     bookId: string,
     target: {
+      anchor?: string | null;
+      example?:import("../lib/tauri").TextAnchor|null;
       chapterIndex: number;
       page?: number;
       noteId?: string;
@@ -322,8 +337,9 @@ export const useYomiriStore = create<YomiriState>((set, get) => ({
       theme,
       updated_at: new Date().toISOString(),
     };
+    const previous = get().settings;
     set({ theme, settings: nextSettings });
-    void saveSettings(nextSettings);
+    void persistPreferences(previous,nextSettings);
   },
 
   cycleTheme: () => {
@@ -340,7 +356,7 @@ export const useYomiriStore = create<YomiriState>((set, get) => ({
       updated_at: new Date().toISOString(),
     };
     set({ settings: nextSettings });
-    void saveSettings(nextSettings);
+    return persistPreferences(cur,nextSettings);
   },
 
   updateSettings: (patch) => {
@@ -351,7 +367,7 @@ export const useYomiriStore = create<YomiriState>((set, get) => ({
       updated_at: new Date().toISOString(),
     };
     set({ settings: nextSettings });
-    void saveSettings(nextSettings);
+    void persistPreferences(cur,nextSettings);
   },
 
   addGlobalNoteTag: (tag) => {
@@ -365,7 +381,7 @@ export const useYomiriStore = create<YomiriState>((set, get) => ({
       updated_at: new Date().toISOString(),
     };
     set({ settings: nextSettings });
-    void saveSettings(nextSettings);
+    void persistPreferences(cur,nextSettings);
   },
 
   refreshCustomFonts: async () => {
@@ -439,7 +455,7 @@ export const useYomiriStore = create<YomiriState>((set, get) => ({
         listDeletedBooks(),
         listShelves(),
         listAllProgress(),
-        getSettings(),
+        settingsWrites.flush("global").then(()=>getSettings()),
         listCustomFonts(),
         getSyncConfig().catch(() => null),
       ]);
@@ -733,8 +749,54 @@ export const useYomiriStore = create<YomiriState>((set, get) => ({
   },
 }));
 
+export const inkWrites=createInkWriter(
+  page=>page.items.length?savePdfInkPage(page):clearPdfInkPage(page.book_id,page.page_index),
+  ()=>useYomiriStore.getState().setStatusMessage(tr("Tinta belum tersimpan. Coba lagi sebelum menutup aplikasi.")),
+);
+
 export const readingProgress = createProgressWriter(
   (progress) => useYomiriStore.getState().persistProgress(progress),
   () =>
     useYomiriStore.getState().setStatusMessage(tr("Posisi baca gagal disimpan.")),
 );
+
+export const bookStyleWrites = createPreferenceWriter<BookStyleOverride | null>(
+  (id, value) => value ? saveBookStyleOverride(value) : deleteBookStyleOverride(id),
+);
+
+const settingsWrites = createPreferenceWriter<UserSettings>((_,settings)=>saveSettings(settings));
+
+function persistPreferences(previous:UserSettings,next:UserSettings) {
+  return settingsWrites.write("global",previous,next,saved=>{
+    if(useYomiriStore.getState().settings!==next)return;
+    document.documentElement.setAttribute("data-theme",saved.theme);
+    useYomiriStore.setState({settings:saved,theme:saved.theme,statusMessage:tr("Pilihan tampilan belum tersimpan.")});
+  });
+}
+
+// Only the background subset runs when the window loses focus. Restore,
+// update and close all wait for the complete set of writers.
+export const { flushBackgroundChanges, saveLibraryChanges } = coordinateSaves([
+  {
+    save: readingProgress.beforeUpdate,
+    pending: readingProgress.hasPending,
+    background: readingProgress.flushAll,
+  },
+  {
+    save: () => inkWrites.flushAll(true),
+    pending: inkWrites.hasPending,
+    background: () => inkWrites.flushAll(),
+  },
+  {
+    save: () => flushDrafts(true),
+    pending: hasPendingDrafts,
+    background: () => flushDrafts(),
+  },
+  {
+    save: () => flushReadingActivity(true),
+    background: () => flushReadingActivity(),
+  },
+  { save: settingsWrites.flushAll, pending: settingsWrites.hasPending },
+  { save: bookStyleWrites.flushAll, pending: bookStyleWrites.hasPending },
+  { save: flushListeningWrites, pending: hasPendingListeningWrites },
+]);

@@ -43,6 +43,14 @@ your backup. Future signed releases can update the app in place.
 
 Install v0.4.1 manually if you use an older version. For the next release, open **Settings → General → App updates**, check for updates and choose **Update**. You can keep reading during the download. When you are ready, choose **Install and restart** on Windows or **Install** on Android and follow any system prompts. [How updates work](docs/OFFLINE_GUIDE.md#updates)
 
+## Reading and references in v0.6.0
+
+- Choose Original, Text or Adaptive in a PDF. Review recognized text, switch reading profiles and adjust page gestures.
+- Select text for dictionary lookup, phrase translation, read aloud or a review of related passages. The assistant quotes your book and works locally.
+- Open **Search → Memory** to revisit recent passages. Restrict search to your reading position or deliberately include the entire book. Build or remove an optional local text index.
+- Open **Preview reference** beside the progress slider. Compare books or two parts of a book, switch between original PDF and text, open a bibliography when detected, or pin a section as a bookmark. Narrow screens use a temporary sheet.
+- Manage optional resources and idle PDF retention under **Settings → Data**. Back up your library before upgrading to schema 10. [Reader guide and test coverage](docs/READER_v0.6.0.md).
+
 ## Find your next read in v0.5.0
 
 - **Search your library** by title, author, series or ISBN. Find a quote, note or word across books and include previously recognized pages when needed.

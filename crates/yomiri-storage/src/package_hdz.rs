@@ -165,40 +165,32 @@ impl StorageEngine {
             book,
         };
 
-        let file = File::create(dest_path)?;
-        let mut zip = ZipWriter::new(file);
-        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        crate::vault::publish_archive(self.vault(), dest_path, |zip| {
+            let options =
+                SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
 
-        write_zip_json(&mut zip, "manifest.json", &manifest, options)?;
-        write_zip_json(&mut zip, "notes.json", &notes, options)?;
-        write_zip_json(&mut zip, "ink_pages.json", &ink_pages, options)?;
-        write_zip_json(&mut zip, "bookmarks.json", &bookmarks, options)?;
-        write_zip_json(&mut zip, "vocab.json", &vocab_words, options)?;
-        if let Some(ref p) = progress {
-            write_zip_json(&mut zip, "progress.json", p, options)?;
-        }
-        write_zip_json(&mut zip, "sessions.json", &sessions, options)?;
-        write_zip_json(&mut zip, "activities.json", &events, options)?;
-        write_zip_json(&mut zip, "cycles.json", &cycles, options)?;
-        if let Some(ref s) = style_override {
-            write_zip_json(&mut zip, "style_override.json", s, options)?;
-        }
+            let mut budget = 2 * JSON_LIMIT;
+            write_zip_json(&mut budget, zip, "manifest.json", &manifest, options)?;
+            write_zip_json(&mut budget, zip, "notes.json", &notes, options)?;
+            write_zip_json(&mut budget, zip, "ink_pages.json", &ink_pages, options)?;
+            write_zip_json(&mut budget, zip, "bookmarks.json", &bookmarks, options)?;
+            write_zip_json(&mut budget, zip, "vocab.json", &vocab_words, options)?;
+            if let Some(ref p) = progress {
+                write_zip_json(&mut budget, zip, "progress.json", p, options)?;
+            }
+            write_zip_json(&mut budget, zip, "sessions.json", &sessions, options)?;
+            write_zip_json(&mut budget, zip, "activities.json", &events, options)?;
+            write_zip_json(&mut budget, zip, "cycles.json", &cycles, options)?;
+            if let Some(ref s) = style_override {
+                write_zip_json(&mut budget, zip, "style_override.json", s, options)?;
+            }
 
-        // Stream book binary
-        let book_bytes = fs::read(&safe_book_path)?;
-        zip.start_file(&book_entry, options)
-            .map_err(|e| YomiriError::StorageError(e.to_string()))?;
-        zip.write_all(&book_bytes)?;
-
-        if let (Some(cpath), Some(centry)) = (cover_file, cover_entry) {
-            let cover_bytes = fs::read(&cpath)?;
-            zip.start_file(&centry, options)
-                .map_err(|e| YomiriError::StorageError(e.to_string()))?;
-            zip.write_all(&cover_bytes)?;
-        }
-
-        zip.finish()
-            .map_err(|e| YomiriError::StorageError(e.to_string()))?;
+            write_zip_file(zip, &book_entry, &safe_book_path, options)?;
+            if let (Some(cpath), Some(centry)) = (cover_file, cover_entry) {
+                write_zip_file(zip, &centry, &cpath, options)?;
+            }
+            Ok(())
+        })?;
         Ok(())
     }
 
@@ -209,9 +201,9 @@ impl StorageEngine {
         let mut archive = ZipArchive::new(file)
             .map_err(|e| YomiriError::ParseError(format!("Arsip .hdz tidak valid: {e}")))?;
 
-        crate::vault::validate_archive_entries(&mut archive)?;
+        validate_package(&mut archive)?;
 
-        let manifest: HdzManifest = read_zip_json(&mut archive, "manifest.json")?;
+        let manifest = read_manifest(&mut archive)?;
         let notes: Vec<Note> =
             read_zip_json_optional(&mut archive, "notes.json")?.unwrap_or_default();
         let bookmarks: Vec<Bookmark> =
@@ -254,9 +246,9 @@ impl StorageEngine {
             .map_err(|e| YomiriError::ParseError(format!("Arsip .hdz tidak valid: {e}")))?;
 
         // 1. Pre-validate all entries for path traversal and JSON integrity BEFORE any DB/FS write.
-        crate::vault::validate_archive_entries(&mut archive)?;
+        validate_package(&mut archive)?;
 
-        let manifest: HdzManifest = read_zip_json(&mut archive, "manifest.json")?;
+        let manifest = read_manifest(&mut archive)?;
         let notes: Vec<Note> =
             read_zip_json_optional(&mut archive, "notes.json")?.unwrap_or_default();
         let ink_pages: Vec<PdfInkPage> =
@@ -276,19 +268,6 @@ impl StorageEngine {
         let style_override: Option<BookStyleOverride> =
             read_zip_json_optional(&mut archive, "style_override.json")?;
 
-        let book_bytes = read_zip_bytes(&mut archive, &manifest.book_file_entry)?;
-        let cover_bytes_with_ext = match &manifest.cover_file_entry {
-            Some(entry) => {
-                let ext = Path::new(entry)
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .unwrap_or("jpg")
-                    .to_string();
-                read_zip_bytes(&mut archive, entry).ok().map(|b| (ext, b))
-            }
-            None => None,
-        };
-
         // 2. Check existing book by MD5 and honor conflict policy
         let existing_book = self.find_book_by_md5(&manifest.book.md5)?;
         if let Some(ref existing) = existing_book
@@ -303,7 +282,14 @@ impl StorageEngine {
 
         // Prepare new vault files BEFORE starting DB transaction; track for rollback cleanup
         let mut created_vault_files: Vec<PathBuf> = Vec::new();
+        let mut staged = Vec::new();
         let new_book_opt: Option<Book> = if existing_book.is_some() {
+            // Merging metadata still requires an intact source document.
+            let entry = archive
+                .by_name(&manifest.book_file_entry)
+                .map_err(|e| YomiriError::ParseError(e.to_string()))?;
+            let size = entry.size();
+            copy_exact(entry, &mut std::io::sink(), size, BOOK_LIMIT)?;
             None
         } else {
             let mut new_book = manifest.book.clone();
@@ -326,23 +312,36 @@ impl StorageEngine {
                 }
             }
 
-            let temp_book = self
+            let dir = self
                 .vault()
-                .cache_dir()
-                .join(format!("hdz_{}.{ext}", new_book.id));
-            fs::write(&temp_book, &book_bytes)?;
-            let vault_book_path = self
-                .vault()
-                .import_book_file(&new_book.id, ext, &temp_book)?;
-            let _ = fs::remove_file(&temp_book);
-            created_vault_files.push(vault_book_path.clone());
-            new_book.local_path = Some(vault_book_path.to_string_lossy().to_string());
-            new_book.file_size = i64::try_from(book_bytes.len()).unwrap_or(0);
-
-            if let Some((cext, cbytes)) = cover_bytes_with_ext
-                && let Ok(cpath) = self.vault().save_cover_bytes(&new_book.id, &cext, &cbytes)
-            {
-                created_vault_files.push(cpath);
+                .validate_child_path(&self.vault().books_dir())?;
+            let (temp, size) =
+                stage_entry(&mut archive, &manifest.book_file_entry, &dir, BOOK_LIMIT)?;
+            let target = dir.join(format!(
+                "{}.{}",
+                new_book.id,
+                crate::vault::sanitize_ext(ext)
+            ));
+            new_book.local_path = Some(target.to_string_lossy().to_string());
+            new_book.file_size = size as i64;
+            staged.push((temp, target));
+            if let Some(name) = &manifest.cover_file_entry {
+                let dir = self
+                    .vault()
+                    .validate_child_path(&self.vault().covers_dir())?;
+                let ext = Path::new(name)
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("jpg");
+                let (cover, _) = stage_entry(&mut archive, name, &dir, COVER_LIMIT)?;
+                staged.push((
+                    cover,
+                    dir.join(format!(
+                        "{}.{}",
+                        new_book.id,
+                        crate::vault::sanitize_ext(ext)
+                    )),
+                ));
             }
             Some(new_book)
         };
@@ -728,6 +727,11 @@ impl StorageEngine {
                 .map_err(|e| YomiriError::StorageError(e.to_string()))?;
             }
 
+            for (temp, path) in staged {
+                temp.persist_noclobber(&path)
+                    .map_err(|e| YomiriError::IoError(e.error.to_string()))?;
+                created_vault_files.push(path);
+            }
             tx.commit()
                 .map_err(|e| YomiriError::StorageError(e.to_string()))?;
             Ok(report)
@@ -744,13 +748,45 @@ impl StorageEngine {
     }
 }
 
+fn write_zip_file(
+    zip: &mut ZipWriter<File>,
+    name: &str,
+    path: &Path,
+    options: SimpleFileOptions,
+) -> YomiriResult<()> {
+    let mut source = File::open(path)?;
+    let size = source.metadata()?.len();
+    let limit = if name.starts_with("book/") {
+        BOOK_LIMIT
+    } else {
+        COVER_LIMIT
+    };
+    if size == 0 || size > limit {
+        return Err(invalid_size());
+    }
+    zip.start_file(name, options.large_file(size >= u32::MAX as u64))
+        .map_err(|e| YomiriError::StorageError(e.to_string()))?;
+    if std::io::copy(&mut Read::by_ref(&mut source).take(size + 1), zip)? != size {
+        return Err(YomiriError::StorageError(
+            "Ukuran berkas berubah saat ekspor. Coba lagi.".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn write_zip_json<T: Serialize>(
+    budget: &mut u64,
     zip: &mut ZipWriter<File>,
     name: &str,
     value: &T,
     options: SimpleFileOptions,
 ) -> YomiriResult<()> {
     let json = serde_json::to_string_pretty(value)?;
+    let size = json.len() as u64;
+    if size > JSON_LIMIT || size > *budget {
+        return Err(invalid_size());
+    }
+    *budget -= size;
     zip.start_file(name, options)
         .map_err(|e| YomiriError::StorageError(e.to_string()))?;
     zip.write_all(json.as_bytes())?;
@@ -761,35 +797,111 @@ fn read_zip_json<T: for<'de> Deserialize<'de>>(
     archive: &mut ZipArchive<File>,
     name: &str,
 ) -> YomiriResult<T> {
-    let mut entry = archive
+    let entry = archive
         .by_name(name)
-        .map_err(|e| YomiriError::ParseError(format!("Entri {name} tidak ditemukan: {e}")))?;
-    let mut buf = String::new();
-    entry.read_to_string(&mut buf)?;
-    Ok(serde_json::from_str(&buf)?)
+        .map_err(|e| YomiriError::ParseError(e.to_string()))?;
+    let size = entry.size();
+    let mut buf = Vec::new();
+    copy_exact(entry, &mut buf, size, JSON_LIMIT)?;
+    Ok(serde_json::from_slice(&buf)?)
 }
 
 fn read_zip_json_optional<T: for<'de> Deserialize<'de>>(
     archive: &mut ZipArchive<File>,
     name: &str,
 ) -> YomiriResult<Option<T>> {
-    match archive.by_name(name) {
-        Ok(mut entry) => {
-            let mut buf = String::new();
-            entry.read_to_string(&mut buf)?;
-            Ok(Some(serde_json::from_str(&buf)?))
-        }
-        Err(_) => Ok(None),
+    if archive.index_for_name(name).is_none() {
+        return Ok(None);
     }
+    read_zip_json(archive, name).map(Some)
 }
 
-fn read_zip_bytes(archive: &mut ZipArchive<File>, name: &str) -> YomiriResult<Vec<u8>> {
-    let mut entry = archive
+const JSON_LIMIT: u64 = 16 * 1024 * 1024;
+const COVER_LIMIT: u64 = 16 * 1024 * 1024;
+const BOOK_LIMIT: u64 = 4 * 1024 * 1024 * 1024;
+
+fn invalid_size() -> YomiriError {
+    YomiriError::ValidationError("Ukuran atau jumlah entri HDZ tidak didukung.".into())
+}
+
+fn read_manifest(archive: &mut ZipArchive<File>) -> YomiriResult<HdzManifest> {
+    let manifest: HdzManifest = read_zip_json(archive, "manifest.json")?;
+    for (name, limit) in std::iter::once((&manifest.book_file_entry, BOOK_LIMIT)).chain(
+        manifest
+            .cover_file_entry
+            .iter()
+            .map(|name| (name, COVER_LIMIT)),
+    ) {
+        let entry = archive
+            .by_name(name)
+            .map_err(|e| YomiriError::ParseError(e.to_string()))?;
+        if entry.is_dir() || entry.size() == 0 || entry.size() > limit || name.ends_with(".json") {
+            return Err(invalid_size());
+        }
+    }
+    Ok(manifest)
+}
+
+fn validate_package(archive: &mut ZipArchive<File>) -> YomiriResult<()> {
+    if archive.len() > 64 {
+        return Err(invalid_size());
+    }
+    crate::vault::validate_archive_entries(archive)?;
+    let mut metadata = 0;
+    for i in 0..archive.len() {
+        let entry = archive
+            .by_index(i)
+            .map_err(|e| YomiriError::ParseError(e.to_string()))?;
+        if entry
+            .name()
+            .map_err(|e| YomiriError::ParseError(e.to_string()))?
+            .ends_with(".json")
+        {
+            if entry.size() > JSON_LIMIT {
+                return Err(invalid_size());
+            }
+            metadata += entry.size();
+            if metadata > 2 * JSON_LIMIT {
+                return Err(invalid_size());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn copy_exact(
+    input: impl Read,
+    output: &mut impl Write,
+    size: u64,
+    limit: u64,
+) -> YomiriResult<()> {
+    if size > limit {
+        return Err(invalid_size());
+    }
+    if std::io::copy(&mut input.take(size + 1), output)? != size {
+        return Err(invalid_size());
+    }
+    Ok(())
+}
+
+fn stage_entry(
+    archive: &mut ZipArchive<File>,
+    name: &str,
+    dir: &Path,
+    limit: u64,
+) -> YomiriResult<(tempfile::NamedTempFile, u64)> {
+    let entry = archive
         .by_name(name)
-        .map_err(|e| YomiriError::ParseError(format!("Berkas {name} tidak ditemukan: {e}")))?;
-    let mut buf = Vec::new();
-    entry.read_to_end(&mut buf)?;
-    Ok(buf)
+        .map_err(|e| YomiriError::ParseError(e.to_string()))?;
+    let size = entry.size();
+    if size == 0 || size > limit || entry.is_dir() {
+        return Err(invalid_size());
+    }
+    crate::space::ensure(dir, size)?;
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    copy_exact(entry, file.as_file_mut(), size, limit)?;
+    file.as_file().sync_all()?;
+    Ok((file, size))
 }
 
 #[cfg(test)]
@@ -798,6 +910,15 @@ mod tests {
     use yomiri_models::{HighlightStyle, NoteContentFormat};
 
     use super::*;
+
+    #[test]
+    fn bounded_copy_detects_short_long_and_failed_writes() {
+        assert!(copy_exact(&b"123"[..], &mut Vec::new(), 2, 5).is_err());
+        assert!(copy_exact(&b"123"[..], &mut Vec::new(), 4, 5).is_err());
+        assert!(copy_exact(std::io::repeat(1), &mut std::io::sink(), 6, 5).is_err());
+        let mut tiny = [0u8; 1];
+        assert!(copy_exact(&b"123"[..], &mut tiny.as_mut_slice(), 3, 5).is_err());
+    }
 
     #[test]
     fn roundtrips_complete_hdz_archive_with_notes_bookmarks_vocab_progress_and_styles() {
@@ -871,7 +992,7 @@ mod tests {
             .save_book_style_override(&BookStyleOverride {
                 book_id: book.id.clone(),
                 enabled: true,
-                style_patch: serde_json::json!({ "font_size_px": 22 }),
+                style_patch: serde_json::json!({ "font_size_px": 22, "pdf_adaptive": true }),
                 custom_css: "p { letter-spacing: 0.02em; }".to_string(),
                 updated_at: Utc::now(),
                 deleted_at: None,
@@ -903,7 +1024,9 @@ mod tests {
         assert!(!report.skipped_book);
         let new_id = report.book_id.unwrap();
         assert_eq!(storage2.list_books(false).unwrap().len(), 1);
-        assert!(storage2.get_book_style_override(&new_id).unwrap().is_some());
+        let style = storage2.get_book_style_override(&new_id).unwrap().unwrap();
+        assert_eq!(style.style_patch["pdf_adaptive"], true);
+        assert_eq!(style.style_patch["font_size_px"], 22);
         assert_eq!(
             storage2.list_vocab_words_for_book(&new_id).unwrap().len(),
             1

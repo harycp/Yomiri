@@ -2,7 +2,9 @@ import { tr, type Message } from "../../lib/i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   BookMarked,
+  BookOpen,
   Copy,
+  Pencil,
   Globe,
   Highlighter,
   Image as ImageIcon,
@@ -31,8 +33,10 @@ interface SelectionPopoverProps {
   ) => Promise<void> | void;
   onAddNote: (style: HighlightStyle, colorHex: string) => Promise<void> | void;
   onCopy: (text: string) => void;
+  onCorrect?: (text: string) => void;
   onQuoteCard: (text: string) => void;
   onLookupDictionary?: (text: string) => void;
+  onStudy?: (text: string) => void;
   onReadFromHere?: (text: string) => void;
   onSearchInBook?: (text: string) => void;
   onSearchWeb: (text: string) => void;
@@ -74,7 +78,9 @@ export function SelectionPopover({
   onAddNote,
   onCopy,
   onQuoteCard,
+  onCorrect,
   onLookupDictionary,
+  onStudy,
   onReadFromHere,
   onSearchInBook,
   onSearchWeb,
@@ -104,7 +110,7 @@ export function SelectionPopover({
 
   const pos = useMemo(() => {
     const estW = Math.min(372, Math.max(280, window.innerWidth - 16));
-    const estH = 112;
+    const estH = window.innerWidth < 480 ? 166 : 136;
     const centerX = anchor.rect.left + anchor.rect.width / 2;
     const left = Math.max(
       8,
@@ -212,7 +218,7 @@ export function SelectionPopover({
       </div>
 
       {/* Row 2: Quick Actions */}
-      <div className="mt-2 flex items-center justify-between gap-1">
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-1">
         <button
           type="button"
           disabled={submitting}
@@ -260,6 +266,13 @@ export function SelectionPopover({
           </button>
         )}
 
+        {onStudy && (
+          <button type="button" onClick={() => onStudy(anchor.text)}
+            title={tr("Tinjau konteks")} aria-label={tr("Tinjau konteks")}
+            className="hr-btn-ghost flex min-h-9 min-w-9 items-center justify-center">
+            <BookOpen className="h-4 w-4" />
+          </button>
+        )}
         {onReadFromHere && (
           <button
             type="button"
@@ -272,6 +285,12 @@ export function SelectionPopover({
           </button>
         )}
 
+        {onCorrect && (
+          <button type="button" className="hr-icon-btn" title={tr("Koreksi teks")}
+            aria-label={tr("Koreksi teks")} onClick={() => onCorrect(anchor.text)}>
+            <Pencil className="h-3.5 w-3.5" />
+          </button>
+        )}
         {onSearchInBook && (
           <button
             type="button"

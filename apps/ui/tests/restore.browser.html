@@ -1,0 +1,201 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Yomiri library recovery</title>
+<pre id="result" data-status="pending"></pre>
+<script type="module">
+  // The simulated host survives real navigation. No user data is accessed.
+  const output = document.querySelector("#result");
+  function check(ok, label) {
+    if (!ok) throw Error(label);
+  }
+
+  async function run() {
+    const stage = Number(sessionStorage.stage ?? 0);
+    const states = [
+      ["A", "obsidian_dark", 18, "id", 50],
+      ["A", "paper_light", 25, "en", 12],
+      ["B", "warm_sepia", 21, "id", 8],
+    ];
+    let blocked = true;
+    let cancel = false;
+    let attempted = 0;
+    const release = Promise.withResolvers();
+    let holdPreferences = false;
+    const saved = [];
+    const [id, theme, font, locale, page] = states[Math.ceil(stage / 2)];
+    window.__TAURI_INTERNALS__ = {
+      async invoke(cmd, args) {
+        switch (cmd) {
+          case "get_app_info":
+            return { platform: "windows" };
+          case "list_books":
+            return [{ id }];
+          case "list_deleted_books":
+            return [];
+          case "list_shelves":
+            return [{ name: theme }];
+          case "list_all_progress":
+            return [{ book_id: id, page }];
+          case "list_custom_fonts":
+            return [{ file_name: theme }];
+          case "get_sync_config":
+            return { device_id: "destination" };
+          case "get_settings":
+            return (
+              JSON.parse(sessionStorage.prefs ?? "null") ?? {
+                theme,
+                locale,
+                typography: { font_size_px: font },
+                daily_goal_minutes: 20,
+              }
+            );
+          case "save_settings":
+            if (holdPreferences) await release.promise;
+            sessionStorage.prefs = JSON.stringify(args.settings);
+            return;
+          case "reader_state":
+          case "write_note_draft":
+          case "clear_pdf_ink_page":
+          case "save_reading_progress":
+            if (blocked) throw Error("disk full");
+            saved.push(cmd);
+            return;
+          case "restore_snapshot":
+          case "pick_and_restore_full_backup":
+            attempted++;
+            if (cancel) return false;
+            check(
+              stage === 0
+                ? args.fileName === "before.zip"
+                : cmd === "pick_and_restore_full_backup",
+              "wrong recovery path",
+            );
+            sessionStorage.removeItem("prefs");
+            sessionStorage.stage = stage + 1;
+            return true;
+          default:
+            throw Error("unexpected IPC " + cmd);
+        }
+      },
+    };
+    const {
+      useYomiriStore: store,
+      readingProgress,
+      inkWrites,
+      saveLibraryChanges,
+    } = await import("../src/store/useYomiriStore");
+    const { scheduleDraft } = await import("../src/lib/noteDrafts");
+    const { restoreLibrary, takeRestoreNotice } = await import(
+      "../src/store/restoreLibrary"
+    );
+    const { readerState } = await import("../src/lib/tauri");
+    const { useUpdates, installReady } = await import(
+      "../src/store/useUpdates"
+    );
+    const { librarySession } = await import("../src/lib/librarySession");
+    await store.getState().bootstrap();
+    const current = store.getState();
+    check(
+      current.appInfo &&
+        current.books.length === 1 &&
+        current.books[0].id === id,
+      "book list",
+    );
+    check(
+      current.progressByBookId[id].page === page &&
+        Object.keys(current.progressByBookId).length === 1,
+      "position",
+    );
+    check(
+      current.shelves[0].name === theme &&
+        current.customFonts[0].file_name === theme,
+      "resources",
+    );
+    check(current.syncConfigView.device_id === "destination", "device");
+    check(
+      current.theme === theme &&
+        document.documentElement.dataset.theme === theme,
+      "theme",
+    );
+    check(
+      current.settings.locale === locale &&
+        current.settings.typography.font_size_px === font,
+      "settings",
+    );
+    check(
+      takeRestoreNotice() === (stage % 2 === 1) && !takeRestoreNotice(),
+      "one success notice",
+    );
+    if (stage % 2 === 1) {
+      check(current.settings.daily_goal_minutes === 20, "backup goal");
+      current.updateSettings({ daily_goal_minutes: 45 });
+      await saveLibraryChanges();
+      sessionStorage.stage = stage + 1;
+      location.reload();
+      return;
+    }
+    if (stage > 0)
+      check(
+        current.settings.daily_goal_minutes === 45,
+        "edited goal after reopening",
+      );
+    if (stage === 4) {
+      output.textContent = "PASS";
+      output.dataset.status = "passed";
+      return;
+    }
+    if (stage === 0) {
+      useUpdates.setState({ phase: "installing" });
+      check((await restoreLibrary(null)) === "busy", "update conflict");
+      useUpdates.setState({ phase: "idle" });
+      store.setState({ openTabs: [{ bookId: id }] });
+      check((await restoreLibrary(null)) === "busy", "open book");
+      store.setState({ openTabs: [] });
+      // A draft arriving while another writer is waiting must be noticed.
+      holdPreferences = true;
+      current.updateSettings({ daily_goal_minutes: 40 });
+      const pending = restoreLibrary(null);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      scheduleDraft("late", null, () => {});
+      release.resolve();
+      check((await pending) === "unsaved" && attempted === 0, "late edit");
+      await readerState(id, { kind: "finish" }).catch(() => {});
+      readingProgress.schedule(id, () => ({ book_id: id, page: 51 }));
+      inkWrites.schedule(id, 0, []);
+      scheduleDraft("note", null, () => {});
+      check(
+        (await restoreLibrary("before.zip")) === "unsaved" && attempted === 0,
+        "failure must block restore",
+      );
+      store.setState({ activeNav: "settings", activeTabId: "library" });
+      useUpdates.setState({
+        phase: "ready",
+        result: { latest_version: "0.6.0" },
+      });
+      await installReady();
+      check(
+        useUpdates.getState().phase === "ready" &&
+          useUpdates.getState().message.includes("belum tersimpan"),
+        "update blocked by failed save",
+      );
+      useUpdates.setState({ phase: "idle", result: null });
+      blocked = false;
+      check((await restoreLibrary("before.zip")) === "restored", "snapshot");
+      check(new Set(saved).size === 4, "all four queues retried");
+    } else {
+      cancel = true;
+      check(
+        (await restoreLibrary(null)) === "cancelled" && !librarySession.busy(),
+        "cancel",
+      );
+      cancel = false;
+      check((await restoreLibrary(null)) === "restored", "full backup");
+    }
+    check(librarySession.busy(), "stale library sealed");
+  }
+  run().catch((error) => {
+    output.textContent = String(error.stack ?? error);
+    output.dataset.status = "failed";
+    console.error(output.textContent);
+  });
+</script>

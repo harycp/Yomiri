@@ -1,9 +1,12 @@
+import { StartupAccessGate } from "./components/security/StartupAccessGate";
+import { useLibraryLifecycle } from "./store/useLibraryLifecycle";
+import { configurePdfRetention, releaseIdleResources } from "./lib/pdfRetention";
 import { stopTransfers } from "./store/useTransfers";
 import { useDiscovery, closeDiscovery, clearDiscovery, refreshOptions } from "./store/useDiscovery";
 import { LibraryTools, DiscoveryWorkspace } from "./components/library/DiscoveryWorkspace";
 import { UpdateNotice } from "./components/library/UpdateNotice";
-import { flushDrafts } from "./lib/noteDrafts";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { librarySession } from "./lib/librarySession";
+import { takeRestoreNotice } from "./store/restoreLibrary";
 import { appLocale, countLabel, tr, type Message } from "./lib/i18n";
 import {
   lazy,
@@ -56,14 +59,12 @@ import { ContinueReading } from "./components/library/ContinueReading";
 import { BookCard } from "./components/library/BookCard";
 import { BookMetadataModal } from "./components/library/BookMetadataModal";
 import { SendToKindleModal } from "./components/library/SendToKindleModal";
-import { flushReadingActivity } from "./lib/readingTracker";
 import { AppLockOverlay } from "./components/security/AppLockOverlay";
 import { useIsMobile } from "./lib/useIsMobile";
 import {
   type AppLockStatus,
   type HdzInspectReport,
   buildYomiriUrl,
-  getAppLockStatus,
   importBookHdzPath,
   inspectBookHdzPath,
   isTauriRuntime,
@@ -74,7 +75,6 @@ import {
   type LibrarySort,
   type LibraryStatusFilter,
   type NavSection,
-  readingProgress,
   useYomiriStore,
 } from "./store/useYomiriStore";
 
@@ -224,8 +224,18 @@ function useOutsideClose(
 }
 
 export function App() {
+  return (
+    <StartupAccessGate>
+      {(status) => <LibraryApp initialLock={status} />}
+    </StartupAccessGate>
+  );
+}
+
+function LibraryApp({ initialLock }: { initialLock: AppLockStatus }) {
   const theme = useYomiriStore((s) => s.theme);
   const settings = useYomiriStore((s) => s.settings);
+  const idlePdfs=settings.typography.reader_options?.idlePdfs;
+  useEffect(()=>configurePdfRetention(idlePdfs),[idlePdfs]);
   const customFonts = useYomiriStore((s) => s.customFonts);
   const activeNav = useYomiriStore((s) => s.activeNav);
   const activeShelfId = useYomiriStore((s) => s.activeShelfId);
@@ -236,6 +246,8 @@ export function App() {
   const statusFilter = useYomiriStore((s) => s.statusFilter);
   const searchQuery = useYomiriStore((s) => s.searchQuery);
   const appInfo = useYomiriStore((s) => s.appInfo);
+  const restorePhase = useLibraryLifecycle(appInfo?.platform);
+  const restoring = restorePhase !== "idle";
   const books = useYomiriStore((s) => s.books);
   const deletedBooks = useYomiriStore((s) => s.deletedBooks);
   const shelfBooks = useYomiriStore((s) => s.shelfBooks);
@@ -406,34 +418,30 @@ export function App() {
   const [showSplash, setShowSplash] = useState(true);
 
   // Phase 5: App Lock state (startup lock + inactivity auto-lock)
-  const [appLockStatus, setAppLockStatus] = useState<AppLockStatus | null>(
-    null,
-  );
+  const [appLockStatus, setAppLockStatus] = useState(initialLock);
   const [appLocked, setAppLocked] = useState(false);
   useLayoutEffect(() => {
     // A native modal sits above even the lock overlay. Dismiss it before paint.
+    if (appLocked) releaseIdleResources();
     if (appLocked) document.querySelector<HTMLDialogElement>("dialog.hr-quote-dialog[open]")?.close();
   }, [appLocked]);
   const lastActivityRef = useRef<number>(Date.now());
 
   useEffect(() => {
     let active = true;
-    void Promise.allSettled([
-      bootstrap(),
-      getAppLockStatus().then((st) => {
-        if (!active) return;
-        setAppLockStatus(st);
-        if (st.enabled && st.has_secret && st.lock_on_startup) {
-          setAppLocked(true);
-        }
-      }),
-    ]).finally(() => {
+    void bootstrap().finally(() => {
       if (active) setAppBootReady(true);
     });
     return () => {
       active = false;
     };
   }, [bootstrap]);
+
+  useEffect(() => {
+    if (appBootReady && appInfo && !appLocked && takeRestoreNotice()) {
+      setStatusMessage(tr("Perpustakaan berhasil dipulihkan."));
+    }
+  }, [appBootReady, appInfo, appLocked, setStatusMessage]);
 
   useEffect(() => {
     if (
@@ -463,32 +471,6 @@ export function App() {
     };
   }, [appLockStatus, appLocked]);
 
-  useEffect(() => {
-    const flush = () => void Promise.all([readingProgress.flushAll(), flushReadingActivity(), flushDrafts()]);
-    const onVisibility = () => {
-      if (document.hidden) flush();
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-    window.addEventListener("pagehide", flush);
-    window.addEventListener("blur", flush);
-    return () => {
-      document.removeEventListener("visibilitychange", onVisibility);
-      window.removeEventListener("pagehide", flush);
-      window.removeEventListener("blur", flush);
-    };
-  }, []);
-
-  // Tauri waits for this promise before destroying the desktop WebView.
-  useEffect(() => {
-    if (!isTauriRuntime() || appInfo?.platform !== "windows") return;
-    const listener = getCurrentWindow().onCloseRequested(
-      async () => { await Promise.all([readingProgress.flushAll(), flushReadingActivity(), flushDrafts()]); },
-    );
-    return () => {
-      void listener.then((unlisten) => unlisten());
-    };
-  }, [appInfo?.platform]);
-
   // Personal sync status
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -516,7 +498,7 @@ export function App() {
 
     getCurrentWebview()
       .onDragDropEvent((event) => {
-        if (disposed) return;
+        if (disposed || librarySession.busy()) return;
         const payload = event.payload;
         if (payload.type === "enter" || payload.type === "over") {
           setIsDraggingFiles(true);
@@ -627,6 +609,10 @@ export function App() {
   useEffect(() => {
     if (!isMobile) return;
     const onPop = () => {
+      if (librarySession.busy()) {
+        window.history.pushState({ yomiriBack: true }, "");
+        return;
+      }
       const card = document.querySelector<HTMLDialogElement>("dialog.hr-quote-dialog[open]");
       if (card) {
         window.history.pushState({ yomiriBack: true }, "");
@@ -939,8 +925,21 @@ export function App() {
     />
   );
 
+  if (appBootReady && !appInfo) {
+    return (
+      <main className="flex h-full flex-col items-center justify-center gap-3">
+        <p role="alert">{tr("Perpustakaan belum bisa dimuat.")}</p>
+        <button className="hr-btn hr-btn-primary" onClick={() => window.location.reload()}>
+          {tr("Coba lagi")}
+        </button>
+      </main>
+    );
+  }
+
   return (
+    <>
     <div
+      inert={restoring || !appInfo}
       className="hr-safe-top hr-safe-bottom hr-safe-x relative flex h-full w-full flex-col select-none"
       style={{ backgroundColor: "var(--hr-bg)", color: "var(--hr-text)" }}
     >
@@ -1710,7 +1709,7 @@ export function App() {
             ) : activeNav === "vocab" && !activeShelfId ? (
               <VocabWorkspace
                 books={books}
-                onOpenBook={(bid) => void openBookInTab(bid)}
+                onOpenBook={(bid,example) => example ? void openBookAtLocation(bid,{chapterIndex:example.chapter,example:example.anchor}):void openBookInTab(bid)}
                 onStatus={(msg) => setStatusMessage(msg)}
               />
             ) : activeNav === "catalog" && !activeShelfId ? (
@@ -2324,6 +2323,23 @@ export function App() {
         />
       )}
     </div>
+    {restoring && (
+      <div
+        role="status"
+        className="fixed inset-0 z-[10000] flex items-center justify-center"
+        style={{ backgroundColor: "var(--hr-bg)", color: "var(--hr-text)" }}
+      >
+        {restorePhase === "reloading" ? (
+          <div className="flex flex-col items-center gap-3">
+            <p>{tr("Perpustakaan berhasil dipulihkan.")}</p>
+            <button className="hr-btn hr-btn-primary" onClick={() => window.location.reload()}>
+              {tr("Muat ulang perpustakaan")}
+            </button>
+          </div>
+        ) : tr("Memulihkan perpustakaan…")}
+      </div>
+    )}
+    </>
   );
 }
 

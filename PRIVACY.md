@@ -1,6 +1,6 @@
 # Yomiri privacy and permissions
 
-This notice describes version 0.5.0. The maintainer is Hary Capri. For private questions see [Security](SECURITY.md).
+This notice describes version 0.6.0. The maintainer is Hary Capri. For private questions see [Security](SECURITY.md).
 
 ## Reading locally
 
@@ -15,6 +15,10 @@ Catalogs, cover previews, metadata lookups, web searches and manual updates are 
 Remote library sync, progress sync, sending books by email and sending notes or vocabulary to Anki require permission for the current session. Review or revoke access under **Pengaturan → Umum → Akses jaringan**. Restoring a library disables all services until you enable them or restart the app. Restarting restores the defaults. Revocation cannot recall data already sent.
 
 Reading history includes session timestamps, local dates, start and end percentages, reading, listening and study durations, the platform and a randomly generated installation ID. Manual library sync and individual HDZ exports include these records and completion history. Share archives only with people you trust. Up to 512 recent progress checkpoints per book stay in the local database and its backups.
+
+Book search history, dictionary lookups, listening positions, examples and corrected OCR text stay in the local database and can be included in full backups. Building a search index copies the entire digital text of the chosen book, including unread sections. Removing the index preserves your book and annotations. Clearing OCR also removes corrections. Imported word vectors and phrase lists are optional local resources. The reading assistant searches text locally. It does not send questions or book text to an AI service.
+
+Reference navigation history stays in memory. Pinning a location creates an ordinary bookmark for that book. Android read aloud uses a foreground playback service and the installed speech engine. Voice availability depends on installed language data.
 
 Reading patterns and estimates are calculated on the device. Weekly, monthly and yearly plans, challenge history and book deadlines stay in the local database and its full backups and snapshots. The daily goal remains part of your reading preferences. The focus timer stays in memory while its book tab is open. Focus time uses the same reading history as ordinary reading.
 

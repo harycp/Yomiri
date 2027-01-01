@@ -1,3 +1,4 @@
+import {ReadingProfiles,ReadingControls} from "./ReadingProfiles";
 import { tr, type Message } from "../../lib/i18n";
 import { useMemo, useState } from "react";
 import {
@@ -32,6 +33,8 @@ import type {
 } from "../../lib/tauri";
 
 interface TypographyInspectorProps {
+  format:string;
+  applyBook:(style:Partial<ReaderTypography>)=>Promise<boolean>;
   bookId: string;
   theme: AppTheme;
   typography: ReaderTypography;
@@ -170,6 +173,7 @@ function ToggleSwitch({
 }
 
 export function TypographyInspector({
+  format,applyBook,
   bookId,
   theme,
   typography,
@@ -445,6 +449,8 @@ export function TypographyInspector({
         {/* ======================== TAB 1: TAMPILAN ======================== */}
         {tab === "appearance" && (
           <>
+            <ReadingProfiles value={typography} format={format} applyBook={applyBook}/>
+            <ReadingControls value={typography} patch={onPatchTypography} gestures={false}/>
             {/* Quick Font Size Stepper — #1 Most Frequent Reader Action */}
             <div className="hr-card-inset space-y-2.5 rounded-2xl p-3">
               <div className="flex items-center justify-between gap-2">
@@ -810,6 +816,7 @@ export function TypographyInspector({
         {/* ======================== TAB 2: HALAMAN ======================== */}
         {tab === "page" && (
           <>
+            <ReadingControls value={typography} patch={onPatchTypography} gestures/>
             {/* 1-Click Reading Comfort Presets (Replaces slider fatigue!) */}
             <div>
               <div
@@ -890,7 +897,7 @@ export function TypographyInspector({
                     <button
                       key={mode.id}
                       type="button"
-                      onClick={() => onPatchTypography({ view_mode: mode.id })}
+                      onClick={() => onPatchTypography({ view_mode: mode.id, reader_options: { autoSpread: false } })}
                       className="hr-segment-btn text-[11px]"
                       data-active={typography.view_mode === mode.id}
                     >
@@ -946,13 +953,15 @@ export function TypographyInspector({
                       {tr("Animasi balik halaman")}
                     </div>
                     <div
-                      className="hr-segment-full"
+                      className="hr-segment-full flex-wrap"
                       style={{ backgroundColor: "var(--hr-surface)" }}
                     >
                       {(
                         [
                           { id: "curl", label: tr("Gulung") },
                           { id: "slide", label: tr("Geser") },
+                          { id: "fade", label: tr("Pudar") },
+                          { id: "push", label: tr("Dorong") },
                           { id: "none", label: tr("Mati") },
                         ] as const
                       ).map((opt) => (

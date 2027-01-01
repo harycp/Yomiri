@@ -1,6 +1,22 @@
+import {
+  pdfSurface,
+  pdfScrollLayout,
+  pdfFitScale,
+  pdfLookahead,
+  idleLimit,
+  onReaderIdle,
+  onLimitChange,
+} from "../../lib/pdfRetention";
 import { usePageSwipe } from "../../lib/usePageSwipe";
 import { tr } from "../../lib/i18n";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   AlignLeft,
   BookOpen,
@@ -56,14 +72,16 @@ export interface PdfSelectionPayload {
 }
 
 interface PdfCanvasViewerProps {
-  motion?: "slide" | "curl" | "none";
+  suspended?: boolean;
+  motion?: import("../../lib/readerProfiles").Motion;
+  allowSwipe?: boolean;
   rtl?: boolean;
   bookId: string;
   protocolOrigin: string;
   currentPage: number; // 0-based index
   hasCover: boolean;
   notes?: Note[];
-  onSwitchToReflow?: () => void;
+  onSwitchToReflow?: (mode: "reflow" | "adaptive") => void;
   onInkActive: (active: boolean) => void;
   onTotalPagesLoaded?: (total: number) => void;
   onOutlineLoaded?: (nodes: TocNode[]) => void;
@@ -155,9 +173,14 @@ interface PdfPageSurfaceProps {
   pdfDoc: pdfjsLib.PDFDocumentProxy;
   pageNumber: number; // 1-based
   scale: number;
+  fitWidth?: number;
+  fitHeight?: number;
+  onGeometry?: (width: number, height: number) => void;
   baseWidth: number;
   baseHeight: number;
-  lazy?: boolean;
+  onMeasured?: (index: number, height: number) => void;
+  estimatedPageHeight?: number;
+  pixelLimit: number;
   notes: Note[];
   inkToolState: PdfInkToolState;
   registerInkRef?: (
@@ -184,9 +207,14 @@ function PdfPageSurface({
   pdfDoc,
   pageNumber,
   scale,
+  fitWidth,
+  fitHeight,
+  onGeometry,
   baseWidth,
   baseHeight,
-  lazy = false,
+  onMeasured,
+  estimatedPageHeight,
+  pixelLimit,
   notes,
   inkToolState,
   registerInkRef,
@@ -204,86 +232,117 @@ function PdfPageSurface({
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const textLayerRef = useRef<HTMLDivElement | null>(null);
-  const [viewport, setViewport] = useState<pdfjsLib.PageViewport | null>(null);
-  const [shouldRender, setShouldRender] = useState(!lazy);
-  const [renderedSize, setRenderedSize] = useState<{
+  const [geometry, setGeometry] = useState<{
+    pageNumber: number;
+    viewport: pdfjsLib.PageViewport;
     width: number;
     height: number;
-  }>({
-    width: Math.max(120, Math.floor(baseWidth * scale)),
-    height: Math.max(160, Math.floor(baseHeight * scale)),
-  });
+  } | null>(null);
+  const current = geometry?.pageNumber === pageNumber ? geometry : null;
+  const viewport = current?.viewport;
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  // Reserve a fitted placeholder. A full-size placeholder briefly forces a
+  // scrollbar and can trigger two more resizes before the real page arrives.
+  const placeholderScale =
+    fitWidth === undefined
+      ? scale
+      : pdfFitScale(baseWidth, baseHeight, fitWidth, fitHeight);
+  const renderedSize = current ?? {
+    width: Math.max(120, Math.floor(baseWidth * placeholderScale)),
+    height:
+      estimatedPageHeight ??
+      Math.max(160, Math.floor(baseHeight * placeholderScale)),
+  };
 
-  useEffect(() => {
-    setRenderedSize({
-      width: Math.max(120, Math.floor(baseWidth * scale)),
-      height: Math.max(160, Math.floor(baseHeight * scale)),
-    });
-  }, [baseWidth, baseHeight, scale]);
-
-  useEffect(() => {
-    if (!lazy) {
-      setShouldRender(true);
-      return;
-    }
-    const el = wrapperRef.current;
-    if (!el) return;
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) {
-            setShouldRender(true);
-            return;
-          }
-        }
-      },
-      { rootMargin: "650px 0px" },
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [lazy]);
-
-  useEffect(() => {
-    if (!shouldRender) return;
+  useLayoutEffect(() => {
+    setFailed(false);
+    const surface = canvasRef.current;
+    const textHost = textLayerRef.current;
+    let drawn = false;
     let cancelled = false;
+    let renderedPage: pdfjsLib.PDFPageProxy | undefined;
+    // Ask the worker for the first text chunk while the raster is drawing.
+    // Only attach the text layer after the canvas succeeds. Until then the
+    // stream stays backpressured and belongs to this render attempt.
+    let pendingText:
+      | ReturnType<pdfjsLib.PDFPageProxy["streamTextContent"]>
+      | undefined;
+    const discardText = () => {
+      if (pendingText && !pendingText.locked)
+        void pendingText
+          .cancel(new Error("Page render cancelled"))
+          .catch(() => undefined);
+      pendingText = undefined;
+    };
     let activeRender: pdfjsLib.RenderTask | null = null;
     let activeTextLayer: pdfjsLib.TextLayer | null = null;
 
-    onRenderState?.(true);
+    // Short renders finish before a loading indicator would be useful.
+    let announced = false;
+    const loadingTimer =
+      onRenderState &&
+      window.setTimeout(() => {
+        announced = true;
+        onRenderState(true);
+      }, 180);
 
     pdfDoc
       .getPage(pageNumber)
       .then(async (page) => {
         if (cancelled || !canvasRef.current) return;
+        renderedPage = page;
         const dpr = window.devicePixelRatio || 1;
-        const vp = page.getViewport({ scale });
-        const widthPx = Math.floor(vp.width);
-        const heightPx = Math.floor(vp.height);
+        const natural = page.getViewport({ scale: 1 });
+        onGeometry?.(natural.width, natural.height);
+        const vp = page.getViewport({
+          scale:
+            fitWidth === undefined
+              ? scale
+              : pdfFitScale(natural.width, natural.height, fitWidth, fitHeight),
+        });
+        const size = pdfSurface(vp.width, vp.height, dpr, pixelLimit);
+        if (!size) throw Error("Invalid page geometry");
+        const widthPx = Math.max(1, Math.floor(vp.width));
+        const heightPx = Math.max(1, Math.floor(vp.height));
+        onMeasured?.(pageIndex, heightPx);
 
-        setViewport(vp);
-        setRenderedSize({ width: widthPx, height: heightPx });
+        setGeometry({
+          pageNumber,
+          viewport: vp,
+          width: widthPx,
+          height: heightPx,
+        });
 
         const canvas = canvasRef.current;
         const ctx = canvas.getContext("2d");
-        if (!ctx) return;
-
-        canvas.width = Math.floor(vp.width * dpr);
-        canvas.height = Math.floor(vp.height * dpr);
+        if (!ctx) throw Error("Canvas unavailable");
+        if (canvas.width !== size.width || canvas.height !== size.height) {
+          canvas.width = size.width;
+          canvas.height = size.height;
+        }
         canvas.style.width = `${widthPx}px`;
         canvas.style.height = `${heightPx}px`;
 
         activeRender = page.render({
           canvasContext: ctx,
           viewport: vp,
-          transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined,
+          transform: [size.x, 0, 0, size.y, 0, 0],
           canvas,
         });
+        if (textHost) {
+          try {
+            pendingText = page.streamTextContent();
+          } catch {
+            // A failed text extractor must not hide a readable page.
+          }
+        }
         await activeRender.promise;
         if (cancelled) return;
 
+        drawn = true;
         const textContainer = textLayerRef.current;
-        if (textContainer) {
+        if (textContainer && pendingText) {
           textContainer.replaceChildren();
           textContainer.style.setProperty("--scale-factor", String(vp.scale));
           textContainer.style.setProperty(
@@ -294,11 +353,13 @@ function PdfPageSurface({
           textContainer.style.height = `${heightPx}px`;
 
           activeTextLayer = new pdfjsLib.TextLayer({
-            textContentSource: page.streamTextContent(),
+            textContentSource: pendingText,
             container: textContainer,
             viewport: vp,
           });
-          await activeTextLayer.render();
+          const renderingText = activeTextLayer.render();
+          pendingText = undefined;
+          await renderingText;
           if (!cancelled) {
             // Adaptive TextLayer line-height gap-bridging (applies on all OSes)
             applyAdaptiveTextLayerGapBridging(textContainer);
@@ -310,25 +371,57 @@ function PdfPageSurface({
           }
         }
       })
-      .catch((err: unknown) => {
-        if (
-          !cancelled &&
-          !String(err).includes("RenderingCancelled") &&
-          !String(err).includes("AbortException")
-        ) {
-          console.error(`PDF page ${pageNumber} render error:`, err);
-        }
+      .catch(() => {
+        // Preserve a readable raster if only its selectable text failed.
+        if (!cancelled && !drawn) setFailed(true);
       })
       .finally(() => {
-        if (!cancelled) onRenderState?.(false);
+        discardText();
+        window.clearTimeout(loadingTimer);
+        if (!cancelled && announced) {
+          announced = false;
+          onRenderState?.(false);
+        }
       });
 
     return () => {
       cancelled = true;
+      window.clearTimeout(loadingTimer);
+      if (announced) onRenderState?.(false);
       activeRender?.cancel();
+      discardText();
       activeTextLayer?.cancel();
+      renderedPage?.cleanup();
+      // Clear pixels, clipping paths and transforms synchronously before the
+      // next page can paint. A cancelled or failed render is never reused.
+      if (surface && surface.width && surface.height) {
+        const context = surface.getContext("2d");
+        if (drawn && typeof context?.reset === "function") context.reset();
+        else surface.width = surface.height = 0;
+      }
+      textHost?.replaceChildren();
     };
-  }, [pdfDoc, pageNumber, scale, shouldRender, onRenderState]);
+  }, [
+    pdfDoc,
+    pageNumber,
+    scale,
+    fitWidth,
+    fitHeight,
+    onGeometry,
+    attempt,
+    pixelLimit,
+    onMeasured,
+    onRenderState,
+  ]);
+
+  // A single-page view can reuse one backing store. Always release it when
+  // leaving the view, including a scroll-window eviction or book switch.
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current;
+    return () => {
+      if (canvas) canvas.width = canvas.height = 0;
+    };
+  }, []);
 
   const projectedHighlights = useMemo(() => {
     if (!viewport || notes.length === 0) return [];
@@ -434,118 +527,117 @@ function PdfPageSurface({
         borderColor: "var(--hr-border-subtle)",
       }}
     >
-      {shouldRender ? (
-        <>
-          <canvas ref={canvasRef} className="block" />
+      <>
+        <canvas ref={canvasRef} className="block" />
+        {failed && (
+          <button
+            className="hr-pill-btn absolute inset-x-2 top-3 z-20 mx-auto"
+            onClick={() => setAttempt((v) => v + 1)}
+          >
+            {tr("Halaman gagal dimuat. Ketuk untuk mencoba lagi.")}
+          </button>
+        )}
 
-          {/* Zoom-invariant PDF Text Highlights visual layer (z-[1], pointer-events-none — never blocks TextLayer) */}
-          {projectedHighlights.length > 0 && (
-            <div className="pointer-events-none absolute inset-0 z-[1]">
-              {projectedHighlights.map((hl) => (
-                <div key={hl.note.id}>
-                  {hl.rects.map((r, i) => (
-                    <div
-                      key={`${hl.note.id}-${i}`}
-                      className="pointer-events-none absolute"
-                      style={{
-                        left: `${r.left}px`,
-                        top: `${r.top}px`,
-                        width: `${r.width}px`,
-                        height: `${r.height}px`,
-                        ...getPdfHighlightBoxStyle(
-                          hl.note.highlight_style,
-                          hl.note.color_hex,
-                        ),
-                      }}
-                    />
-                  ))}
-                </div>
-              ))}
-            </div>
-          )}
-
-          <div
-            ref={textLayerRef}
-            onMouseUp={handleTextMouseUp}
-            className="hr-pdf-text-layer"
-            style={{
-              pointerEvents:
-                inkToolState.tool === "read" && !(showOcrLayer && ocrResult)
-                  ? "auto"
-                  : "none",
-            }}
-          />
-
-          {/* Local Offline OCR Selectable Text Overlay (for scanned PDF pages) */}
-          {showOcrLayer && ocrResult && inkToolState.tool === "read" && (
-            <div onMouseUp={handleTextMouseUp} className="absolute inset-0">
-              <OcrTextLayerOverlay
-                ocrResult={ocrResult}
-                widthPx={renderedSize.width}
-                heightPx={renderedSize.height}
-                showBoxes={showOcrBoxes}
-              />
-            </div>
-          )}
-
-          {/* Interactive PDF Note Badges mounted in sibling z-[4] overlay above TextLayer */}
-          {projectedHighlights.some((hl) => hl.badgePos) && (
-            <div className="pointer-events-none absolute inset-0 z-[4]">
-              {projectedHighlights.map((hl) =>
-                hl.badgePos ? (
-                  <button
-                    key={`badge-${hl.note.id}`}
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onClickHighlightNote?.(hl.note);
-                    }}
-                    title={hl.note.note_content}
-                    className="pointer-events-auto absolute flex h-4.5 w-4.5 items-center justify-center rounded-full border shadow-sm transition-transform hover:scale-110"
+        {/* Zoom-invariant PDF Text Highlights visual layer (z-[1], pointer-events-none — never blocks TextLayer) */}
+        {projectedHighlights.length > 0 && (
+          <div className="pointer-events-none absolute inset-0 z-[1]">
+            {projectedHighlights.map((hl) => (
+              <div key={hl.note.id}>
+                {hl.rects.map((r, i) => (
+                  <div
+                    key={`${hl.note.id}-${i}`}
+                    className="pointer-events-none absolute"
                     style={{
-                      left: `${hl.badgePos.left}px`,
-                      top: `${hl.badgePos.top}px`,
-                      backgroundColor: "var(--hr-elevated)",
-                      borderColor: hl.note.color_hex,
-                      color: "var(--hr-text)",
+                      left: `${r.left}px`,
+                      top: `${r.top}px`,
+                      width: `${r.width}px`,
+                      height: `${r.height}px`,
+                      ...getPdfHighlightBoxStyle(
+                        hl.note.highlight_style,
+                        hl.note.color_hex,
+                      ),
                     }}
-                  >
-                    <MessageSquare className="h-2.5 w-2.5" />
-                  </button>
-                ) : null,
-              )}
-            </div>
-          )}
+                  />
+                ))}
+              </div>
+            ))}
+          </div>
+        )}
 
-          {/* Vector Ink Canvas Overlay (enabled on ALL PDFs, crisp DPR, zero drift) */}
-          <PdfInkLayer
-            ref={handleInkRef}
-            bookId={bookId}
-            pageIndex={pageIndex}
-            widthPx={renderedSize.width}
-            heightPx={renderedSize.height}
-            toolState={inkToolState}
-            onAutoActivatePen={onAutoActivatePen}
-            onHistoryChange={handleHistoryChange}
-          />
-        </>
-      ) : (
         <div
-          className="flex h-full w-full items-center justify-center text-xs"
+          ref={textLayerRef}
+          onMouseUp={handleTextMouseUp}
+          className="hr-pdf-text-layer"
           style={{
-            backgroundColor: "var(--hr-surface)",
-            color: "var(--hr-text-faint)",
+            pointerEvents:
+              inkToolState.tool === "read" && !(showOcrLayer && ocrResult)
+                ? "auto"
+                : "none",
           }}
-        >
-          {tr("Halaman")} {pageNumber}
-        </div>
-      )}
+        />
+
+        {/* Local Offline OCR Selectable Text Overlay (for scanned PDF pages) */}
+        {showOcrLayer && ocrResult && inkToolState.tool === "read" && (
+          <div onMouseUp={handleTextMouseUp} className="absolute inset-0">
+            <OcrTextLayerOverlay
+              ocrResult={ocrResult}
+              widthPx={renderedSize.width}
+              heightPx={renderedSize.height}
+              showBoxes={showOcrBoxes}
+            />
+          </div>
+        )}
+
+        {/* Interactive PDF Note Badges mounted in sibling z-[4] overlay above TextLayer */}
+        {projectedHighlights.some((hl) => hl.badgePos) && (
+          <div className="pointer-events-none absolute inset-0 z-[4]">
+            {projectedHighlights.map((hl) =>
+              hl.badgePos ? (
+                <button
+                  key={`badge-${hl.note.id}`}
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onClickHighlightNote?.(hl.note);
+                  }}
+                  title={hl.note.note_content}
+                  className="pointer-events-auto absolute flex h-4.5 w-4.5 items-center justify-center rounded-full border shadow-sm transition-transform hover:scale-110"
+                  style={{
+                    left: `${hl.badgePos.left}px`,
+                    top: `${hl.badgePos.top}px`,
+                    backgroundColor: "var(--hr-elevated)",
+                    borderColor: hl.note.color_hex,
+                    color: "var(--hr-text)",
+                  }}
+                >
+                  <MessageSquare className="h-2.5 w-2.5" />
+                </button>
+              ) : null,
+            )}
+          </div>
+        )}
+
+        {/* Vector Ink Canvas Overlay (enabled on ALL PDFs, crisp DPR, zero drift) */}
+        <PdfInkLayer
+          key={pageIndex}
+          ref={handleInkRef}
+          bookId={bookId}
+          pageIndex={pageIndex}
+          widthPx={renderedSize.width}
+          heightPx={renderedSize.height}
+          toolState={inkToolState}
+          onAutoActivatePen={onAutoActivatePen}
+          onHistoryChange={handleHistoryChange}
+        />
+      </>
     </div>
   );
 }
 
 export function PdfCanvasViewer({
+  suspended = false,
   motion,
+  allowSwipe = true,
   rtl,
   bookId,
   protocolOrigin,
@@ -564,6 +656,8 @@ export function PdfCanvasViewer({
 }: PdfCanvasViewerProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const coverAttemptedRef = useRef<Set<string>>(new Set());
+  const pagesRef = useRef<HTMLDivElement>(null);
+  const frame = useRef(0);
   const internalScrollPageRef = useRef<number | null>(null);
   const inkRefsMap = useRef<Map<number, PdfInkLayerHandle>>(new Map());
 
@@ -623,6 +717,7 @@ export function PdfCanvasViewer({
     (pageIdx: number, canUndo: boolean, canRedo: boolean) => {
       setHistoryByPage((prev) => {
         const cur = prev[pageIdx];
+        if (!cur && !canUndo && !canRedo) return prev;
         if (cur && cur.canUndo === canUndo && cur.canRedo === canRedo) {
           return prev;
         }
@@ -661,6 +756,11 @@ export function PdfCanvasViewer({
   useEffect(() => {
     if (!inkToolbarOpen) return;
     const onKey = (e: KeyboardEvent) => {
+      if (
+        e.target instanceof Element &&
+        e.target.closest("[data-reference],dialog[open]")
+      )
+        return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -683,14 +783,15 @@ export function PdfCanvasViewer({
     return () => window.removeEventListener("keydown", onKey);
   }, [handleRedo, handleUndo, inkToolbarOpen]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = stageRef.current;
     if (!el) return;
     const update = () => {
-      setStageSize({
-        width: Math.max(1, el.clientWidth - 48),
-        height: Math.max(1, el.clientHeight - 48),
-      });
+      const width = Math.max(1, el.clientWidth - 48);
+      const height = Math.max(1, el.clientHeight - 48);
+      setStageSize((old) =>
+        old.width === width && old.height === height ? old : { width, height },
+      );
     };
     update();
     const ro = new ResizeObserver(update);
@@ -719,21 +820,6 @@ export function PdfCanvasViewer({
         onTotalPagesLoaded?.(doc.numPages);
 
         try {
-          if (!hasCover && !coverAttemptedRef.current.has(bookId)) {
-            coverAttemptedRef.current.add(bookId);
-            const dataUrl = await renderPdfCoverDataUrl(doc);
-            if (dataUrl && !cancelled) {
-              const hash = await saveBookCover(bookId, dataUrl);
-              if (hash && !cancelled) {
-                onCoverSaved?.(hash);
-              }
-            }
-          }
-        } catch {
-          // Non-fatal
-        }
-
-        try {
           const rawOutline = await doc.getOutline();
           if (!cancelled && rawOutline && rawOutline.length > 0) {
             const tocNodes = await convertPdfOutline(
@@ -759,84 +845,196 @@ export function PdfCanvasViewer({
       cancelled = true;
       releaseDoc?.();
     };
-  }, [
-    bookId,
-    protocolOrigin,
-    hasCover,
-    onTotalPagesLoaded,
-    onOutlineLoaded,
-    onCoverSaved,
-  ]);
+  }, [bookId, protocolOrigin, onTotalPagesLoaded, onOutlineLoaded]);
 
-  const effectiveScale = useMemo(() => {
-    const gapAllowance = layoutMode === "double" ? 16 : 0;
-    const cols = layoutMode === "double" ? 2 : 1;
-    if (zoomMode === "fit-width") {
-      const availWidth = Math.max(1, (stageSize.width - gapAllowance) / cols);
-      return Math.max(
-        0.01,
-        Math.min(2.6, Number((availWidth / baseSize.width).toFixed(3))),
-      );
-    }
-    if (zoomMode === "fit-page") {
-      const availWidth = Math.max(1, (stageSize.width - gapAllowance) / cols);
-      const scaleW = availWidth / baseSize.width;
-      const scaleH = stageSize.height / baseSize.height;
-      return Math.max(
-        0.01,
-        Math.min(2.6, Number(Math.min(scaleW, scaleH).toFixed(3))),
-      );
-    }
-    return customScale;
-  }, [zoomMode, customScale, layoutMode, stageSize, baseSize]);
-
-  const totalPages = pdfDoc?.numPages ?? 0;
-
-  // A landscape page in a portrait PDF must still fit the phone.
+  // Saving a cover must not tear down the current page or reload OCR and ink.
   useEffect(() => {
     if (
       !pdfDoc ||
-      layoutMode !== "single" ||
-      currentPage < 0 ||
-      currentPage >= totalPages
+      suspended ||
+      hasCover ||
+      coverAttemptedRef.current.has(bookId)
     )
       return;
-    let stale = false;
-    void pdfDoc
-      .getPage(currentPage + 1)
-      .then((page) => {
-        if (stale) return;
-        const { width, height } = page.getViewport({ scale: 1 });
-        setBaseSize((old) =>
-          old.width === width && old.height === height
-            ? old
-            : { width, height },
-        );
-      })
-      .catch(() => undefined);
-    return () => {
-      stale = true;
+    let cancelled = false;
+    let timer: number | undefined;
+    const generate = async () => {
+      if (document.hidden) return;
+      try {
+        const dataUrl = await renderPdfCoverDataUrl(pdfDoc);
+        if (!dataUrl || cancelled) return;
+        const hash = await saveBookCover(bookId, dataUrl);
+        if (!cancelled && hash) {
+          coverAttemptedRef.current.add(bookId);
+          onCoverSaved?.(hash);
+        }
+      } catch {
+        // Cover generation is optional.
+      }
     };
-  }, [pdfDoc, layoutMode, currentPage, totalPages]);
+    const schedule = () => {
+      window.clearTimeout(timer);
+      if (!document.hidden)
+        timer = window.setTimeout(() => {
+          document.removeEventListener("visibilitychange", schedule);
+          void generate();
+        }, 600);
+    };
+    document.addEventListener("visibilitychange", schedule);
+    schedule();
+    return () => {
+      document.removeEventListener("visibilitychange", schedule);
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [bookId, pdfDoc, suspended, hasCover, onCoverSaved]);
+
+  const fitWidth = Math.max(
+    1,
+    layoutMode === "double" ? (stageSize.width - 16) / 2 : stageSize.width,
+  );
+  const fitHeight = zoomMode === "fit-page" ? stageSize.height : undefined;
+  const effectiveScale =
+    zoomMode === "custom"
+      ? customScale
+      : pdfFitScale(baseSize.width, baseSize.height, fitWidth, fitHeight);
+  const totalPages = pdfDoc?.numPages ?? 0;
+  const updateGeometry = useCallback((width: number, height: number) => {
+    setBaseSize((old) =>
+      old.width === width && old.height === height ? old : { width, height },
+    );
+  }, []);
+
+  const previousPage = useRef({ doc: pdfDoc, index: currentPage });
+  useEffect(() => {
+    const previous = previousPage.current;
+    previousPage.current = { doc: pdfDoc, index: currentPage };
+    if (
+      suspended ||
+      !pdfDoc ||
+      previous.doc !== pdfDoc ||
+      layoutMode !== "single" ||
+      document.hidden
+    )
+      return;
+    const memory = (navigator as Navigator & { deviceMemory?: number })
+      .deviceMemory;
+    const targets = pdfLookahead(
+      previous.index,
+      currentPage,
+      totalPages,
+      memory,
+      idleLimit(),
+    );
+    if (!targets.length) return;
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      for (const index of targets) {
+        if (cancelled || document.hidden) return;
+        try {
+          await pdfDoc.getPage(index + 1);
+        } catch {
+          return;
+        }
+      }
+    }, 450);
+    const cancel = () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+    const offIdle = onReaderIdle(cancel);
+    const offLimit = onLimitChange(cancel);
+    document.addEventListener("visibilitychange", cancel);
+    return () => {
+      cancel();
+      offIdle();
+      offLimit();
+      document.removeEventListener("visibilitychange", cancel);
+    };
+  }, [pdfDoc, layoutMode, currentPage, totalPages, suspended]);
 
   const spreadPages = useMemo(
     () => computePdfSpreadPages(currentPage, totalPages, startFromEven),
     [currentPage, totalPages, startFromEven],
   );
 
-  // Load cached OCR results for currently visible PDF pages
+  const estimatedHeight = Math.max(
+    160,
+    Math.floor(baseSize.height * effectiveScale),
+  );
+  const layout = useMemo(
+    () => pdfScrollLayout(totalPages, estimatedHeight),
+    [totalPages, estimatedHeight, pdfDoc],
+  );
+  const [, revise] = useState(0);
+  const correction = useRef<number | null>(null);
+  const visiblePage = useRef(currentPage);
+  visiblePage.current = currentPage;
+  const measured = useCallback(
+    (index: number, height: number) => {
+      const before = layout.top(visiblePage.current);
+      if (!layout.measure(index, height)) return;
+      const stage = stageRef.current;
+      if (stage) {
+        // Browsers can clamp scrollTop as a shorter last spread is committed.
+        // Anchor to the position before that commit, never apply the delta twice.
+        const atEnd =
+          stage.scrollTop > 0 &&
+          stage.scrollHeight - stage.scrollTop - stage.clientHeight <=
+            layout.gap;
+        const anchor =
+          correction.current ?? (atEnd ? Infinity : stage.scrollTop);
+        correction.current = anchor + layout.top(visiblePage.current) - before;
+      }
+      revise((value) => value + 1);
+    },
+    [layout],
+  );
+  const windowed = layout.windowAt(currentPage, stageSize.height);
+  const scrollPixels = Math.floor(
+    12_000_000 / Math.max(3, windowed.pages.length),
+  );
+  const targets =
+    layoutMode === "double"
+      ? spreadPages
+      : layoutMode === "scroll"
+        ? windowed.pages
+        : [currentPage];
+  const visibleKey = targets.join(",");
+  const visiblePages = useMemo(
+    () => (visibleKey ? visibleKey.split(",").map(Number) : []),
+    [visibleKey],
+  );
+
+  const visibleRef = useRef(visiblePages);
+  visibleRef.current = visiblePages;
+  const ocrRef = useRef(ocrByPage);
+  ocrRef.current = ocrByPage;
+  const [clearVersion, cacheCleared] = useState(0);
+  // Only request missing pages on window changes. Each IPC result must not
+  // restart the other reads, or outlive an explicit cache clear.
   useEffect(() => {
     if (!pdfDoc) return;
-    const targets = layoutMode === "double" ? spreadPages : [currentPage];
+    const keep = new Set(visiblePages);
+    const prune = <T,>(prev: Record<number, T>): Record<number, T> =>
+      Object.keys(prev).some((key) => !keep.has(Number(key)))
+        ? Object.fromEntries(
+            Object.entries(prev).filter(([idx]) => keep.has(Number(idx))),
+          )
+        : prev;
+    setOcrByPage(prune);
+    setScannedByPage(prune);
+    setHistoryByPage(prune);
     let cancelled = false;
-    for (const pIdx of targets) {
-      if (pIdx < 0 || pIdx >= totalPages || ocrByPage[pIdx] !== undefined) {
+    for (const pIdx of visiblePages) {
+      if (pIdx < 0 || pIdx >= totalPages || ocrRef.current[pIdx] !== undefined)
         continue;
-      }
       void getOcrPage(bookId, pIdx)
         .then((res) => {
           if (!cancelled) {
-            setOcrByPage((prev) => ({ ...prev, [pIdx]: res }));
+            setOcrByPage((prev) =>
+              prev[pIdx] !== undefined ? prev : { ...prev, [pIdx]: res },
+            );
           }
         })
         .catch(() => undefined);
@@ -844,20 +1042,13 @@ export function PdfCanvasViewer({
     return () => {
       cancelled = true;
     };
-  }, [
-    bookId,
-    currentPage,
-    layoutMode,
-    ocrByPage,
-    pdfDoc,
-    spreadPages,
-    totalPages,
-  ]);
+  }, [bookId, pdfDoc, visiblePages, totalPages, clearVersion]);
 
   const pageSwipe = usePageSwipe({
     motion,
     rtl,
     enabled:
+      allowSwipe &&
       layoutMode !== "scroll" &&
       zoomMode !== "custom" &&
       inkToolState.tool === "read" &&
@@ -887,20 +1078,44 @@ export function PdfCanvasViewer({
   const handleScannedDetected = useCallback(
     (pageIdx: number, isScanned: boolean) => {
       setScannedByPage((prev) =>
-        prev[pageIdx] === isScanned ? prev : { ...prev, [pageIdx]: isScanned },
+        Boolean(prev[pageIdx]) === isScanned
+          ? prev
+          : { ...prev, [pageIdx]: isScanned },
       );
     },
     [],
   );
 
   const handleRecognizePdfPage = useCallback(
-    async (pageIdx: number, engine: string | null, lang: string | null) => {
+    async (
+      pageIdx: number,
+      engine: string | null,
+      lang: string | null,
+      options?: import("../../lib/ocrPreparation").ScanOptions,
+    ) => {
       if (!pdfDoc) {
         throw new Error(tr("Dokumen PDF belum siap."));
       }
-      const { bytes } = await renderPdfPageToPngBytes(pdfDoc, pageIdx + 1, 2.2);
-      const res = await ocrPdfPageBytes(bookId, pageIdx, bytes, engine, lang);
-      setOcrByPage((prev) => ({ ...prev, [pageIdx]: res }));
+      const { bytes } = await renderPdfPageToPngBytes(
+        pdfDoc,
+        pageIdx + 1,
+        2.2,
+        options?.signal,
+      );
+      const res = await ocrPdfPageBytes(
+        bookId,
+        pageIdx,
+        bytes,
+        engine,
+        lang,
+        options,
+      );
+      if (
+        !options?.signal?.aborted &&
+        res.plainText.trim() &&
+        visibleRef.current.includes(pageIdx)
+      )
+        setOcrByPage((prev) => ({ ...prev, [pageIdx]: res }));
       return res;
     },
     [bookId, pdfDoc],
@@ -934,6 +1149,11 @@ export function PdfCanvasViewer({
   useEffect(() => {
     if (layoutMode !== "double" || !onChangePage || totalPages <= 0) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.target instanceof Element &&
+        e.target.closest("[data-reference],dialog[open]")
+      )
+        return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -969,44 +1189,66 @@ export function PdfCanvasViewer({
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [currentPage, layoutMode, onChangePage, startFromEven, totalPages]);
 
-  useEffect(() => {
-    if (layoutMode !== "scroll" || !stageRef.current) return;
-    if (internalScrollPageRef.current === currentPage) {
+  useLayoutEffect(() => {
+    const stage = stageRef.current,
+      pages = pagesRef.current;
+    if (!stage || !pages || layoutMode !== "scroll") {
       internalScrollPageRef.current = null;
+      correction.current = null;
       return;
     }
-    const target = stageRef.current.querySelector<HTMLElement>(
-      `[data-pdf-page="${currentPage}"]`,
-    );
-    if (target) {
-      target.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (internalScrollPageRef.current !== currentPage) {
+      const start =
+        pages.getBoundingClientRect().top -
+        stage.getBoundingClientRect().top +
+        stage.scrollTop;
+      stage.scrollTop = Math.max(0, start + layout.top(currentPage) - 24);
     }
-  }, [currentPage, layoutMode, pdfDoc]);
+    internalScrollPageRef.current = null;
+    correction.current = null;
+    return () => {
+      cancelAnimationFrame(frame.current);
+      frame.current = 0;
+    };
+  }, [currentPage, layoutMode, layout, pdfDoc]);
 
-  const handleContinuousScroll = useCallback(() => {
-    if (layoutMode !== "scroll" || !stageRef.current || !onChangePage) return;
-    const stage = stageRef.current;
-    const stageRect = stage.getBoundingClientRect();
-    const midY = stageRect.top + stageRect.height * 0.35;
-    const nodes = stage.querySelectorAll<HTMLElement>("[data-pdf-page]");
-    let closestPage = currentPage;
-    let closestDist = Number.POSITIVE_INFINITY;
-    nodes.forEach((node) => {
-      const rect = node.getBoundingClientRect();
-      const dist = Math.abs(rect.top - midY);
-      if (rect.top <= midY && rect.bottom >= midY) {
-        closestPage = Number(node.dataset.pdfPage ?? "0");
-        closestDist = 0;
-      } else if (dist < closestDist) {
-        closestDist = dist;
-        closestPage = Number(node.dataset.pdfPage ?? "0");
+  useLayoutEffect(() => {
+    if (
+      correction.current !== null &&
+      stageRef.current &&
+      layoutMode === "scroll"
+    ) {
+      stageRef.current.scrollTop = Math.min(
+        correction.current,
+        stageRef.current.scrollHeight,
+      );
+      correction.current = null;
+    }
+  });
+  const handleContinuousScroll = () => {
+    if (frame.current || !onChangePage) return;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = 0;
+      const stage = stageRef.current,
+        pages = pagesRef.current;
+      if (!stage || !pages) return;
+      const position =
+        stage.getBoundingClientRect().top -
+        pages.getBoundingClientRect().top +
+        Math.min(stage.clientHeight * 0.35, estimatedHeight * 0.5);
+      // Count the final gutter as the end too. On a tall phone the last page
+      // can fit entirely below the normal reading cursor.
+      const nearest =
+        stage.scrollHeight - stage.scrollTop - stage.clientHeight <=
+          layout.gap && stage.scrollTop > 0
+          ? totalPages - 1
+          : layout.pageAt(position);
+      if (nearest >= 0 && nearest !== visiblePage.current) {
+        internalScrollPageRef.current = nearest;
+        onChangePage(nearest);
       }
     });
-    if (closestPage !== currentPage) {
-      internalScrollPageRef.current = closestPage;
-      onChangePage(closestPage);
-    }
-  }, [currentPage, layoutMode, onChangePage]);
+  };
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -1105,12 +1347,19 @@ export function PdfCanvasViewer({
               </button>
               <button
                 type="button"
-                onClick={onSwitchToReflow}
+                onClick={() => onSwitchToReflow("reflow")}
                 className="hr-segment-btn"
                 data-active={false}
               >
                 <AlignLeft className="h-3.5 w-3.5" />
                 <span>{tr("Teks")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onSwitchToReflow("adaptive")}
+                className="hr-segment-btn"
+              >
+                {tr("Adaptif")}
               </button>
             </div>
           )}
@@ -1128,6 +1377,7 @@ export function PdfCanvasViewer({
         <div className="flex shrink-0 items-center gap-1">
           {totalPages > 0 && (
             <OcrPopoverControl
+              key={bookId}
               pdf
               bookId={bookId}
               currentPage={currentPage}
@@ -1138,7 +1388,25 @@ export function PdfCanvasViewer({
               showBoxes={showOcrBoxes}
               onToggleBoxes={setShowOcrBoxes}
               onRecognizePage={handleRecognizePdfPage}
-              onCacheCleared={() => setOcrByPage({})}
+              preview={
+                pdfDoc
+                  ? async () =>
+                      (
+                        await renderPdfPageToPngBytes(
+                          pdfDoc,
+                          currentPage + 1,
+                          1.6,
+                        )
+                      ).bytes
+                  : undefined
+              }
+              onCorrected={(page) =>
+                setOcrByPage((prev) => ({ ...prev, [page.pageIndex]: page }))
+              }
+              onCacheCleared={() => {
+                setOcrByPage({});
+                cacheCleared((v) => v + 1);
+              }}
               onStatus={onStatus}
             />
           )}
@@ -1220,7 +1488,7 @@ export function PdfCanvasViewer({
         ref={stageRef}
         {...pageSwipe}
         onScroll={layoutMode === "scroll" ? handleContinuousScroll : undefined}
-        className="flex flex-1 flex-col items-center overflow-auto p-6"
+        className="flex flex-1 flex-col items-center overflow-auto p-6 [overflow-anchor:none]"
       >
         {scannedByPage[currentPage] && !ocrByPage[currentPage] && pdfDoc && (
           <div
@@ -1262,8 +1530,16 @@ export function PdfCanvasViewer({
             {tr("Memuat dokumen…")}
           </div>
         ) : layoutMode === "scroll" ? (
-          <div className="flex flex-col items-center gap-4 pb-10">
-            {Array.from({ length: totalPages }, (_, idx) => (
+          <div
+            ref={pagesRef}
+            className="flex shrink-0 flex-col items-center"
+            style={{
+              gap: layout.gap,
+              paddingTop: windowed.before,
+              paddingBottom: windowed.after + 40,
+            }}
+          >
+            {windowed.pages.map((idx) => (
               <PdfPageSurface
                 key={idx}
                 bookId={bookId}
@@ -1272,7 +1548,9 @@ export function PdfCanvasViewer({
                 scale={effectiveScale}
                 baseWidth={baseSize.width}
                 baseHeight={baseSize.height}
-                lazy
+                onMeasured={measured}
+                estimatedPageHeight={layout.height(idx)}
+                pixelLimit={scrollPixels}
                 notes={notes}
                 inkToolState={inkToolState}
                 registerInkRef={registerInkRef}
@@ -1291,6 +1569,7 @@ export function PdfCanvasViewer({
           <div className="flex min-h-full items-start justify-center gap-4">
             {spreadPages.map((pageIdx) => (
               <PdfPageSurface
+                pixelLimit={4_000_000}
                 key={pageIdx}
                 bookId={bookId}
                 pdfDoc={pdfDoc}
@@ -1315,10 +1594,15 @@ export function PdfCanvasViewer({
           </div>
         ) : (
           <PdfPageSurface
+            key="single"
+            pixelLimit={6_000_000}
             bookId={bookId}
             pdfDoc={pdfDoc}
             pageNumber={Math.min(Math.max(currentPage + 1, 1), totalPages)}
-            scale={effectiveScale}
+            scale={zoomMode === "custom" ? customScale : 1}
+            fitWidth={zoomMode === "custom" ? undefined : fitWidth}
+            fitHeight={fitHeight}
+            onGeometry={updateGeometry}
             baseWidth={baseSize.width}
             baseHeight={baseSize.height}
             notes={notes}

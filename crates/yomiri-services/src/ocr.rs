@@ -11,7 +11,7 @@
 
 use std::{
     collections::BTreeMap,
-    io::Write,
+    io::{Read, Write},
     process::{Command, Stdio},
     sync::OnceLock,
 };
@@ -131,11 +131,13 @@ pub async fn recognize_page_local(
     lang: Option<String>,
 ) -> YomiriResult<OcrPageResult> {
     validate_ocr_image_bytes(&image_bytes)?;
-    let _permit = ocr_semaphore().acquire().await.map_err(|_| {
+    let permit = ocr_semaphore().acquire().await.map_err(|_| {
         YomiriError::ServiceError("Layanan pengenalan teks sedang tidak tersedia".to_string())
     })?;
 
     tokio::task::spawn_blocking(move || {
+        // Cancelling the async caller does not stop a blocking OCR thread.
+        let _permit = permit;
         recognize_page_blocking(
             book_id,
             page_index,
@@ -343,6 +345,17 @@ mod winrt_ocr {
             .map_err(|e| {
                 YomiriError::ServiceError(format!("Gambar halaman tidak dapat dibuka: {e}"))
             })?;
+        let width = decoder
+            .PixelWidth()
+            .map_err(|_| YomiriError::ValidationError("Ukuran gambar tidak valid".into()))?;
+        let height = decoder
+            .PixelHeight()
+            .map_err(|_| YomiriError::ValidationError("Ukuran gambar tidak valid".into()))?;
+        if width == 0 || height == 0 || u64::from(width) * u64::from(height) > 32 * 1024 * 1024 {
+            return Err(YomiriError::ValidationError(
+                "Ukuran gambar tidak valid".into(),
+            ));
+        }
         let raw_bmp = decoder
             .GetSoftwareBitmapAsync()
             .map_err(|e| {
@@ -494,18 +507,66 @@ fn configure_hidden_command(cmd: &mut Command) {
     }
 }
 
+// Drain stdout concurrently with input so neither pipe can block the other.
+// The deadline also covers programs that never begin reading their input.
+fn run_local_command(
+    cmd: &mut Command,
+    input: &[u8],
+    timeout: std::time::Duration,
+    limit: usize,
+) -> std::io::Result<Vec<u8>> {
+    use std::{io, thread, time::Instant};
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| io::Error::other("No stdin"))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| io::Error::other("No stdout"))?;
+    let started = Instant::now();
+    thread::scope(|scope| {
+        let write = scope.spawn(move || stdin.write_all(input));
+        let read = scope.spawn(move || {
+            let mut data = Vec::new();
+            stdout.take((limit + 1) as u64).read_to_end(&mut data)?;
+            if data.len() > limit {
+                return Err(io::Error::other("Output limit"));
+            }
+            Ok(data)
+        });
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) if status.success() => break,
+                Ok(Some(_)) => return Err(io::Error::other("Local reader failed")),
+                Ok(None) if started.elapsed() < timeout => {
+                    thread::sleep(std::time::Duration::from_millis(20))
+                }
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(io::ErrorKind::TimedOut.into());
+                }
+            }
+        }
+        write
+            .join()
+            .map_err(|_| io::Error::other("Input failed"))??;
+        read.join().map_err(|_| io::Error::other("Output failed"))?
+    })
+}
+
 fn probe_tesseract_languages() -> Option<Vec<OcrLangOption>> {
     let mut cmd = Command::new("tesseract");
-    cmd.arg("--list-langs")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    cmd.arg("--list-langs");
     configure_hidden_command(&mut cmd);
-    let out = cmd.output().ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let stdout = String::from_utf8_lossy(&out.stdout);
+    let out = run_local_command(&mut cmd, &[], std::time::Duration::from_secs(5), 65536).ok()?;
+    let stdout = String::from_utf8_lossy(&out);
     let mut langs = Vec::new();
     for line in stdout.lines().skip(1) {
         let code = line.trim();
@@ -534,34 +595,16 @@ fn run_tesseract_tsv(
         .unwrap_or("eng");
 
     let mut cmd = Command::new("tesseract");
-    cmd.args(["stdin", "stdout", "-l", eff_lang, "--psm", "3", "tsv"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    cmd.args(["stdin", "stdout", "-l", eff_lang, "--psm", "3", "tsv"]);
     configure_hidden_command(&mut cmd);
-
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| YomiriError::ServiceError(format!("Gagal memulai pembacaan teks: {e}")))?;
-
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(image_bytes).map_err(|e| {
-            YomiriError::ServiceError(format!("Gagal mengirim gambar halaman: {e}"))
-        })?;
-    }
-
-    let output = child.wait_with_output().map_err(|e| {
-        YomiriError::ServiceError(format!("Gagal membaca hasil pengenalan teks: {e}"))
-    })?;
-    if !output.status.success() {
-        let err_msg = String::from_utf8_lossy(&output.stderr);
-        return Err(YomiriError::ServiceError(format!(
-            "Gagal mengenali teks pada halaman: {}",
-            err_msg.trim()
-        )));
-    }
-
-    let tsv = String::from_utf8_lossy(&output.stdout);
+    let output = run_local_command(
+        &mut cmd,
+        image_bytes,
+        std::time::Duration::from_secs(90),
+        2 * 1024 * 1024,
+    )
+    .map_err(|_| YomiriError::ServiceError("Halaman belum dapat dibaca".into()))?;
+    let tsv = String::from_utf8_lossy(&output);
     let (width, height, lines) = parse_tesseract_tsv(&tsv);
     let plain_text = build_plain_text_from_lines(&lines);
 
@@ -588,50 +631,72 @@ pub fn parse_tesseract_tsv(tsv: &str) -> (u32, u32, Vec<OcrLine>) {
     type RawTsvWord = (String, f32, f32, f32, f32, f32);
     let mut grouped: BTreeMap<LineKey, Vec<RawTsvWord>> = BTreeMap::new();
 
-    // The CLI emits a heading row, while the embedded worker begins at level 1.
-    for line in tsv.lines() {
+    if tsv.len() > 2 * 1024 * 1024 {
+        return (0, 0, Vec::new());
+    }
+    // A single page record establishes the coordinate frame. A malformed word
+    // cannot expand it, move to the origin or leak into another physical page.
+    for (index, line) in tsv.lines().enumerate() {
+        if index >= 24000 {
+            return (0, 0, Vec::new());
+        }
         let cols: Vec<&str> = line.splitn(12, '\t').collect();
-        if cols.len() < 12 {
+        if cols.len() != 12 || cols[1] != "1" {
             continue;
         }
-        let level: u32 = cols[0].parse().unwrap_or(0);
-        let block: u32 = cols[2].parse().unwrap_or(0);
-        let par: u32 = cols[3].parse().unwrap_or(0);
-        let line_no: u32 = cols[4].parse().unwrap_or(0);
-        let left: f32 = cols[6].parse().unwrap_or(0.0);
-        let top: f32 = cols[7].parse().unwrap_or(0.0);
-        let w: f32 = cols[8].parse().unwrap_or(0.0);
-        let h: f32 = cols[9].parse().unwrap_or(0.0);
-        let conf: f32 = cols[10].parse().unwrap_or(0.0);
+        if cols[0] == "1" {
+            let (Ok(w), Ok(h)) = (cols[8].parse::<u32>(), cols[9].parse::<u32>()) else {
+                return (0, 0, Vec::new());
+            };
+            if page_w > 0 || w == 0 || h == 0 || cols[6] != "0" || cols[7] != "0" {
+                return (0, 0, Vec::new());
+            }
+            page_w = w;
+            page_h = h;
+            continue;
+        }
+        if cols[0] != "5" || page_w == 0 {
+            continue;
+        }
         let text = cols[11].trim();
-
-        if ![left, top, w, h, conf]
-            .iter()
-            .all(|value| value.is_finite())
-            || left < 0.0
-            || top < 0.0
-            || w <= 0.0
-            || h <= 0.0
+        if text.is_empty() || text.chars().any(char::is_control) {
+            continue;
+        }
+        let (Ok(block), Ok(par), Ok(line_no), Ok(_word)) = (
+            cols[2].parse::<u32>(),
+            cols[3].parse::<u32>(),
+            cols[4].parse::<u32>(),
+            cols[5].parse::<u32>(),
+        ) else {
+            continue;
+        };
+        let (Ok(left), Ok(top), Ok(w), Ok(h), Ok(conf)) = (
+            cols[6].parse::<u32>(),
+            cols[7].parse::<u32>(),
+            cols[8].parse::<u32>(),
+            cols[9].parse::<u32>(),
+            cols[10].parse::<f32>(),
+        ) else {
+            continue;
+        };
+        if w == 0
+            || h == 0
+            || w > page_w
+            || h > page_h
+            || left > page_w - w
+            || top > page_h - h
+            || !(0.0..=100.0).contains(&conf)
         {
             continue;
         }
-        if level == 1 {
-            page_w = page_w.max(w.round().max(1.0) as u32);
-            page_h = page_h.max(h.round().max(1.0) as u32);
-            continue;
-        }
-        if level == 5 && !text.is_empty() {
-            page_w = page_w.max((left + w).ceil().max(1.0) as u32);
-            page_h = page_h.max((top + h).ceil().max(1.0) as u32);
-            grouped.entry((block, par, line_no)).or_default().push((
-                text.to_string(),
-                left,
-                top,
-                w,
-                h,
-                (conf / 100.0).clamp(0.0, 1.0),
-            ));
-        }
+        grouped.entry((block, par, line_no)).or_default().push((
+            text.to_string(),
+            left as f32,
+            top as f32,
+            w as f32,
+            h as f32,
+            conf / 100.0,
+        ));
     }
 
     let w_f = page_w.max(1) as f32;
@@ -732,6 +797,57 @@ level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theigh
         assert_eq!(lines[0].words.len(), 2);
         assert!((lines[0].words[0].x - 0.1).abs() < 0.001);
         assert!((lines[0].words[0].y - 0.1).abs() < 0.001);
+    }
+
+    #[test]
+    fn malformed_words_cannot_redefine_the_page_or_inject_other_pages() {
+        let raw = concat!(
+            "1\t1\t0\t0\t0\t0\t0\t0\t100\t80\t-1\t\n",
+            "5\t1\t1\t1\t1\t1\t12\t4\t14\t9\t95\tHalo\n",
+            "5\t1\t1\t1\t1\t2\t98\t2\t20\t8\t90\toverflow\n",
+            "5\t1\t1\t1\t1\t3\tbad\t10\t32\t20\t95\tinvalid\n",
+            "5\t1\t1\t1\t1\t4\t4\t10\t32\t20\t200\tinvalid\n",
+            "5\t2\t1\t1\t1\t5\t2\t5\t14\t9\t95\tother\n",
+        );
+        let (w, h, lines) = parse_tesseract_tsv(raw);
+        assert_eq!((w, h), (100, 80));
+        assert_eq!(build_plain_text_from_lines(&lines), "Halo");
+        assert!(
+            parse_tesseract_tsv(&raw[raw.find('\n').unwrap()..])
+                .2
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn local_process_output_and_deadlines_are_bounded() {
+        use std::time::Duration;
+        let exe = std::env::current_exe().unwrap();
+        let command = || {
+            let mut cmd = Command::new(&exe);
+            cmd.arg("--list");
+            configure_hidden_command(&mut cmd);
+            cmd
+        };
+        let output =
+            run_local_command(&mut command(), &[], Duration::from_secs(10), 65536).unwrap();
+        assert!(!output.is_empty());
+        assert!(run_local_command(&mut command(), &[], Duration::from_secs(10), 1).is_err());
+        let mut cmd = Command::new(exe);
+        cmd.args(["--exact", "ocr::tests::wait_for_scan_timeout", "--ignored"]);
+        configure_hidden_command(&mut cmd);
+        assert_eq!(
+            run_local_command(&mut cmd, &[0; 65536], Duration::from_millis(80), 65536)
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::TimedOut
+        );
+    }
+
+    #[test]
+    #[ignore = "subprocess used by local_process_output_and_deadlines_are_bounded"]
+    fn wait_for_scan_timeout() {
+        std::thread::sleep(std::time::Duration::from_secs(3));
     }
 
     #[tokio::test]

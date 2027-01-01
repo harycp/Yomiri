@@ -16,9 +16,19 @@ export interface ReadAloudSegment {
   rawText: string;
   spokenText: string;
   range: Range | null;
+  sourceRange?: (start: number, end: number) => Range | null;
+  boundary?: "heading" | "paragraph" | "sentence" | "clause";
 }
 
-const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "RT", "RP"]);
+const SKIP_TAGS = new Set([
+  "SCRIPT",
+  "STYLE",
+  "NOSCRIPT",
+  "RT",
+  "RP",
+  "HEADER",
+  "FOOTER",
+]);
 const BLOCK_TAGS = new Set([
   "P",
   "H1",
@@ -46,7 +56,13 @@ interface TextRun {
 function isSkippedElement(el: Element | null): boolean {
   let cur: Element | null = el;
   while (cur) {
-    if (SKIP_TAGS.has(cur.tagName)) return true;
+    if (
+      SKIP_TAGS.has(cur.tagName) ||
+      cur.matches(
+        '[role="doc-pagebreak"],[role="doc-footnote"],[aria-hidden="true"]',
+      )
+    )
+      return true;
     if (cur.tagName === "ASIDE") {
       const epubType = cur.getAttribute("epub:type") ?? "";
       const role = cur.getAttribute("role") ?? "";
@@ -83,8 +99,8 @@ export function detectDominantLang(sample: string, fallback = "id"): string {
     }
   }
   if (cjk / clean.length > 0.28) {
-    if (jp > 4) return "ja";
-    if (kr > 4) return "ko";
+    if (jp > 0) return "ja";
+    if (kr > 0) return "ko";
     return "zh";
   }
   return fallback;
@@ -122,10 +138,11 @@ function splitLongClause(
     // Hard word-boundary split if a single clause still exceeds maxLen
     while (bp - segStart > maxLen) {
       let cut = segStart + maxLen;
-      const spaceIdx = text.lastIndexOf(" ", cut);
+      const spaceIdx = text.lastIndexOf(" ", cut - 1);
       if (spaceIdx > segStart + Math.floor(maxLen * 0.5)) {
         cut = spaceIdx + 1;
       }
+      if (/[\ud800-\udbff]/u.test(text[cut - 1])) cut--;
       chunks.push({
         start: baseStart + segStart,
         end: baseStart + cut,
@@ -149,12 +166,18 @@ function segmentBlockText(
   blockText: string,
   lang: string,
 ): { start: number; end: number; text: string }[] {
-  const isCjk = lang.startsWith("zh") || lang.startsWith("ja") || lang.startsWith("ko");
+  const isCjk =
+    lang.startsWith("zh") || lang.startsWith("ja") || lang.startsWith("ko");
   const maxLen = isCjk ? 60 : 180;
   const rawSentences: { start: number; end: number; text: string }[] = [];
 
   if (typeof Intl !== "undefined" && "Segmenter" in Intl) {
-    const seg = new Intl.Segmenter(lang, { granularity: "sentence" });
+    let seg: Intl.Segmenter;
+    try {
+      seg = new Intl.Segmenter(lang, { granularity: "sentence" });
+    } catch {
+      seg = new Intl.Segmenter("id", { granularity: "sentence" });
+    }
     for (const part of seg.segment(blockText)) {
       rawSentences.push({
         start: part.index,
@@ -235,8 +258,7 @@ export function extractProseReadAloudSegments(
   bookLang = "id",
 ): ReadAloudSegment[] {
   // Group contiguous text nodes belonging to the same block ancestor
-  const blockMap = new Map<Element, TextRun[]>();
-  const blockOrder: Element[] = [];
+  const blocks: { block: Element; runs: TextRun[] }[] = [];
 
   const walker = document.createTreeWalker(proseRoot, NodeFilter.SHOW_TEXT);
   let node = walker.nextNode();
@@ -253,12 +275,13 @@ export function extractProseReadAloudSegments(
         }
         cur = cur.parentElement;
       }
-      let runs = blockMap.get(block);
-      if (!runs) {
-        runs = [];
-        blockMap.set(block, runs);
-        blockOrder.push(block);
+      // A nested list interrupts its parent. Keep later siblings in DOM order.
+      let group = blocks.at(-1);
+      if (!group || group.block !== block) {
+        group = { block, runs: [] };
+        blocks.push(group);
       }
+      const runs = group.runs;
       const prevEnd = runs.length > 0 ? runs[runs.length - 1].end : 0;
       runs.push({ node: txt, start: prevEnd, end: prevEnd + txt.data.length });
     }
@@ -269,9 +292,7 @@ export function extractProseReadAloudSegments(
   const effectiveLang = detectDominantLang(sampleText, bookLang || "id");
 
   const segments: ReadAloudSegment[] = [];
-  for (const block of blockOrder) {
-    const runs = blockMap.get(block);
-    if (!runs || runs.length === 0) continue;
+  for (const { block, runs } of blocks) {
     const fullText = runs.map((r) => r.node.data).join("");
     if (!/[\p{L}\p{N}]/u.test(fullText)) continue;
 
@@ -289,6 +310,14 @@ export function extractProseReadAloudSegments(
         rawText: piece.text,
         spokenText: spoken,
         range,
+        sourceRange: (start, end) =>
+          buildRangeFromRuns(runs, rStart + start, rStart + end),
+        boundary:
+          piece.end >= fullText.trimEnd().length
+            ? /^H[1-6]$/.test(block.tagName)
+              ? "heading"
+              : "paragraph"
+            : "sentence",
       });
     }
   }
@@ -303,9 +332,12 @@ export function extractPlainTextReadAloudSegments(
   plainText: string,
   bookLang = "id",
 ): ReadAloudSegment[] {
-  const effectiveLang = detectDominantLang(plainText.slice(0, 600), bookLang || "id");
+  const effectiveLang = detectDominantLang(
+    plainText.slice(0, 600),
+    bookLang || "id",
+  );
   const segments: ReadAloudSegment[] = [];
-  for (const para of plainText.split(/\n{2,}/)) {
+  for (const para of plainText.split(/\n+/)) {
     const cleanPara = para.replace(/\s+/g, " ").trim();
     if (!cleanPara) continue;
     for (const piece of segmentBlockText(cleanPara, effectiveLang)) {
@@ -316,6 +348,7 @@ export function extractPlainTextReadAloudSegments(
         rawText: piece.text,
         spokenText: spoken,
         range: null,
+        boundary: piece.end >= cleanPara.length ? "paragraph" : "sentence",
       });
     }
   }
@@ -329,19 +362,30 @@ export function findInitialSegmentIndex(
   segments: ReadAloudSegment[],
   viewportEl: HTMLElement | null,
   startFromText?: string | null,
+  selection?: Range | null,
 ): number {
   if (segments.length === 0) return 0;
 
+  if (selection) {
+    const match = segments.findIndex(
+      ({ range }) =>
+        range &&
+        range.startContainer.isConnected &&
+        range.compareBoundaryPoints(Range.START_TO_END, selection) > 0 &&
+        range.compareBoundaryPoints(Range.END_TO_START, selection) < 0,
+    );
+    if (match >= 0) return match;
+  }
   if (startFromText && startFromText.trim().length > 0) {
-    const needle = startFromText.trim().toLowerCase().slice(0, 80);
+    const needle = cleanSpokenText(startFromText).toLowerCase().slice(0, 80);
     const exactIdx = segments.findIndex((s) =>
-      s.spokenText.toLowerCase().includes(needle),
+      cleanSpokenText(s.rawText).toLowerCase().includes(needle),
     );
     if (exactIdx >= 0) return exactIdx;
     const firstWords = needle.split(/\s+/).slice(0, 4).join(" ");
     if (firstWords.length >= 3) {
       const partialIdx = segments.findIndex((s) =>
-        s.spokenText.toLowerCase().includes(firstWords),
+        cleanSpokenText(s.rawText).toLowerCase().includes(firstWords),
       );
       if (partialIdx >= 0) return partialIdx;
     }
@@ -386,4 +430,155 @@ export function setReadAloudHighlight(range: Range | null): void {
 
 export function clearReadAloudHighlight(): void {
   setReadAloudHighlight(null);
+}
+
+export type SpeechOptions = NonNullable<
+  import("./readerProfiles").ReaderOptions["audio"]
+>;
+export function planSpeech(
+  source: ReadAloudSegment[],
+  options: SpeechOptions = {},
+) {
+  const out: ReadAloudSegment[] = [];
+  const rows =
+    typeof options.pronunciation === "string"
+      ? options.pronunciation.slice(0, 8000).split("\n").slice(0, 40)
+      : [];
+  const rules = new Map<string, string>();
+  for (const row of rows) {
+    const sep = row.indexOf("=");
+    if (sep < 1) continue;
+    const term = row.slice(0, sep).trim().toLowerCase(),
+      value = row.slice(sep + 1).trim();
+    if (term && value && term.length <= 64 && value.length <= 100)
+      rules.set(term, value);
+  }
+  const alternatives = [...rules.keys()]
+    .sort((a, b) => b.length - a.length)
+    .map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const pattern = rules.size
+    ? new RegExp(
+        "(?<![\\p{L}\\p{M}\\p{N}])(?:" +
+          alternatives.join("|") +
+          ")(?![\\p{L}\\p{M}\\p{N}])",
+        "giu",
+      )
+    : null;
+  for (const item of source) {
+    const text = item.spokenText;
+    if (
+      options.skip !== false &&
+      /^(?:(?:halaman|hal\.?|page)\s*)?\d{1,5}(?:\s*\/\s*\d+)?$/iu.test(text)
+    )
+      continue;
+    const raw = item.rawText.trim();
+    const pieces =
+      options.pauses === false ? [raw] : raw.split(/(?<=[,;:，；])\s+(?!\d)/u);
+    let cursor = 0;
+    for (const [i, piece] of pieces.entries()) {
+      const start = raw.indexOf(piece, cursor);
+      cursor = start + piece.length;
+      let spoken = cleanSpokenText(piece);
+      if (options.skip !== false)
+        spoken = spoken.replace(/(?:https?:\/\/|www\.)\S{24,}/giu, "").trim();
+      if (!/[\p{L}\p{N}]/u.test(spoken)) continue;
+      if (pattern) {
+        const changed = spoken.replace(
+          pattern,
+          (word) => rules.get(word.toLowerCase()) ?? word,
+        );
+        if (changed.length <= 600) spoken = changed;
+      }
+      out.push({
+        ...item,
+        index: out.length,
+        rawText: piece,
+        spokenText: spoken,
+        range:
+          pieces.length > 1
+            ? (item.sourceRange?.(start, cursor) ?? item.range)
+            : item.range,
+        boundary: i === pieces.length - 1 ? item.boundary : "clause",
+      });
+    }
+  }
+  return out;
+}
+export function pauseAfter(segment: ReadAloudSegment, enabled = true) {
+  if (!enabled) return 0;
+  return { heading: 850, paragraph: 510, sentence: 240, clause: 115 }[
+    segment.boundary ?? "sentence"
+  ];
+}
+export function duration(
+  segment: ReadAloudSegment,
+  rate: number,
+  pauses = true,
+) {
+  const words =
+    segment.spokenText.match(
+      /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|[^\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]+/gu,
+    )?.length ?? 1;
+  return (
+    (words * 60) / (165 * speechRate(rate)) + pauseAfter(segment, pauses) / 1000
+  );
+}
+export function skipSpeech(
+  items: ReadAloudSegment[],
+  start: number,
+  seconds: number,
+  rate: number,
+  pauses = true,
+) {
+  if (!items.length) return -1;
+  let i = Math.min(items.length - 1, Math.max(0, Math.trunc(start) || 0)),
+    remaining = Math.abs(seconds);
+  while (remaining > 0 && i >= 0 && i < items.length) {
+    if (seconds < 0) i--;
+    if (i < 0) break;
+    remaining -= duration(items[i], rate, pauses);
+    if (seconds >= 0) i++;
+  }
+  return Math.min(items.length - 1, Math.max(0, i));
+}
+export function resumeSpeech(
+  items: ReadAloudSegment[],
+  chapter: number,
+  saved?: import("./tauri").ListeningPosition | null,
+) {
+  if (saved?.chapter !== chapter || !saved.excerpt) return -1;
+  const matches = (s: ReadAloudSegment) =>
+    speechExcerpt(s.rawText) === saved.excerpt;
+  if (items[saved.index] && matches(items[saved.index])) return saved.index;
+  const i = items.findIndex(matches);
+  return i >= 0 && !items.slice(i + 1).some(matches) ? i : -1;
+}
+
+export function speechRate(rate: unknown) {
+  return typeof rate === "number" && Number.isFinite(rate)
+    ? Math.max(0.5, Math.min(2.5, rate))
+    : 1;
+}
+export function speechExcerpt(text: string) {
+  return text
+    .trim()
+    .slice(0, 120)
+    .replace(/[\ud800-\udbff]$/u, "");
+}
+
+// Split oversized queues at Android's IPC limits. Progress stays chapter-relative.
+export function speechBatch(items: ReadAloudSegment[], start: number) {
+  const encoder = new TextEncoder();
+  let bytes = 0,
+    offset = 0;
+  for (let i = 0; i < items.length; i++) {
+    const size = encoder.encode(items[i].spokenText).byteLength;
+    if (bytes + size > 2_000_000 || i - offset >= 12000) {
+      if (start < i) return { offset, end: i };
+      offset = i;
+      bytes = 0;
+    }
+    bytes += size;
+  }
+  return { offset, end: items.length };
 }

@@ -307,7 +307,7 @@ pub enum AppLockMode {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppLockConfig {
-    #[serde(default)]
+    // An absent settings row uses Default. A partial row must not silently disable locking.
     pub enabled: bool,
     #[serde(default)]
     pub mode: AppLockMode,
