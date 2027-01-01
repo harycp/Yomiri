@@ -22,7 +22,8 @@ import { OcrPopoverControl } from "./OcrPopoverControl";
 import { OcrTextLayerOverlay } from "./OcrTextLayerOverlay";
 
 interface ComicViewerProps {
-  motion?: "slide" | "curl" | "none";
+  motion?: import("../../lib/readerProfiles").Motion;
+  allowSwipe?:boolean;
 
   bookId: string;
   protocolOrigin: string;
@@ -130,6 +131,7 @@ function ComicImageWithOcr({
 
 export function ComicViewer({
   motion,
+  allowSwipe=true,
   bookId,
   protocolOrigin,
   totalPages,
@@ -174,7 +176,7 @@ export function ComicViewer({
       void getOcrPage(bookId, pIdx)
         .then((res) => {
           if (!cancelled) {
-            setOcrByPage((prev) => ({ ...prev, [pIdx]: res }));
+            setOcrByPage((prev) => prev[pIdx]!==undefined ? prev : { ...prev, [pIdx]: res });
           }
         })
         .catch(() => undefined);
@@ -185,12 +187,20 @@ export function ComicViewer({
   }, [bookId, currentPage, layout, ocrByPage, spreadPages, totalPages]);
 
   const handleRecognizeComicPage = useCallback(
-    async (pageIdx: number, engine: string | null, lang: string | null) => {
-      const res = await ocrBookPage(bookId, pageIdx, engine, lang);
-      setOcrByPage((prev) => ({ ...prev, [pageIdx]: res }));
+    async (pageIdx: number, engine: string | null, lang: string | null, options?: import("../../lib/ocrPreparation").ScanOptions) => {
+      options?.signal?.throwIfAborted();
+      const res = await ocrBookPage(bookId, pageIdx, engine, lang, options?.expected);
+      if (!options?.signal?.aborted && res.plainText.trim()) setOcrByPage((prev) => {
+        // Keep the visible spread and a few recent scans, not every page in the queue.
+        const next = {...prev, [pageIdx]: res};
+        for (const key of Object.keys(next).map(Number)) {
+          if (Math.abs(key-currentPage)>2 && key!==pageIdx) delete next[key];
+        }
+        return next;
+      });
       return res;
     },
-    [bookId],
+    [bookId, currentPage],
   );
 
   const stepPage = useCallback(
@@ -219,7 +229,7 @@ export function ComicViewer({
 
   const pageSwipe = usePageSwipe({
     motion,
-    enabled: layout !== "webtoon" && fitMode !== "custom",
+    enabled: allowSwipe &&  layout !== "webtoon" && fitMode !== "custom",
     pageKey: bookId + ":" + currentPage + ":" + layout,
     rtl: mangaRtl,
     canStep: (delta) =>
@@ -236,6 +246,7 @@ export function ComicViewer({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof Element && e.target.closest("[data-reference],dialog[open]")) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -351,7 +362,7 @@ export function ComicViewer({
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
-          <OcrPopoverControl
+          <OcrPopoverControl key={bookId}
             bookId={bookId}
             currentPage={currentPage}
             totalPages={totalPages}
@@ -361,7 +372,8 @@ export function ComicViewer({
             showBoxes={showOcrBoxes}
             onToggleBoxes={setShowOcrBoxes}
             onRecognizePage={handleRecognizeComicPage}
-            onCacheCleared={() => setOcrByPage({})}
+            onCorrected={page => setOcrByPage(prev=>({...prev,[page.pageIndex]:page}))}
+              onCacheCleared={() => setOcrByPage({})}
             onStatus={onStatus}
           />
 

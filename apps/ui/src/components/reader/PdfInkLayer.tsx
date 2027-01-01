@@ -1,3 +1,4 @@
+import { inkWrites } from "../../store/useYomiriStore";
 import { tr } from "../../lib/i18n";
 import {
   forwardRef,
@@ -12,12 +13,7 @@ import {
   eraseInkAtPoint,
   renderInkObjectsToCanvas,
 } from "../../lib/pdfInkEngine";
-import {
-  type InkObject,
-  clearPdfInkPage,
-  getPdfInkPage,
-  savePdfInkPage,
-} from "../../lib/tauri";
+import { type InkObject, getPdfInkPage } from "../../lib/tauri";
 import type { PdfInkToolState } from "./PdfInkToolbar";
 
 export interface PdfInkLayerHandle {
@@ -60,8 +56,10 @@ export const PdfInkLayer = forwardRef<PdfInkLayerHandle, PdfInkLayerProps>(
     const previewRef = useRef<InkObject | null>(null);
     const historyRef = useRef<InkHistoryStack>(new InkHistoryStack(100));
     const activePointerRef = useRef<number | null>(null);
-    const saveTimerRef = useRef<number | null>(null);
-    const dirtyRef = useRef(false);
+    const ready = useRef(false);
+    const textDraft = useRef<InkObject | null>(null);
+    const [failure, setFailure] = useState(false);
+    const [retry, setRetry] = useState(0);
 
     const [itemsVersion, setItemsVersion] = useState(0);
     const [pendingText, setPendingText] = useState<PendingTextBox | null>(null);
@@ -71,21 +69,8 @@ export const PdfInkLayer = forwardRef<PdfInkLayerHandle, PdfInkLayerProps>(
     }, [onHistoryChange]);
 
     const scheduleSave = useCallback(
-      (nextItems: InkObject[]) => {
-        dirtyRef.current = true;
-        if (saveTimerRef.current !== null) {
-          window.clearTimeout(saveTimerRef.current);
-        }
-        saveTimerRef.current = window.setTimeout(() => {
-          dirtyRef.current = false;
-          saveTimerRef.current = null;
-          void savePdfInkPage({
-            book_id: bookId,
-            page_index: pageIndex,
-            items: nextItems,
-            updated_at: new Date().toISOString(),
-          });
-        }, 280);
+      (items: InkObject[]) => {
+        if (ready.current) inkWrites.schedule(bookId, pageIndex, items);
       },
       [bookId, pageIndex],
     );
@@ -109,29 +94,54 @@ export const PdfInkLayer = forwardRef<PdfInkLayerHandle, PdfInkLayerProps>(
       notifyHistory();
       setPendingText(null);
 
-      void getPdfInkPage(bookId, pageIndex).then((page) => {
-        if (cancelled) return;
-        itemsRef.current = page.items ?? [];
-        setItemsVersion((v) => v + 1);
-      });
-
-      return () => {
-        cancelled = true;
-        if (saveTimerRef.current !== null) {
-          window.clearTimeout(saveTimerRef.current);
-          saveTimerRef.current = null;
-        }
-        if (dirtyRef.current) {
-          dirtyRef.current = false;
-          void savePdfInkPage({
-            book_id: bookId,
-            page_index: pageIndex,
-            items: itemsRef.current,
-            updated_at: new Date().toISOString(),
-          });
+      ready.current = false;
+      textDraft.current = null;
+      setFailure(false);
+      itemsRef.current = [];
+      previewRef.current = null;
+      activePointerRef.current = null;
+      const canvas = canvasRef.current;
+      if (canvas) canvas.width = canvas.height = 0;
+      void inkWrites
+        .flush(bookId, pageIndex)
+        .then(async (pending) => {
+          if (cancelled) return;
+          const page = pending ?? (await getPdfInkPage(bookId, pageIndex));
+          if (cancelled) return;
+          itemsRef.current = page.items ?? [];
+          ready.current = true;
+          setItemsVersion((v) => v + 1);
+        })
+        .catch(() => {
+          if (!cancelled) setFailure(true);
+        });
+      // Removing a focused textarea does not always dispatch blur. Commit
+      // outstanding input once before shutdown or virtual page eviction.
+      const finishEdit = (mounted: boolean) => {
+        const item = textDraft.current ?? previewRef.current;
+        if (!ready.current || !item) return;
+        textDraft.current = null;
+        previewRef.current = null;
+        activePointerRef.current = null;
+        itemsRef.current = [...itemsRef.current, item];
+        inkWrites.schedule(bookId, pageIndex, itemsRef.current);
+        if (mounted) {
+          historyRef.current.push({ type: "add", item });
+          setPendingText(null);
+          setItemsVersion((v) => v + 1);
+          notifyHistory();
         }
       };
-    }, [bookId, pageIndex, notifyHistory]);
+      const unregister = inkWrites.onFlush(() => finishEdit(true));
+      return () => {
+        cancelled = true;
+        unregister();
+        finishEdit(false);
+        ready.current = false;
+        void inkWrites.flush(bookId, pageIndex);
+        if (canvas) canvas.width = canvas.height = 0;
+      };
+    }, [bookId, pageIndex, notifyHistory, retry]);
 
     // Re-render at crisp DPR whenever size or items change
     useEffect(() => {
@@ -167,7 +177,7 @@ export const PdfInkLayer = forwardRef<PdfInkLayerHandle, PdfInkLayerProps>(
           previewRef.current = null;
           redraw();
           notifyHistory();
-          void clearPdfInkPage(bookId, pageIndex);
+          scheduleSave([]);
         },
       }),
       [bookId, notifyHistory, pageIndex, redraw, scheduleSave],
@@ -188,6 +198,7 @@ export const PdfInkLayer = forwardRef<PdfInkLayerHandle, PdfInkLayerProps>(
     };
 
     const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+      if (!ready.current || activePointerRef.current !== null) return;
       // Stylus auto-switch: if user touches with Apple Pencil / Surface Pen, auto-enter Pen mode!
       if (toolState.tool === "read") {
         if (e.pointerType === "pen") {
@@ -355,24 +366,29 @@ export const PdfInkLayer = forwardRef<PdfInkLayerHandle, PdfInkLayerProps>(
       scheduleSave(itemsRef.current);
     };
 
-    const commitPendingText = () => {
+    const editText = (value: string) => {
       if (!pendingText) return;
-      const trimmed = pendingText.value.trim();
+      setPendingText({ ...pendingText, value });
+      textDraft.current = value.trim()
+        ? {
+            kind: "free_text",
+            id: textDraft.current?.id ?? crypto.randomUUID(),
+            x: Number((pendingText.x / Math.max(widthPx, 1)).toFixed(5)),
+            y: Number((pendingText.y / Math.max(heightPx, 1)).toFixed(5)),
+            font_size_norm: Number(
+              (toolState.fontSizePx / Math.max(widthPx, 1)).toFixed(5),
+            ),
+            font_family: "Inter, 'Segoe UI', sans-serif",
+            color: toolState.color,
+            text: value.trim(),
+          }
+        : null;
+    };
+    const commitPendingText = () => {
+      const item = textDraft.current;
+      textDraft.current = null;
       setPendingText(null);
-      if (!trimmed) return;
-
-      const item: InkObject = {
-        kind: "free_text",
-        id: crypto.randomUUID(),
-        x: Number((pendingText.x / Math.max(widthPx, 1)).toFixed(5)),
-        y: Number((pendingText.y / Math.max(heightPx, 1)).toFixed(5)),
-        font_size_norm: Number(
-          (toolState.fontSizePx / Math.max(widthPx, 1)).toFixed(5),
-        ),
-        font_family: "Inter, 'Segoe UI', sans-serif",
-        color: toolState.color,
-        text: trimmed,
-      };
+      if (!item) return;
       historyRef.current.push({ type: "add", item });
       itemsRef.current = [...itemsRef.current, item];
       redraw();
@@ -410,16 +426,23 @@ export const PdfInkLayer = forwardRef<PdfInkLayerHandle, PdfInkLayerProps>(
           }}
         />
 
+        {failure && (
+          <button
+            className="hr-pill-btn pointer-events-auto absolute left-2 top-2 max-w-full"
+            onClick={() => setRetry((v) => v + 1)}
+          >
+            {tr("Tinta belum dimuat. Ketuk untuk mencoba lagi.")}
+          </button>
+        )}
         {pendingText && (
           <textarea
             autoFocus
             value={pendingText.value}
-            onChange={(e) =>
-              setPendingText({ ...pendingText, value: e.target.value })
-            }
+            onChange={(e) => editText(e.target.value)}
             onBlur={commitPendingText}
             onKeyDown={(e) => {
               if (e.key === "Escape") {
+                textDraft.current = null;
                 setPendingText(null);
               } else if (
                 (e.ctrlKey || e.metaKey) &&

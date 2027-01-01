@@ -20,6 +20,39 @@ impl StorageEngine {
         definition: Option<&str>,
         chapter_title: Option<&str>,
     ) -> YomiriResult<VocabWord> {
+        self.write_word(id, book_id, word, sentence, definition, chapter_title, None)
+    }
+
+    pub fn save_vocab_example(
+        &self,
+        book_id: &str,
+        word: &str,
+        definition: Option<&str>,
+        chapter_title: Option<&str>,
+        example: crate::reader_state::Example,
+    ) -> YomiriResult<VocabWord> {
+        self.write_word(
+            None,
+            book_id,
+            word,
+            Some(&example.sentence),
+            definition,
+            chapter_title,
+            Some(&example),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn write_word(
+        &self,
+        id: Option<&str>,
+        book_id: &str,
+        word: &str,
+        sentence: Option<&str>,
+        definition: Option<&str>,
+        chapter_title: Option<&str>,
+        example: Option<&crate::reader_state::Example>,
+    ) -> YomiriResult<VocabWord> {
         let clean_word = word.trim();
         if clean_word.is_empty() {
             return Err(YomiriError::ValidationError(
@@ -27,40 +60,46 @@ impl StorageEngine {
             ));
         }
 
-        let conn = self.lock_conn()?;
+        let mut guard = self.lock_conn()?;
+        let conn = guard
+            .transaction()
+            .map_err(|e| YomiriError::StorageError(e.to_string()))?;
         let now = Utc::now();
 
-        let existing_id: Option<(String, String)> = if let Some(raw_id) =
-            id.map(str::trim).filter(|s| !s.is_empty())
-        {
-            conn.query_row(
-                "SELECT id, created_at FROM vocab_words WHERE id = ?1",
-                params![raw_id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+        // Edits are scoped to a live row. A stale editor must not revive
+        // a tombstone or associate another book's examples with this word.
+        let edit = id.map(str::trim).filter(|s| !s.is_empty());
+        let existing = conn
+            .query_row(
+                "SELECT id,created_at,sentence,definition,chapter_title FROM vocab_words
+             WHERE book_id=?1 AND deleted_at IS NULL AND
+             ((?2 IS NOT NULL AND id=?2) OR (?2 IS NULL AND lower(word)=lower(?3))) LIMIT 1",
+                params![book_id, edit, clean_word],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, Option<String>>(2)?,
+                        r.get::<_, Option<String>>(3)?,
+                        r.get::<_, Option<String>>(4)?,
+                    ))
+                },
             )
             .optional()
-            .map_err(|e| YomiriError::StorageError(e.to_string()))?
-        } else {
-            conn.query_row(
-                "SELECT id, created_at FROM vocab_words WHERE book_id = ?1 AND lower(word) = lower(?2) AND deleted_at IS NULL LIMIT 1",
-                params![book_id, clean_word],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()
-            .map_err(|e| YomiriError::StorageError(e.to_string()))?
-        };
-
-        let (final_id, created_at) = match existing_id {
-            Some((eid, created_str)) => (eid, parse_dt(created_str)),
-            None => {
-                let candidate = id
-                    .map(str::trim)
-                    .filter(|s| Uuid::parse_str(s).is_ok())
-                    .map(ToString::to_string)
-                    .unwrap_or_else(|| Uuid::new_v4().to_string());
-                (candidate, now)
+            .map_err(|e| YomiriError::StorageError(e.to_string()))?;
+        let (final_id, created_at, old_sentence, old_definition, old_chapter) = match existing {
+            Some((eid, created, s, d, c)) => (eid, parse_dt(created), s, d, c),
+            None if edit.is_some() => {
+                return Err(YomiriError::ValidationError(
+                    "Entri kosakata tidak tersedia".into(),
+                ));
             }
+            None => (Uuid::new_v4().to_string(), now, None, None, None),
         };
+        let sentence = sentence.or(old_sentence.as_deref());
+        let chapter_title = chapter_title.or(old_chapter.as_deref());
+        // A repeated lookup can lack a definition. An explicit edit can still clear it.
+        let definition = definition.or(old_definition.as_deref());
 
         let vocab = VocabWord {
             id: final_id,
@@ -113,6 +152,11 @@ impl StorageEngine {
         .map_err(|e| YomiriError::StorageError(e.to_string()))?;
 
         refresh_vocab_fts(&conn, &vocab)?;
+        if let Some(example) = example {
+            crate::reader_state::add_example(&conn, &vocab.id, example.clone())?;
+        }
+        conn.commit()
+            .map_err(|e| YomiriError::StorageError(e.to_string()))?;
         Ok(vocab)
     }
 
@@ -217,7 +261,10 @@ impl StorageEngine {
     /// Soft-deletes a vocabulary word (preserving tombstone `deleted_at` for Delta Sync).
     pub fn delete_vocab_word(&self, vocab_id: &str) -> YomiriResult<()> {
         let now = Utc::now().to_rfc3339();
-        let conn = self.lock_conn()?;
+        let mut guard = self.lock_conn()?;
+        let conn = guard
+            .transaction()
+            .map_err(|e| YomiriError::StorageError(e.to_string()))?;
         conn.execute(
             "UPDATE vocab_words SET deleted_at = ?1, updated_at = ?1 WHERE id = ?2",
             params![now, vocab_id],
@@ -228,7 +275,13 @@ impl StorageEngine {
             params![vocab_id],
         )
         .map_err(|e| YomiriError::StorageError(e.to_string()))?;
-        Ok(())
+        conn.execute(
+            "DELETE FROM kv_settings WHERE key='examples:'||?1",
+            [vocab_id],
+        )
+        .map_err(|e| YomiriError::StorageError(e.to_string()))?;
+        conn.commit()
+            .map_err(|e| YomiriError::StorageError(e.to_string()))
     }
 }
 
@@ -314,5 +367,53 @@ mod tests {
         storage.delete_vocab_word(&w1.id).unwrap();
         let after = storage.list_vocab_words(&VocabQuery::default()).unwrap();
         assert!(after.is_empty());
+    }
+
+    #[test]
+    fn repeat_lookup_preserves_context_and_cannot_resurrect_or_move_an_entry() {
+        let dir = tempdir().unwrap();
+        let storage = StorageEngine::open_in_vault(dir.path()).unwrap();
+        let book = Book::new("A", "Reader", "md1", BookFormat::Epub);
+        let other = Book::new("B", "Reader", "md2", BookFormat::Epub);
+        storage.upsert_book(&book).unwrap();
+        storage.upsert_book(&other).unwrap();
+        let first = storage
+            .upsert_vocab_word(
+                None,
+                &book.id,
+                "read",
+                Some("We read"),
+                Some("membaca"),
+                Some("I"),
+            )
+            .unwrap();
+        let again = storage
+            .upsert_vocab_word(None, &book.id, "Read", None, None, None)
+            .unwrap();
+        assert_eq!(first.id, again.id);
+        assert_eq!(again.definition, first.definition);
+        assert_eq!(again.chapter_title, first.chapter_title);
+        assert_eq!(again.sentence, first.sentence);
+        assert!(
+            storage
+                .upsert_vocab_word(Some(&first.id), &other.id, "Read", None, None, None)
+                .is_err()
+        );
+        let edited = storage
+            .upsert_vocab_word(Some(&first.id), &book.id, "Read", None, Some(""), None)
+            .unwrap();
+        assert!(edited.definition.is_none());
+        storage.delete_vocab_word(&first.id).unwrap();
+        assert!(
+            storage
+                .upsert_vocab_word(Some(&first.id), &book.id, "Read", None, Some("late"), None)
+                .is_err()
+        );
+        assert!(
+            storage
+                .list_vocab_words(&VocabQuery::default())
+                .unwrap()
+                .is_empty()
+        );
     }
 }

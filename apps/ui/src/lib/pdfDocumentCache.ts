@@ -1,3 +1,9 @@
+import {
+  idleLimit,
+  trimIdle,
+  onLimitChange,
+  onReaderIdle,
+} from "./pdfRetention";
 import { tr } from "./i18n";
 import type * as pdfjsLib from "pdfjs-dist";
 import { OPS } from "pdfjs-dist";
@@ -12,6 +18,24 @@ interface CacheEntry {
 
 const EVICT_GRACE_MS = 12_000;
 const cache = new Map<string, CacheEntry>();
+function releaseIdle(id: string, entry: CacheEntry) {
+  if (cache.get(id) !== entry || entry.refCount) return;
+  if (entry.evictTimer != null) clearTimeout(entry.evictTimer);
+  cache.delete(id);
+  if (entry.loaded) void entry.loaded.task.destroy().catch(() => undefined);
+}
+function trim() {
+  trimIdle(cache, document.hidden ? 0 : idleLimit(), releaseIdle);
+}
+const unsubscribe = onLimitChange(trim);
+const releaseUnused = () => trimIdle(cache, 0, releaseIdle);
+const offIdle = onReaderIdle(releaseUnused);
+if (import.meta.hot)
+  import.meta.hot.dispose(() => {
+    unsubscribe();
+    offIdle();
+    releaseUnused();
+  });
 
 export interface AcquiredPdf {
   doc: pdfjsLib.PDFDocumentProxy;
@@ -26,7 +50,8 @@ export async function acquirePdfDocument(
   bookId: string,
   protocolOrigin: string,
 ): Promise<AcquiredPdf> {
-  let entry = cache.get(bookId);
+  const key = JSON.stringify([protocolOrigin, bookId]);
+  let entry = cache.get(key);
   if (!entry) {
     const promise = loadPdfDocument(bookId, protocolOrigin);
     entry = {
@@ -35,22 +60,22 @@ export async function acquirePdfDocument(
       refCount: 0,
       evictTimer: null,
     };
-    cache.set(bookId, entry);
+    cache.set(key, entry);
     promise
       .then((loaded) => {
-        const cur = cache.get(bookId);
+        const cur = cache.get(key);
         if (cur && cur === entry) {
           cur.loaded = loaded;
         }
       })
       .catch(() => {
-        if (cache.get(bookId) === entry) {
-          cache.delete(bookId);
+        if (cache.get(key) === entry) {
+          cache.delete(key);
         }
       });
   }
 
-  if (entry.evictTimer) {
+  if (entry.evictTimer != null) {
     clearTimeout(entry.evictTimer);
     entry.evictTimer = null;
   }
@@ -60,19 +85,15 @@ export async function acquirePdfDocument(
   const release = () => {
     if (released) return;
     released = true;
-    const cur = cache.get(bookId);
-    if (!cur) return;
+    const cur = cache.get(key);
+    if (!cur || cur !== entry) return;
     cur.refCount = Math.max(0, cur.refCount - 1);
     if (cur.refCount === 0 && !cur.evictTimer) {
-      cur.evictTimer = setTimeout(() => {
-        const latest = cache.get(bookId);
-        if (latest && latest.refCount === 0) {
-          cache.delete(bookId);
-          if (latest.loaded) {
-            void latest.loaded.task.destroy().catch(() => undefined);
-          }
-        }
-      }, EVICT_GRACE_MS);
+      // Insertion order is the last release order, independent of creation.
+      cache.delete(key);
+      cache.set(key, cur);
+      cur.evictTimer = setTimeout(() => releaseIdle(key, cur), EVICT_GRACE_MS);
+      trim();
     }
   };
 
@@ -121,8 +142,10 @@ export async function renderPdfPageToPngBytes(
   doc: pdfjsLib.PDFDocumentProxy,
   pageNumber: number,
   targetScale = 2.2,
+  signal?: AbortSignal,
 ): Promise<{ bytes: Uint8Array; width: number; height: number }> {
   const page = await doc.getPage(pageNumber);
+  signal?.throwIfAborted();
   const baseVp = page.getViewport({ scale: 1 });
   const maxDim = Math.max(baseVp.width, baseVp.height, 1);
   // Upscale small originals enough to recover fine print, even on low-DPI devices.
@@ -132,28 +155,44 @@ export async function renderPdfPageToPngBytes(
   );
   const vp = page.getViewport({ scale: cappedScale });
 
+  if (
+    ![vp.width, vp.height].every(
+      (n) => Number.isFinite(n) && n > 0 && n <= 2400.01,
+    )
+  )
+    throw new RangeError("Invalid page size");
   const width = Math.max(1, Math.floor(vp.width));
   const height = Math.max(1, Math.floor(vp.height));
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
 
-  const ctx = canvas.getContext("2d");
-  if (!ctx) {
-    throw new Error(tr("Kanvas 2D tidak tersedia untuk pemindaian OCR."));
+  let task: ReturnType<typeof page.render> | undefined;
+  const cancel = () => task?.cancel();
+  try {
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      throw new Error(tr("Kanvas 2D tidak tersedia untuk pemindaian OCR."));
+    }
+
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, width, height);
+    task = page.render({ canvasContext: ctx, viewport: vp, canvas });
+    signal?.addEventListener("abort", cancel, { once: true });
+    await task.promise;
+    signal?.throwIfAborted();
+
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((b) => {
+        if (b) resolve(b);
+        else reject(new Error(tr("Gagal mengonversi halaman PDF ke PNG.")));
+      }, "image/png");
+    });
+    signal?.throwIfAborted();
+    const arrayBuf = await blob.arrayBuffer();
+    return { bytes: new Uint8Array(arrayBuf), width, height };
+  } finally {
+    signal?.removeEventListener("abort", cancel);
+    canvas.width = canvas.height = 0;
   }
-
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, width, height);
-  await page.render({ canvasContext: ctx, viewport: vp, canvas }).promise;
-
-  const blob = await new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob((b) => {
-      if (b) resolve(b);
-      else reject(new Error(tr("Gagal mengonversi halaman PDF ke PNG.")));
-    }, "image/png");
-  });
-  canvas.width = canvas.height = 0;
-  const arrayBuf = await blob.arrayBuffer();
-  return { bytes: new Uint8Array(arrayBuf), width, height };
 }

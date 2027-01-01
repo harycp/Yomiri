@@ -66,6 +66,9 @@ export function AppLockOverlay({ mode, onUnlocked }: AppLockOverlayProps) {
           );
         }
       }
+    } catch {
+      setInput("");
+      setError(tr("Kunci aplikasi tidak dapat dibaca. Coba lagi."));
     } finally {
       setChecking(false);
     }

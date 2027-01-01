@@ -28,12 +28,17 @@ pub struct TxtDocument {
 
 impl TxtDocument {
     pub fn open(path: &Path) -> YomiriResult<Self> {
+        Self::open_with_title(path, None)
+    }
+
+    pub(super) fn open_with_title(path: &Path, title: Option<&str>) -> YomiriResult<Self> {
         let bytes = fs::read(path).map_err(|e| YomiriError::IoError(e.to_string()))?;
         let (text, charset) = decode_text_auto(&bytes);
 
-        let title = path
-            .file_stem()
-            .and_then(|s| s.to_str())
+        let title = title
+            .map(str::trim)
+            .map(|s| if s.is_empty() { "Untitled Text" } else { s })
+            .or_else(|| path.file_stem().and_then(|s| s.to_str()))
             .unwrap_or("Untitled Text")
             .to_string();
 
@@ -224,6 +229,24 @@ mod tests {
     use tempfile::NamedTempFile;
 
     use super::*;
+
+    #[test]
+    fn vault_title_is_escaped_and_does_not_replace_authored_headings() {
+        let mut tmp = tempfile::Builder::new().suffix(".txt").tempfile().unwrap();
+        write!(
+            tmp,
+            "Intro paragraph.\nChapter 1: Dawn\nFirst chapter line."
+        )
+        .unwrap();
+        let title = "Island <script> & Sea";
+        let doc = crate::engines::open_book_with_title(tmp.path(), None, Some(title)).unwrap();
+        assert_eq!(doc.toc()[0].label, title);
+        assert_eq!(doc.sections()[0].title.as_deref(), Some(title));
+        assert_eq!(doc.toc()[1].label, "Chapter 1: Dawn");
+        let html = doc.load_section_html(0).unwrap().html;
+        assert!(html.contains("Island &lt;script&gt; &amp; Sea"));
+        assert!(!html.contains("<script>"));
+    }
 
     #[test]
     fn splits_txt_chapters_and_renders_html() {

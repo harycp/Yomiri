@@ -45,6 +45,16 @@ pub fn hash_app_lock_secret(mode: AppLockMode, raw_secret: &str) -> YomiriResult
     Ok(hash)
 }
 
+/// Reject missing or damaged PHC fields before reporting a usable lock.
+pub fn valid_lock_hash(value: &str) -> bool {
+    PasswordHash::new(value).is_ok_and(|hash| {
+        hash.algorithm.as_str() == "argon2id"
+            && hash.salt.is_some()
+            && hash.hash.is_some()
+            && argon2::Params::try_from(&hash).is_ok()
+    })
+}
+
 /// Verifies a user-supplied PIN/Password against a stored Argon2id PHC hash in constant time.
 #[must_use]
 pub fn verify_app_lock_secret(raw_secret: &str, stored_hash: &str) -> bool {

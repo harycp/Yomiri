@@ -1,7 +1,12 @@
+import {previewStudy,type StudyRequest,type Batch,type Review,type ReaderPackage,type IndexUsage,type ModelInfo} from "./readerStudy";
 import { tr } from "./i18n";
 import { version as appVersion } from "../../package.json";
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { Channel, invoke as nativeInvoke } from "@tauri-apps/api/core";
+import { librarySession } from "./librarySession";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+
+const invoke: typeof nativeInvoke = <T>(...args: Parameters<typeof nativeInvoke>) =>
+  librarySession.command(() => nativeInvoke<T>(...args));
 
 export type AppTheme = "obsidian_dark" | "paper_light" | "warm_sepia";
 export type ReaderViewMode = "single" | "double" | "scroll";
@@ -357,7 +362,8 @@ export interface ReaderTypography {
   zh_convert: "none" | "s2t" | "t2s" | "s2tw" | "s2twp" | "s2hk";
   text_color: TextColorConfig;
   select_action: "popover" | "highlight" | "note" | "copy" | "search";
-  page_turn_mode?: "curl" | "slide" | "none";
+  reader_options?: import("./readerProfiles").ReaderOptions;
+  page_turn_mode?: import("./readerProfiles").Motion;
   paper_texture?: boolean;
   page_turn_sound?: boolean;
   page_turn_sound_volume?: number;
@@ -366,7 +372,7 @@ export interface ReaderTypography {
 export interface BookStyleOverride {
   book_id: string;
   enabled: boolean;
-  style_patch: Partial<ReaderTypography>;
+  style_patch: Partial<ReaderTypography> & { pdf_adaptive?: boolean };
   custom_css: string;
   updated_at: string;
 }
@@ -1010,6 +1016,10 @@ export async function openBook(bookId: string): Promise<OpenedBookSession> {
   return invoke<OpenedBookSession>("open_book", { bookId });
 }
 
+export async function referenceBook(bookId:string):Promise<OpenedBookSession|null>{
+  return isTauriRuntime() ? invoke("reference_book", {bookId}) : null;
+}
+
 export async function closeBook(bookId: string): Promise<void> {
   if (!isTauriRuntime()) return;
   await invoke<void>("close_book", { bookId });
@@ -1474,9 +1484,20 @@ export async function createSnapshot(): Promise<SnapshotInfo | null> {
   return invoke<SnapshotInfo>("create_snapshot");
 }
 
-export async function restoreSnapshot(fileName: string): Promise<void> {
-  if (!isTauriRuntime()) return;
-  await invoke<void>("restore_snapshot", { fileName });
+// The restore command itself is the only operation allowed while the library
+// is sealed. Keep both recovery paths behind the same UI write barrier.
+export async function replaceLibrary(
+  fileName: string | null,
+  canStart: () => boolean,
+  save: () => Promise<void>,
+  reload: () => void,
+) {
+  if (!isTauriRuntime()) return "cancelled" as const;
+  return librarySession.restore(canStart, save, async () => {
+    if (fileName === null) return nativeInvoke<boolean>("pick_and_restore_full_backup");
+    await nativeInvoke<void>("restore_snapshot", { fileName });
+    return true;
+  }, reload);
 }
 
 export async function deleteSnapshot(fileName: string): Promise<void> {
@@ -1487,11 +1508,6 @@ export async function deleteSnapshot(fileName: string): Promise<void> {
 export async function exportFullBackup(): Promise<number | null> {
   if (!isTauriRuntime()) return null;
   return invoke<number | null>("export_full_backup");
-}
-
-export async function pickAndRestoreFullBackup(): Promise<boolean> {
-  if (!isTauriRuntime()) return false;
-  return invoke<boolean>("pick_and_restore_full_backup");
 }
 
 export async function readBookRawBytes(bookId: string): Promise<Uint8Array> {
@@ -1649,8 +1665,42 @@ export async function getOcrCapabilities(): Promise<OcrCapabilities> {
   return invoke<OcrCapabilities>("get_ocr_capabilities");
 }
 
+export async function listOcrLanguages(): Promise<string[]> {
+  return isTauriRuntime() ? invoke<string[]>("list_ocr_languages") : [];
+}
+
+export async function changeOcrLanguage(code:string, remove=false) {
+  if (!isTauriRuntime()) return false;
+  if(remove) {
+    await invoke("remove_ocr_language",{code});
+    const {forgetLanguage}=await import("./pdfOcr");
+    forgetLanguage(code);
+    return true;
+  }
+  return invoke<boolean>("install_ocr_language",{code});
+}
+
+export async function readOcrLanguage(code:string) {
+  if(!isTauriRuntime()) throw new Error(tr("Dokumen PDF belum siap."));
+  return new Uint8Array(await invoke<ArrayBuffer>("read_ocr_language",{code}));
+}
+
+export function ocrTextBytes(bookId:string) {
+  return isTauriRuntime()? invoke<number>("ocr_text_bytes",{bookId}):Promise.resolve(0);
+}
+
+export async function correctOcrLine(page:OcrPageResult,lineIndex:number,text:string) {
+  if(!isTauriRuntime()) throw new Error(tr("Koreksi belum tersimpan."));
+  return invoke<OcrPageResult>("correct_ocr_line",{
+    bookId:page.bookId,pageIndex:page.pageIndex,expected:page.updatedAt,lineIndex,text
+  });
+}
+
 export async function getPdfOcrCapabilities(): Promise<OcrCapabilities> {
-  const caps = await getOcrCapabilities();
+  const installed = await listOcrLanguages().catch(()=>[]);
+  const caps = await getOcrCapabilities().catch(():OcrCapabilities=>({
+    engines:[], defaultEngine:null, defaultLang:"auto",
+  }));
   return {
     ...caps,
     defaultEngine: caps.defaultEngine || "local-pdf",
@@ -1658,12 +1708,13 @@ export async function getPdfOcrCapabilities(): Promise<OcrCapabilities> {
       ...caps.engines,
       {
         id: "local-pdf",
-        label: "Indonesia + English",
+        label: tr("Bawaan Yomiri"),
         available: true,
         offline: true,
         languages: [
           { code: "ind", label: "Bahasa Indonesia" },
           { code: "eng", label: "English" },
+          ...installed.map(code=>({code,label:code.toUpperCase()})),
         ],
       },
     ],
@@ -1689,17 +1740,25 @@ export async function ocrPdfPageBytes(
   pngBytes: Uint8Array,
   engine?: string | null,
   lang?: string | null,
+  options?: import("./ocrPreparation").ScanOptions,
 ): Promise<OcrPageResult> {
+  options?.signal?.throwIfAborted();
   const useBundled = async () => {
     const { recognizePdfImage } = await import("./pdfOcr");
-    const language = lang === "ind" || lang === "eng" ? lang : "ind+eng";
-    const tsv = await recognizePdfImage(pngBytes, language);
+    const language = engine==="local-pdf" && lang && /^[a-z]{3}$/.test(lang) ? lang : "ind+eng";
+    const run = (data:Uint8Array) => recognizePdfImage(data,language,options?.signal);
+    const {prepareScan}=await import("./ocrPreparation");
+    const tsv = options && !options.clean && options.rotation==="0"
+      ? await run(pngBytes)
+      : await prepareScan(pngBytes,options??{clean:true,rotation:"auto"},run);
+    options?.signal?.throwIfAborted();
     if (!isTauriRuntime()) throw new Error(tr("Dokumen PDF belum siap."));
     return invoke<OcrPageResult>("save_pdf_recognition", {
       bookId,
       pageIndex,
       lang: language,
       tsv,
+      expected: options?.expected ?? null,
     });
   };
   const source = engine || (await getPdfOcrCapabilities()).defaultEngine;
@@ -1708,6 +1767,8 @@ export async function ocrPdfPageBytes(
     "x-book-id": bookId,
     "x-page-index": String(pageIndex),
   };
+  options?.signal?.throwIfAborted();
+  if (options?.expected) headers["x-ocr-expected"]=options.expected;
   if (engine) headers["x-ocr-engine"] = engine;
   if (lang) headers["x-ocr-lang"] = lang;
   try {
@@ -1727,8 +1788,10 @@ export async function ocrBookPage(
   pageIndex: number,
   engine?: string | null,
   lang?: string | null,
+  expected?:string,
 ): Promise<OcrPageResult> {
   return invoke<OcrPageResult>("ocr_book_page", {
+    expected:expected??null,
     bookId,
     pageIndex,
     engine: engine ?? null,
@@ -2034,8 +2097,8 @@ export async function configureAppLock(params: {
 }
 
 export async function verifyAppLockSecret(secret: string): Promise<boolean> {
-  if (!isTauriRuntime()) return true;
-  return invoke<boolean>("verify_app_lock_secret", { secret });
+  if (!isTauriRuntime()) return false;
+  return (await invoke<boolean>("verify_app_lock_secret", { secret })) === true;
 }
 
 export async function disableAppLock(
@@ -2420,4 +2483,182 @@ export async function clearCatalogSession() {
 export async function cancelCatalogTransfer(token: string) {
   if (isTauriRuntime())
     await invoke<void>("cancel_catalog_transfer", { token });
+}
+
+export interface ListeningPosition {
+  chapter: number;
+  index: number;
+  excerpt: string;
+}
+export interface ReaderState {
+  searches: string[];
+  history: string[];
+  listening: ListeningPosition | null;
+}
+export type ReaderChange =
+  | { kind: "search"; query: string }
+  | { kind: "clear_searches" }
+  | { kind: "lookup"; word: string }
+  | { kind: "clear_history" | "finish" }
+  | { kind: "listen"; position: ListeningPosition };
+export type VocabExample = {
+  chapter: number;
+  anchor: TextAnchor | null;
+  sentence: string;
+};
+const previewReader = new Map<string, ReaderState>();
+// Keep deliberate seeks, completion and immediate reopen ordered per book.
+const listeningWrites = new Map<string, Promise<void>>();
+const failedListening = new Map<string, ReaderChange>();
+
+export function hasPendingListeningWrites() {
+  return listeningWrites.size > 0 || failedListening.size > 0;
+}
+
+export async function flushListeningWrites() {
+  while (listeningWrites.size) await Promise.all(listeningWrites.values());
+  // Retry only the most recent intent, through the same per-book queue.
+  for (const [id, change] of failedListening) {
+    void readerState(id, change).catch(() => {});
+  }
+  while (listeningWrites.size) await Promise.all(listeningWrites.values());
+  if (failedListening.size) throw Error("listening_pending");
+}
+
+export async function readerState(
+  bookId: string,
+  change: ReaderChange | null = null,
+): Promise<ReaderState> {
+  if (isTauriRuntime()) {
+    const send = () => invoke<ReaderState>("reader_state", { bookId, change });
+    if (change && change.kind !== "listen" && change.kind !== "finish") return send();
+    const previous = listeningWrites.get(bookId);
+    const result = previous ? previous.then(send) : send();
+    if (change) {
+      failedListening.delete(bookId);
+      const tail = result.then(
+        () => {},
+        () => {
+          if (listeningWrites.get(bookId) === tail) failedListening.set(bookId, change);
+        },
+      ).finally(() => {
+        if (listeningWrites.get(bookId) === tail) listeningWrites.delete(bookId);
+      });
+      listeningWrites.set(bookId, tail);
+    }
+    return result;
+  }
+  const state = previewReader.get(bookId) ?? { history: [], searches: [], listening: null };
+  if (change?.kind === "search")
+    state.searches = [change.query,...state.searches.filter(x=>x!==change.query)].slice(0,20);
+  if (change?.kind === "clear_searches") state.searches=[];
+  if (change?.kind === "lookup")
+    state.history = [
+      change.word,
+      ...state.history.filter((x) => x !== change.word),
+    ].slice(0, 20);
+  if (change?.kind === "clear_history") state.history = [];
+  if (change?.kind === "finish") state.listening = null;
+  if (change?.kind === "listen") state.listening = change.position;
+  previewReader.set(bookId, state);
+  return state;
+}
+export async function vocabExamples(vocabId: string): Promise<VocabExample[]> {
+  return isTauriRuntime() ? invoke("vocab_examples", { vocabId }) : [];
+}
+export async function saveVocabExample(
+  bookId: string,
+  word: string,
+  definition: string | null,
+  chapterTitle: string,
+  example: VocabExample,
+) {
+  if (!isTauriRuntime())
+    throw new Error(tr("Gagal menyimpan kata ke Kosakata."));
+  return invoke<VocabWord>("save_vocab_example", {
+    bookId,
+    word,
+    definition,
+    chapterTitle,
+    example,
+  });
+}
+export async function translationPack(
+  action: "read" | "install" | "remove" = "read",
+): Promise<[string, string][]> {
+  if (!isTauriRuntime()) return [];
+  return invoke("translation_pack", { action });
+}
+export interface AudioClip {
+  text: string;
+  excerpt?: string;
+  lang: string;
+  pause: number;
+}
+type AudioRequest = {
+  offset?: number;
+  bookId?: string;
+  chapter?: number;
+  action: "start" | "stop" | "status" | "timer" | "voices" | "pause" | "play";
+  token: string;
+  index?: number;
+  rate?: number;
+  voice?: string;
+  clips?: AudioClip[];
+  deadline?: number;
+  unplug?: boolean;
+};
+interface AudioStatus {
+  state:
+    | "playing"
+    | "paused"
+    | "stopped"
+    | "loading"
+    | "ended"
+    | "sleep"
+    | "error";
+  index: number;
+  voices?: { name: string; lang: string }[];
+}
+// The Android plugin is asynchronous. A late start must never overtake
+// stop, or replace a newer queue after switching between narration and lookup.
+let audioCommands = Promise.resolve();
+export async function readerAudio(data: AudioRequest): Promise<AudioStatus> {
+  if (!isTauriRuntime()) return { state: "stopped", index: 0 };
+  const send=()=>invoke<AudioStatus>("reader_audio", {
+    request: {
+      index: 0,
+      rate: 1,
+      deadline: 0,
+      unplug: true,
+      voice: "",
+      clips: [],
+      ...data,
+    },
+  });
+  if(data.action==="voices")return send();
+  const pending=audioCommands.then(send);
+  audioCommands=pending.then(()=>{},()=>{});
+  return pending;
+}
+
+export async function studyBook(bookId:string,request:StudyRequest):Promise<Batch>{
+  return isTauriRuntime()?invoke("study_book",{bookId,request}):previewStudy(request);
+}
+export async function studyReview(bookId:string,chapter:number,prefix:string):Promise<Review>{
+  if (isTauriRuntime()) return invoke("study_review", {bookId,chapter,prefix});
+  const normalized=prefix.trim().replace(/\s+/g," ");
+  const text=normalized.slice(-220).replace(/^[\uDC00-\uDFFF]/,"").trim();
+  const earlier=normalized.slice(0,normalized.length-text.length).toLowerCase();
+  const previous=text ? {text,occurrence_in_section:earlier.split(text.toLowerCase()).length-1} : null;
+  return {section:chapter,source:"text",recap:{terms:[],sentences:[],previous,words:0}};
+}
+export async function readerPackages():Promise<ReaderPackage[]>{
+  return isTauriRuntime()?invoke("reader_packages"):[];
+}
+export async function readerIndex(bookId:string,remove=false):Promise<IndexUsage>{
+  return isTauriRuntime()?invoke("reader_index",{bookId,remove}):{sections:0,bytes:0,ocr_bytes:0};
+}
+export async function studyModel(action:"status"|"install"|"remove"|"expand",digest="",query=""):Promise<ModelInfo>{
+  return isTauriRuntime()?invoke("study_model",{action,digest,query}):{bytes:0,terms:[],cancelled:false};
 }

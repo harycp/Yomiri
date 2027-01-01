@@ -41,3 +41,18 @@ Snapshots and full ZIP exports stream data through temporary files. Restore prep
 - The library ranks saved positions from the existing progress index. The show_continue_reading preference defaults to true for older libraries. No additional background job or history table is required.
 - Recaps request the existing inclusive calendar range on demand. The card studio receives a snapshot of the chosen totals and optional featured book. The same SVG renderer and PNG, sharing and archive paths serve quote and recap cards. A single image is validated before opening the picker and staged in the destination directory. Android document providers receive a copy from a temporary file in the validated vault cache.
 - Secondary workspaces, the PDF viewer and the two script conversion directions load separately. Conversion tables ship locally and are prepared before the synchronous reading aids and highlight pipeline runs.
+
+## Saving and recovery in 0.6.0
+
+- `StartupAccessGate` checks App Lock before mounting the library. The library owns the mounted session and registers `useLibraryLifecycle` for blur, backgrounding and Windows close.
+- `useReadingProgress` measures the primary viewport and preserves the last settled text anchor. It sends a snapshot callback to the per-book queue in `readingProgress.ts`. Keep capture synchronous on teardown and leave temporary jumps out of the queue.
+- `useYomiriStore` registers writers with `coordinateSaves`. Each writer defines its strict save, optional pending check and optional background flush. Background saves never prompt. Close, update and restore share the strict barrier. A late edit or failed writer blocks replacement.
+- `restoreLibrary` checks the UI state. `librarySession` provides exclusive replacement, holds off window close and keeps the old view sealed after success. Only the typed Tauri wrapper issues the replacement command.
+- `apps/desktop/src/archives.rs` owns the HDZ, full backup and snapshot handlers. The Rust host holds the sync guard, checks open sessions and revokes session grants before replacement. SQLite transactions and file recovery remain in `yomiri-storage`. A temporary Android HDZ preview is retained until successful import, the next preview or session disposal. A desktop source remains user-owned.
+- Regression checks live in `librarySaves.test.mjs`, `librarySession.test.mjs`, `readingProgress.test.mjs` and `resources.browser.mjs`. Run the host and storage tests separately to cover command wiring and real SQLite recovery.
+
+## Reading and references in 0.6.0
+
+The primary reader owns progress, listening, highlights and reading sessions. The reference panel uses a read-only session request and a separate navigation stack. The host reuses the bounded document interfaces and never touches book recency for a preview. Closing a reference releases its PDF lease. An explicit pin creates an ordinary bookmark. The original book remains active until a reader explicitly opens the referenced location.
+
+Schema 10 adds an optional digital text index with FTS5 triggers and one optional local word vector model. OCR and annotations remain authoritative in their existing tables. Protected requests limit extraction to earlier sections and the submitted prefix from the visible section. The assistant returns source passages. No external inference endpoint is used.

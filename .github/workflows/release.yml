@@ -159,30 +159,7 @@ jobs:
       - run: npm install --global pnpm@12.9.1
       - run: pnpm --dir apps/ui install --frozen-lockfile
       - name: Build unsigned release from locked dependencies
-        run: |
-          set -euo pipefail
-          export JAVA_HOME="$JAVA_HOME_21_X64"
-          export PATH="$JAVA_HOME/bin:$PATH"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
-          export NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
-          rustup target add aarch64-linux-android
-          cargo fetch --locked --target aarch64-linux-android
-          cd apps/desktop
-          # Only the isolated Android checkout needs a shared library.
-          sed -i 's/^crate-type = \["rlib"\]$/crate-type = ["cdylib", "rlib"]/' Cargo.toml
-          ../ui/node_modules/.bin/tauri android init --ci --skip-targets-install
-          # Install our inset-aware activity before Gradle schedules Kotlin compilation.
-          install -D -m 644 android/MainActivity.kt gen/android/app/src/main/java/app/yomiri/reader/MainActivity.kt
-          manifest=gen/android/app/src/main/AndroidManifest.xml
-          for permission in REQUEST_INSTALL_PACKAGES ACCESS_NETWORK_STATE; do
-            if ! grep -Fq "android.permission.$permission" "$manifest"; then
-              sed -i "/<application/i\\    <uses-permission android:name=\"android.permission.$permission\" />" "$manifest"
-            fi
-          done
-          node ../ui/scripts/generate-icons.mjs
-          ../ui/node_modules/.bin/tauri android build --ci --apk --split-per-abi --target aarch64
-          git diff --exit-code -- ../../Cargo.lock
-          cp gen/android/app/build/outputs/apk/arm64/release/app-arm64-release-unsigned.apk ../../unsigned.apk
+        run: bash .github/scripts/build-android-unsigned.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: android-unsigned
@@ -210,6 +187,10 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions unsigned.apk > permissions.txt
           grep -F 'android.permission.REQUEST_INSTALL_PACKAGES' permissions.txt
           grep -F 'android.permission.ACCESS_NETWORK_STATE' permissions.txt
+          grep -F 'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK' permissions.txt
+          grep -F "'android.permission.FOREGROUND_SERVICE'" permissions.txt
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump xmltree unsigned.apk AndroidManifest.xml > manifest-tree.txt
+          grep -F '.ReaderAudioService' manifest-tree.txt
           grep -F "package: name='app.yomiri.reader'" manifest.txt
           grep -F "versionName='${TAG#v}'" manifest.txt
           grep -Fx "native-code: 'arm64-v8a'" manifest.txt

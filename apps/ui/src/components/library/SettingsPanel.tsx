@@ -1,5 +1,6 @@
-import {stopTransfers} from "../../store/useTransfers";
-import {edit,updateDiscovery,clearDiscovery} from "../../store/useDiscovery";
+import { ReaderPackages } from "./ReaderPackages";
+import { restoreLibrary } from "../../store/restoreLibrary";
+import { edit, updateDiscovery } from "../../store/useDiscovery";
 import { tr, appLocale, APP_LANGUAGES, type Message } from "../../lib/i18n";
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -33,8 +34,6 @@ import {
   pickAndImportAnnotations,
   pickAndImportFont,
   pickAndInspectHdz,
-  pickAndRestoreFullBackup,
-  restoreSnapshot,
 } from "../../lib/tauri";
 import {
   AppLockSettingsCard,
@@ -183,29 +182,23 @@ export function SettingsPanel({
     }
   };
 
-  const handleRestoreSnapshot = async (fileName: string) => {
-    if (
-      !window.confirm(
-        tr(
-          "Pulihkan perpustakaan dari titik pulih {0}? Cadangan pengaman akan dibuat otomatis terlebih dahulu.",
-          fileName,
-        ),
-      )
-    ) {
-      return;
-    }
+  const handleRestore = async (fileName: string | null) => {
+    const prompt = fileName === null
+      ? tr("Pulihkan seluruh perpustakaan dari arsip cadangan? Data saat ini akan digantikan setelah cadangan pengaman dibuat.")
+      : tr("Pulihkan perpustakaan dari titik pulih {0}? Cadangan pengaman akan dibuat otomatis terlebih dahulu.", fileName);
+    if (!window.confirm(prompt)) return;
     setBusy(true);
     try {
-      await restoreSnapshot(fileName);
-      stopTransfers();clearDiscovery();
-      await Promise.all([
-        loadSnapshots(),
-        onRefreshLibrary(),
-        onRefreshFonts(),
-      ]);
-      onStatus(tr("Perpustakaan dipulihkan dari {0}.", fileName));
+      const result = await restoreLibrary(fileName);
+      if (result === "busy") {
+        onStatus(tr("Tutup semua buku dan selesaikan proses yang berjalan, termasuk pembaruan, sebelum memulihkan perpustakaan."));
+      } else if (result === "unsaved") {
+        onStatus(tr("Pemulihan dibatalkan karena ada perubahan yang belum tersimpan. Periksa ruang penyimpanan dan coba lagi."));
+      }
     } catch (err) {
-      onStatus(tr("Gagal memulihkan titik pulih: {0}", String(err)));
+      onStatus(fileName === null
+        ? tr("Gagal memulihkan cadangan penuh: {0}", String(err))
+        : tr("Gagal memulihkan titik pulih: {0}", String(err)));
     } finally {
       setBusy(false);
     }
@@ -328,35 +321,6 @@ export function SettingsPanel({
       }
     } catch (err) {
       onStatus(tr("Gagal membuat cadangan penuh: {0}", String(err)));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleRestoreFullBackup = async () => {
-    if (
-      !window.confirm(
-        tr(
-          "Pulihkan seluruh perpustakaan dari arsip cadangan? Data saat ini akan digantikan setelah cadangan pengaman dibuat.",
-        ),
-      )
-    ) {
-      return;
-    }
-    setBusy(true);
-    try {
-      const ok = await pickAndRestoreFullBackup();
-      if (ok) {
-        stopTransfers();clearDiscovery();
-        await Promise.all([
-          loadSnapshots(),
-          onRefreshLibrary(),
-          onRefreshFonts(),
-        ]);
-        onStatus(tr("Cadangan penuh berhasil dipulihkan."));
-      }
-    } catch (err) {
-      onStatus(tr("Gagal memulihkan cadangan penuh: {0}", String(err)));
     } finally {
       setBusy(false);
     }
@@ -907,7 +871,7 @@ export function SettingsPanel({
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => void handleRestoreFullBackup()}
+                    onClick={() => void handleRestore(null)}
                     className="hr-pill-btn"
                     style={{ color: "var(--hr-amber)" }}
                   >
@@ -1063,7 +1027,7 @@ export function SettingsPanel({
                         type="button"
                         disabled={busy}
                         onClick={() =>
-                          void handleRestoreSnapshot(snap.file_name)
+                          void handleRestore(snap.file_name)
                         }
                         className="hr-btn-ghost"
                         style={{ color: "var(--hr-amber)" }}
@@ -1093,6 +1057,8 @@ export function SettingsPanel({
               </div>
             )}
           </section>
+
+          <ReaderPackages />
 
           {/* Local Storage Location */}
           <section className="hr-card rounded-2xl p-5">

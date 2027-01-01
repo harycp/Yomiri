@@ -44,7 +44,7 @@ function splitSemanticTokens(el: Element): string[] {
 export function isSemanticFootnoteRef(anchor: HTMLAnchorElement): boolean {
   const tokens = splitSemanticTokens(anchor);
   if (tokens.some((t) => FOOTNOTE_REF_ROLES.has(t))) return true;
-  const cls = (anchor.className ?? "").toLowerCase();
+  const cls = (anchor.getAttribute("class") ?? "").toLowerCase();
   return cls.includes("noteref") || cls.includes("footnote-ref");
 }
 
@@ -128,11 +128,17 @@ function stripBacklinksAndScripts(root: HTMLElement): void {
     .querySelectorAll("script, style, iframe, object, embed, form")
     .forEach((el) => el.remove());
 
+  // The popover is a read-only excerpt. Retain inline emphasis without
+  // copying active controls, duplicate fragment targets or navigable links.
+  root.querySelectorAll("[id],[name]").forEach((el) => {
+    el.removeAttribute("id");
+    el.removeAttribute("name");
+  });
   root.querySelectorAll("a").forEach((a) => {
     const txt = (a.textContent ?? "").trim();
     if (/^[↩↑↶⏎]$/.test(txt) || a.getAttribute("role") === "doc-backlink") {
       a.remove();
-    }
+    } else a.replaceWith(...Array.from(a.childNodes));
   });
 }
 
@@ -140,6 +146,7 @@ function extractFootnoteHtmlFromTarget(target: Element): {
   html: string;
   plainText: string;
 } | null {
+  if ((target.textContent?.length ?? 0) > 3200) return null;
   const wrapper = document.createElement("div");
 
   // Case 1: Semantic <aside>, <li>, <div role="doc-footnote">
@@ -156,6 +163,8 @@ function extractFootnoteHtmlFromTarget(target: Element): {
     // Case 2: EPUB 2 flat `<a id="fn1">[1]</a> Footnote text... <a id="fn2">`
     let sib = target.nextSibling;
     let collected = false;
+    let remaining = 3200,
+      nodes = 0;
     while (sib) {
       if (
         sib.nodeType === Node.ELEMENT_NODE &&
@@ -164,6 +173,8 @@ function extractFootnoteHtmlFromTarget(target: Element): {
       ) {
         break;
       }
+      remaining -= sib.textContent?.length ?? 0;
+      if (remaining < 0 || ++nodes > 256) return null;
       wrapper.appendChild(sib.cloneNode(true));
       collected = true;
       sib = sib.nextSibling;
@@ -174,7 +185,10 @@ function extractFootnoteHtmlFromTarget(target: Element): {
     if ((!collected || sibText.length <= 4) && target.parentElement) {
       const parent = target.parentElement;
       const tag = parent.tagName.toLowerCase();
-      if (tag !== "body" && tag !== "article" && tag !== "section") {
+      if (
+        ["li", "p", "aside", "dd", "td", "div"].includes(tag) &&
+        (parent.textContent?.length ?? 0) <= 3200
+      ) {
         wrapper.innerHTML = "";
         wrapper.appendChild(parent.cloneNode(true));
       }

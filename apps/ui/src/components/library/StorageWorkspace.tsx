@@ -1,3 +1,5 @@
+import { ReaderPackages } from "./ReaderPackages";
+import {translationPack} from "../../lib/tauri";
 import { builtinLabel, countLabel, tr } from "../../lib/i18n";
 import { useEffect, useState } from "react";
 import { Archive, BookOpen, HardDrive, Mail, RefreshCw } from "lucide-react";
@@ -180,6 +182,8 @@ export function StorageWorkspace() {
         </div>
         {tab === "data" ? (
           <>
+            <ReaderPackages />
+            <PhrasePack/>
             <section className="hr-card space-y-4 rounded-2xl p-5">
               <h2 className="flex items-center gap-2 font-semibold">
                 <HardDrive size={17} />
@@ -527,5 +531,60 @@ export function StorageWorkspace() {
         </p>
       </div>
     </div>
+  );
+}
+
+function PhrasePack() {
+  const [count, setCount] = useState(0);
+  const [size,setSize] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  async function change(action: "read" | "install" | "remove") {
+    setBusy(true);
+    setError(false);
+    setConfirm(false);
+    try {
+      const entries=await translationPack(action);
+      setCount(entries.length);
+      setSize(new Blob(entries.map(pair=>pair.join("\t")+"\n")).size);
+    } catch {
+      setError(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+  useEffect(() => {
+    void change("read");
+  }, []);
+  return (
+    <section className="hr-card space-y-3 rounded-2xl p-5 text-sm">
+      <h3 className="font-semibold">{tr("Paket frasa Inggris–Indonesia")}</h3>
+      <p>
+        {tr(
+          "Pilih berkas teks UTF-8, satu pasangan Inggris dan Indonesia per baris dipisahkan tab. Maksimal 2 MiB dan 30.000 pasangan.",
+        )}
+      </p>
+      <p>{tr("{0} pasangan tambahan", count)} · {formatBytes(size)}</p>
+      <div className="flex flex-wrap gap-2">
+        <button
+          className="hr-pill-btn"
+          disabled={busy}
+          onClick={() => void change("install")}
+        >
+          {tr("Pasang atau ganti")}
+        </button>
+        {count > 0 && (
+          <button
+            className="hr-btn-ghost"
+            disabled={busy}
+            onClick={() => (confirm ? void change("remove") : setConfirm(true))}
+          >
+            {confirm ? tr("Hapus") : tr("Hapus paket")}
+          </button>
+        )}
+      </div>
+      {error && <p role="alert">{tr("Paket frasa tidak valid.")}</p>}
+    </section>
   );
 }

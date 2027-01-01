@@ -264,19 +264,7 @@ impl StorageEngine {
             .map_err(|e| YomiriError::StorageError(e.to_string()))?;
 
         match row {
-            Some((json, updated)) => {
-                let mut page: PdfInkPage =
-                    serde_json::from_str(&json).unwrap_or_else(|_| PdfInkPage {
-                        book_id: book_id.to_string(),
-                        page_index,
-                        items: Vec::new(),
-                        updated_at: None,
-                    });
-                page.book_id = book_id.to_string();
-                page.page_index = page_index;
-                page.updated_at = Some(parse_dt(updated));
-                Ok(page)
-            }
+            Some((json, updated)) => decode_ink_page(book_id, page_index, &json, updated),
             None => Ok(PdfInkPage {
                 book_id: book_id.to_string(),
                 page_index,
@@ -389,17 +377,47 @@ impl StorageEngine {
         for row in rows {
             let (ch_idx, json, updated) =
                 row.map_err(|e| YomiriError::StorageError(e.to_string()))?;
-            if let Ok(mut page) = serde_json::from_str::<PdfInkPage>(&json) {
-                page.book_id = book_id.to_string();
-                page.page_index = u32::try_from(ch_idx.max(0)).unwrap_or(0);
-                page.updated_at = Some(parse_dt(updated));
-                if !page.items.is_empty() {
-                    pages.push(page);
-                }
+            let index = u32::try_from(ch_idx).map_err(|_| {
+                YomiriError::StorageError("Nomor halaman tinta tidak valid.".into())
+            })?;
+            let page = decode_ink_page(book_id, index, &json, updated)?;
+            // Clearing a page creates a tombstone. An active row without
+            // ink may be incomplete, and duplicate pages would overwrite
+            // each other during the portable import.
+            if page.items.is_empty()
+                || pages
+                    .last()
+                    .is_some_and(|p: &PdfInkPage| p.page_index == index)
+            {
+                return Err(YomiriError::StorageError(format!(
+                    "Data tinta pada halaman {} kosong atau ganda.",
+                    u64::from(index) + 1
+                )));
             }
+            pages.push(page);
         }
         Ok(pages)
     }
+}
+
+// Reading and exporting must agree on corruption. A partial HDZ would
+// otherwise look successful even though a page of annotations was lost.
+fn decode_ink_page(
+    book_id: &str,
+    index: u32,
+    json: &str,
+    updated: String,
+) -> YomiriResult<PdfInkPage> {
+    let mut page: PdfInkPage = serde_json::from_str(json).map_err(|_| {
+        YomiriError::StorageError(format!(
+            "Data tinta pada halaman {} tidak dapat dibaca.",
+            u64::from(index) + 1
+        ))
+    })?;
+    page.book_id = book_id.to_owned();
+    page.page_index = index;
+    page.updated_at = Some(parse_dt(updated));
+    Ok(page)
 }
 
 fn refresh_note_fts(conn: &Connection, note: &Note) -> YomiriResult<()> {
@@ -558,6 +576,25 @@ mod tests {
 
         let loaded_ink = storage.get_pdf_ink_page(&book.id, 2).unwrap();
         assert_eq!(loaded_ink.items.len(), 1);
+        storage
+            .lock_conn()
+            .unwrap()
+            .execute(
+                "UPDATE notes SET range_json='{' WHERE content_format='ink_svg'",
+                [],
+            )
+            .unwrap();
+        // Never present corrupt data as a blank, writable page.
+        assert!(storage.get_pdf_ink_page(&book.id, 2).is_err());
+        storage.save_pdf_ink_page(&ink_page).unwrap();
+        storage.clear_pdf_ink_page(&book.id, 2).unwrap();
+        assert!(
+            storage
+                .get_pdf_ink_page(&book.id, 2)
+                .unwrap()
+                .items
+                .is_empty()
+        );
 
         let all_notes = storage.list_notes(&NoteFilter::default()).unwrap();
         assert_eq!(all_notes.len(), 1);

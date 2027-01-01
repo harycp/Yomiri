@@ -1,6 +1,10 @@
 //! WAL-safe automated SQLite snapshots (`VACUUM INTO` + ZIP rotation) and Full Vault Backup/Restore
 //! including `books/`, `covers/`, `fonts/`, and `dicts/`.
 
+mod inventory;
+mod recovery;
+
+use inventory::{BackupKind, Inventory};
 use std::{
     fs::{self, File},
     io::{Read, Write},
@@ -19,7 +23,11 @@ const SNAPSHOT_PREFIX: &str = "yomiri-snapshot-";
 const VAULT_BACKUP_DIRS: [&str; 4] = ["books", "covers", "fonts", "dicts"];
 
 impl StorageEngine {
-    fn write_database(&self, zip: &mut ZipWriter<File>) -> YomiriResult<()> {
+    fn write_database(
+        &self,
+        zip: &mut ZipWriter<File>,
+        inventory: Option<&mut Inventory>,
+    ) -> YomiriResult<()> {
         let cache = self
             .vault()
             .validate_child_path(&self.vault().cache_dir())?;
@@ -42,8 +50,13 @@ impl StorageEngine {
                  DELETE FROM discovery_layout;
                  DELETE FROM discovery_exclusions;
                  DELETE FROM discovery_options;").map_err(crate::reading_activity::db)?;
+            if let Some(books) = inventory {
+                *books = Inventory::from_database(&copy)?;
+            }
         }
-        write_member(zip, "yomiri.db", temp.reopen()?)
+        start_member(zip, "yomiri.db", temp.as_file())?;
+        std::io::copy(&mut temp.reopen()?, zip)?;
+        Ok(())
     }
 
     /// Only publish a complete snapshot. Keep existing snapshots on a failed write.
@@ -57,7 +70,8 @@ impl StorageEngine {
         let zip_path = folder.join(&file_name);
         let staged = tempfile::NamedTempFile::new_in(folder)?;
         let mut zip = ZipWriter::new(staged.reopen()?);
-        self.write_database(&mut zip)?;
+        self.write_database(&mut zip, None)?;
+        BackupKind::SnapshotV1.write(&mut zip)?;
         zip.finish()
             .map_err(|e| YomiriError::StorageError(e.to_string()))?
             .sync_all()?;
@@ -106,6 +120,7 @@ impl StorageEngine {
     /// Restores a snapshot atomically into the live SQLite connection via SQLite's online Backup API.
     /// Runs `PRAGMA integrity_check` before swapping and creates a pre-restore safety snapshot first.
     pub fn restore_snapshot(&self, file_name: &str) -> YomiriResult<()> {
+        let _guard = self.recovery_guard()?;
         validate_safe_filename(file_name)?;
         let zip_path = self.vault().snapshots_dir().join(file_name);
         let safe_zip = self.vault().validate_child_path(&zip_path)?;
@@ -113,6 +128,16 @@ impl StorageEngine {
         let mut archive = ZipArchive::new(File::open(&safe_zip)?)
             .map_err(|e| YomiriError::ParseError(format!("Snapshot ZIP korup: {e}")))?;
         let (_temp, source) = self.prepare_restore(&mut archive)?;
+        if matches!(
+            BackupKind::read(&mut archive)?,
+            Some(BackupKind::FullV1 { .. })
+        ) {
+            return Err(YomiriError::ValidationError(
+                "Gunakan pemulihan cadangan penuh untuk arsip ini.".into(),
+            ));
+        }
+        self.prepare_device_data(&source)
+            .map_err(crate::reading_activity::db)?;
         drop(archive);
         self.create_snapshot(30)?;
         self.replace_live_db(&source)
@@ -128,34 +153,42 @@ impl StorageEngine {
 
     /// Exports a full vault backup ZIP containing WAL-safe `yomiri.db`, `books/`, `covers/`, `fonts/`, and `dicts/`.
     pub fn export_full_vault_backup(&self, dest_path: &Path) -> YomiriResult<u64> {
-        let parent = dest_path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
-        let staged = tempfile::NamedTempFile::new_in(parent)?;
-        let mut zip = ZipWriter::new(staged.reopen()?);
-        self.write_database(&mut zip)?;
-        for dir_name in VAULT_BACKUP_DIRS {
-            let folder = self.vault().root().join(dir_name);
-            write_dir_recursive_to_zip(self.vault(), &folder, dir_name, &mut zip)?;
-        }
-        let file = zip
-            .finish()
-            .map_err(|e| YomiriError::StorageError(e.to_string()))?;
-        file.sync_all()?;
-        let size = file.metadata()?.len();
-        drop(file);
-        staged.persist(dest_path).map_err(|e| e.error)?;
-        Ok(size)
+        crate::vault::publish_archive(self.vault(), dest_path, |zip| {
+            let mut books = Inventory::default();
+            self.write_database(zip, Some(&mut books))?;
+            for dir_name in VAULT_BACKUP_DIRS {
+                let folder = self.vault().root().join(dir_name);
+                write_dir_recursive_to_zip(self.vault(), &folder, dir_name, zip, &mut books)?;
+            }
+            BackupKind::FullV1 {
+                books_sha256: books.finish()?,
+            }
+            .write(zip)
+        })
     }
 
     /// Restores a full vault backup ZIP with strict path-traversal guards, integrity check, and online DB restoration.
     pub fn restore_full_vault_backup(&self, source_path: &Path) -> YomiriResult<()> {
+        let _guard = self.recovery_guard()?;
         let f = File::open(source_path)?;
         let mut archive = ZipArchive::new(f)
             .map_err(|e| YomiriError::ParseError(format!("Backup ZIP tidak valid: {e}")))?;
 
         let (_temp, source) = self.prepare_restore(&mut archive)?;
+        let expected = match BackupKind::read(&mut archive)? {
+            Some(BackupKind::SnapshotV1) => {
+                return Err(YomiriError::ValidationError(
+                    "Arsip ini hanya titik pulih database. Pilih cadangan penuh.".into(),
+                ));
+            }
+            Some(BackupKind::FullV1 { books_sha256 }) => Some(books_sha256),
+            None => None,
+        };
+        // Read requirements before rebasing. A malformed path must not silently
+        // turn a missing local file into a cloud-only book.
+        let mut books = Inventory::from_database(&source)?;
+        self.prepare_device_data(&source)
+            .map_err(crate::reading_activity::db)?;
         let cache = self
             .vault()
             .validate_child_path(&self.vault().cache_dir())?;
@@ -196,34 +229,63 @@ impl StorageEngine {
                     "Nama berkas cadangan ganda.".into(),
                 ));
             }
-            let mut parent = self
-                .vault()
-                .validate_child_path(&self.vault().root().join(dir_name))?;
-            let Some((filename, directories)) = segments.split_last() else {
-                continue;
-            };
-            for directory in directories {
-                let path = parent.join(directory);
-                if !path.try_exists()? {
-                    fs::create_dir(&path)?;
-                }
-                parent = self.vault().validate_child_path(&path)?;
-            }
-            let target = parent.join(filename);
-            if target.try_exists()? && !target.symlink_metadata()?.is_file() {
-                return Err(YomiriError::ValidationError(
-                    "Tujuan pemulihan bukan berkas biasa.".into(),
-                ));
-            }
-            let path = staging.path().join(format!("new-{i}"));
+            let path = staging.path().join(format!("incoming-{i}"));
             let mut staged = File::create_new(&path)?;
-            std::io::copy(&mut entry, &mut staged)?;
+            books.copy(&name, &mut entry, &mut staged)?;
             staged.sync_all()?;
-            prepared.push((path, target));
+            prepared.push((path, name));
+        }
+        let actual = books.finish()?;
+        if expected.is_some_and(|sum| sum != actual) {
+            return Err(YomiriError::ValidationError(
+                "Isi buku dalam cadangan berubah atau tidak lengkap.".into(),
+            ));
         }
         drop(archive);
+        // Even an empty dictionary folder is a live-vault change. Defer
+        // destination resolution until all staged content has passed validation.
         self.create_snapshot(30)?;
-        apply_staged_files(staging, prepared, || self.replace_live_db(&source))
+        self.install_files(staging, prepared, &source)
+    }
+
+    fn restore_target(&self, name: &str) -> YomiriResult<std::path::PathBuf> {
+        let mut segments = name.split('/');
+        let top = segments.next().unwrap_or_default();
+        let depth = segments.clone().count();
+        if !VAULT_BACKUP_DIRS.contains(&top)
+            || depth == 0
+            || depth > 16
+            || (top != "dicts" && depth != 1)
+            || segments.any(|s| validate_safe_filename(s).is_err())
+        {
+            return Err(YomiriError::ValidationError(
+                "Tujuan pemulihan tidak aman.".into(),
+            ));
+        }
+        let mut parts = name.split('/');
+        let filename = parts
+            .next_back()
+            .ok_or_else(|| YomiriError::ValidationError("Nama berkas kosong.".into()))?;
+        let mut parent = self.vault().validate_child_path(self.vault().root())?;
+        for part in parts {
+            let path = parent.join(part);
+            if !path.try_exists()? {
+                fs::create_dir(&path)?;
+            }
+            if !path.symlink_metadata()?.is_dir() {
+                return Err(YomiriError::Unauthorized(
+                    "Folder pemulihan tidak aman.".into(),
+                ));
+            }
+            parent = self.vault().validate_child_path(&path)?;
+        }
+        let target = parent.join(filename);
+        if target.try_exists()? && !target.symlink_metadata()?.is_file() {
+            return Err(YomiriError::ValidationError(
+                "Tujuan pemulihan bukan berkas biasa.".into(),
+            ));
+        }
+        Ok(target)
     }
 
     fn prepare_restore(
@@ -267,9 +329,6 @@ impl StorageEngine {
                 YomiriError::ParseError("Skema database cadangan tidak dikenali".to_owned())
             })?;
         crate::migrations::run_migrations(&src_conn)?;
-        self.prepare_device_data(&src_conn).map_err(|e| {
-            YomiriError::StorageError(format!("Gagal menyiapkan data perangkat: {e}"))
-        })?;
         Ok((temp, src_conn))
     }
 
@@ -348,55 +407,12 @@ impl StorageEngine {
     }
 }
 
-/// Keep original files on the same volume until SQLite commits the replacement.
-fn apply_staged_files(
-    staging: tempfile::TempDir,
-    files: Vec<(std::path::PathBuf, std::path::PathBuf)>,
-    commit: impl FnOnce() -> YomiriResult<()>,
-) -> YomiriResult<()> {
-    let mut undo = Vec::new();
-    let result = (|| {
-        for (i, (new, target)) in files.into_iter().enumerate() {
-            let original = if target.try_exists()? {
-                let old = staging.path().join(format!("old-{i}"));
-                fs::rename(&target, &old)?;
-                Some(old)
-            } else {
-                None
-            };
-            undo.push((target.clone(), original));
-            fs::rename(new, target)?;
-        }
-        commit()
-    })();
-    if let Err(error) = result {
-        let mut failed = false;
-        for (target, original) in undo.into_iter().rev() {
-            if let Some(old) = original {
-                failed |= fs::rename(old, target).is_err();
-            } else if let Err(e) = fs::remove_file(target) {
-                failed |= e.kind() != std::io::ErrorKind::NotFound;
-            }
-        }
-        if failed {
-            let saved = staging.keep();
-            return Err(YomiriError::StorageError(format!(
-                "Pemulihan terhenti. Simpan salinan lama di cache/{}.",
-                saved.file_name().unwrap_or_default().to_string_lossy()
-            )));
-        }
-        return Err(error);
-    }
-    Ok(())
-}
-
-fn write_member(zip: &mut ZipWriter<File>, name: &str, mut file: File) -> YomiriResult<()> {
+fn start_member(zip: &mut ZipWriter<File>, name: &str, file: &File) -> YomiriResult<()> {
     let options = SimpleFileOptions::default()
         .large_file(file.metadata()?.len() >= u32::MAX as u64)
         .compression_method(CompressionMethod::Deflated);
     zip.start_file(name, options)
         .map_err(|e| YomiriError::StorageError(e.to_string()))?;
-    std::io::copy(&mut file, zip)?;
     Ok(())
 }
 
@@ -405,6 +421,7 @@ fn write_dir_recursive_to_zip(
     dir_path: &Path,
     prefix: &str,
     zip: &mut ZipWriter<File>,
+    books: &mut Inventory,
 ) -> YomiriResult<()> {
     if prefix.matches('/').count() >= 16 || dir_path.symlink_metadata()?.is_symlink() {
         return Err(YomiriError::ValidationError(
@@ -423,13 +440,11 @@ fn write_dir_recursive_to_zip(
         let zip_name = format!("{prefix}/{fname}");
         let kind = entry.file_type()?;
         if kind.is_dir() && prefix.starts_with("dicts") {
-            write_dir_recursive_to_zip(vault, &path, &zip_name, zip)?;
+            write_dir_recursive_to_zip(vault, &path, &zip_name, zip, books)?;
         } else if kind.is_file() {
-            write_member(
-                zip,
-                &zip_name,
-                File::open(vault.validate_child_path(&path)?)?,
-            )?;
+            let file = File::open(vault.validate_child_path(&path)?)?;
+            start_member(zip, &zip_name, &file)?;
+            books.copy(&zip_name, file, &mut *zip)?;
         }
     }
     Ok(())
@@ -502,29 +517,92 @@ mod tests {
     #[test]
     fn failed_restore_rolls_back_replacements_and_new_books() {
         let root = tempdir().unwrap();
-        let original = root.path().join("book.epub");
-        let added = root.path().join("other.epub");
-        fs::write(&original, b"old").unwrap();
-        for interrupted in [true, false] {
-            let temp = tempfile::tempdir_in(root.path()).unwrap();
-            let a = temp.path().join("a");
-            let b = temp.path().join("b");
-            fs::write(&a, b"new").unwrap();
-            if !interrupted {
-                fs::write(&b, b"added").unwrap();
+        let store = StorageEngine::open_in_vault(root.path()).unwrap();
+        let books = store.vault().books_dir();
+        let a = books.join("a.txt");
+        fs::write(&a, b"old").unwrap();
+        let staging = tempfile::tempdir_in(store.vault().cache_dir()).unwrap();
+        let mut files = Vec::new();
+        for name in ["a.txt", "b.txt"] {
+            let path = staging.path().join(name);
+            fs::write(&path, b"replacement").unwrap();
+            files.push((path, format!("books/{name}")));
+        }
+        let source = Connection::open_in_memory().unwrap();
+        crate::migrations::run_migrations(&source).unwrap();
+        store
+            .lock_conn()
+            .unwrap()
+            .execute_batch("BEGIN IMMEDIATE")
+            .unwrap();
+        assert!(store.install_files(staging, files, &source).is_err());
+        assert_eq!(fs::read(a).unwrap(), b"old");
+        assert!(!books.join("b.txt").exists());
+        assert!(!root.path().join(".restore-active").exists());
+    }
+
+    #[test]
+    fn restart_at_restore_boundaries() {
+        if let Ok(root) = std::env::var("YOMIRI_TEST_RESTORE_DIR") {
+            let store = StorageEngine::open_in_vault(Path::new(&root).join("vault")).unwrap();
+            store
+                .restore_full_vault_backup(&Path::new(&root).join("backup.zip"))
+                .unwrap();
+            panic!("missing checkpoint");
+        }
+        for step in [
+            "published",
+            "old",
+            "changed",
+            "added",
+            "before-db",
+            "committed",
+        ] {
+            let root = tempdir().unwrap();
+            let vault = root.path().join("vault");
+            let store = StorageEngine::open_in_vault(&vault).unwrap();
+            let original = store.vault().books_dir().join("original.txt");
+            let added = store.vault().books_dir().join("added.txt");
+            fs::write(&original, b"new").unwrap();
+            fs::write(&added, b"added").unwrap();
+            let mut prefs = store.get_settings().unwrap();
+            prefs.daily_goal_minutes = 55;
+            store.save_settings(&prefs).unwrap();
+            store
+                .export_full_vault_backup(&root.path().join("backup.zip"))
+                .unwrap();
+            prefs.daily_goal_minutes = 10;
+            store.save_settings(&prefs).unwrap();
+            fs::write(&original, b"old").unwrap();
+            fs::remove_file(&added).unwrap();
+            drop(store);
+            let interrupt = |point: &str| {
+                let status = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", "snapshot::tests::restart_at_restore_boundaries"])
+                    .env("YOMIRI_TEST_RESTORE_DIR", root.path())
+                    .env("YOMIRI_TEST_RESTORE_STOP", point)
+                    .status()
+                    .unwrap();
+                assert_eq!(status.code(), Some(86), "{point}");
+            };
+            interrupt(step);
+            if step == "before-db" {
+                interrupt("undo");
             }
-            let result = apply_staged_files(
-                temp,
-                vec![(a, original.clone()), (b, added.clone())],
-                || {
-                    Err(YomiriError::StorageError(
-                        "simulated database failure".into(),
-                    ))
-                },
-            );
-            assert!(result.is_err());
-            assert_eq!(fs::read(&original).unwrap(), b"old");
-            assert!(!added.exists());
+            for _ in 0..2 {
+                let store = StorageEngine::open_in_vault(&vault).unwrap();
+                let committed = step == "committed";
+                assert_eq!(
+                    store.get_settings().unwrap().daily_goal_minutes,
+                    if committed { 55 } else { 10 }
+                );
+                assert_eq!(
+                    fs::read(&original).unwrap(),
+                    if committed { b"new" } else { b"old" }
+                );
+                assert_eq!(added.exists(), committed);
+                assert!(!vault.join(".restore-active").exists());
+            }
         }
     }
 
@@ -581,6 +659,108 @@ mod tests {
             assert_eq!(fs::read(&book).unwrap(), b"original");
             assert!(storage.list_snapshots().unwrap().is_empty());
         }
+    }
+
+    #[test]
+    fn adaptive_pdf_keeps_progress_and_display_rules_after_recovery() {
+        use yomiri_models::{BookStyleOverride, ReadingProgress, TextRule};
+
+        let dir = tempdir().unwrap();
+        let storage = StorageEngine::open_in_vault(dir.path()).unwrap();
+        let mut book = Book::new("Mixed PDF", "Yomiri", "mixed-pdf", BookFormat::Pdf);
+        let source = dir.path().join("layout.pdf");
+        let original = b"%PDF-1.7\nfixture for storage\n%%EOF";
+        fs::write(&source, original).unwrap();
+        let path = storage
+            .vault()
+            .import_book_file(&book.id, "pdf", &source)
+            .unwrap();
+        book.local_path = Some(path.to_string_lossy().into_owned());
+        storage.upsert_book(&book).unwrap();
+        let now = chrono::Utc::now();
+        storage
+            .save_reading_progress(&ReadingProgress {
+                book_id: book.id.clone(),
+                cycle: None,
+                user_id: None,
+                chapter_index: 48,
+                chapter_href: None,
+                chapter_title: None,
+                page: 2,
+                percentage: 49.0,
+                device_id: None,
+                cfi: Some("epubcfi(/6/98![/root/p[2]@p2])".into()),
+                xpath: Some("/root/p[2]".into()),
+                snippet_text: Some("ocean".into()),
+                updated_at: now,
+                deleted_at: None,
+            })
+            .unwrap();
+        storage
+            .save_book_style_override(&BookStyleOverride {
+                book_id: book.id.clone(),
+                enabled: false,
+                custom_css: String::new(),
+                style_patch: serde_json::json!({"pdf_adaptive":true, "font_size_px":22}),
+                updated_at: now,
+                deleted_at: None,
+            })
+            .unwrap();
+        let rule = storage
+            .upsert_text_rule(&TextRule {
+                id: String::new(),
+                book_id: Some(book.id.clone()),
+                name: "ocean".into(),
+                pattern: "ocean".into(),
+                replacement: "sea".into(),
+                action: "replace".into(),
+                is_regex: false,
+                case_sensitive: true,
+                highlight_color: None,
+                enabled: true,
+                sort_order: 0,
+                created_at: now,
+                updated_at: now,
+                deleted_at: None,
+            })
+            .unwrap();
+        let verify = |vault: &StorageEngine| {
+            let position = vault.get_reading_progress(&book.id).unwrap().unwrap();
+            assert_eq!((position.chapter_index, position.page), (48, 2));
+            assert_eq!(position.snippet_text.as_deref(), Some("ocean"));
+            assert_eq!(position.xpath.as_deref(), Some("/root/p[2]"));
+            let style = vault.get_book_style_override(&book.id).unwrap().unwrap();
+            assert_eq!(style.style_patch["pdf_adaptive"], true);
+            assert_eq!(style.style_patch["font_size_px"], 22);
+            let saved = vault.list_text_rules(Some(&book.id)).unwrap();
+            assert_eq!(saved.len(), 1);
+            assert_eq!(saved[0].replacement, "sea");
+            assert!(
+                vault
+                    .list_text_rules(Some("different-book"))
+                    .unwrap()
+                    .is_empty()
+            );
+            let file = vault
+                .get_book(&book.id)
+                .unwrap()
+                .unwrap()
+                .local_path
+                .unwrap();
+            let safe = vault.vault().validate_child_path(Path::new(&file)).unwrap();
+            assert_eq!(fs::read(safe).unwrap(), original);
+        };
+        let snapshot = storage.create_snapshot(1).unwrap();
+        storage.delete_text_rule(&rule.id).unwrap();
+        storage.delete_book_style_override(&book.id).unwrap();
+        storage.restore_snapshot(&snapshot.file_name).unwrap();
+        verify(&storage);
+        let archive = dir.path().join("PDF-backup.zip");
+        storage.export_full_vault_backup(&archive).unwrap();
+        let target = tempdir().unwrap();
+        let restored = StorageEngine::open_in_vault(target.path()).unwrap();
+        restored.restore_full_vault_backup(&archive).unwrap();
+        verify(&restored);
     }
 
     #[test]

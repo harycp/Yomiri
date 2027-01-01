@@ -127,6 +127,9 @@ fn default_update_repo() -> String {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReaderTypography {
+    /// Optional reader interaction settings and named profiles. Older settings omit these.
+    #[serde(default)]
+    pub reader_options: serde_json::Map<String, serde_json::Value>,
     pub font_family: String,
     #[serde(default)]
     pub sub_font_family: String,
@@ -180,7 +183,7 @@ pub struct ReaderTypography {
     /// `"popover"` | `"highlight"` | `"note"` | `"copy"` | `"search"`.
     #[serde(default = "default_select_action")]
     pub select_action: String,
-    /// `"curl"` | `"slide"` | `"none"`.
+    /// `"curl"` | `"slide"` | `"fade"` | `"push"` | `"none"`.
     #[serde(default = "default_page_turn_mode")]
     pub page_turn_mode: String,
     #[serde(default)]
@@ -224,6 +227,7 @@ impl Default for ReaderTypography {
             zh_convert: "none".to_string(),
             text_color: TextColorConfig::default(),
             select_action: "popover".to_string(),
+            reader_options: Default::default(),
             page_turn_mode: "curl".to_string(),
             paper_texture: false,
             page_turn_sound: true,

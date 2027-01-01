@@ -1,5 +1,5 @@
 import { tr } from "../../lib/i18n";
-import { useEffect, useMemo } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowUpRight, Copy, X } from "lucide-react";
 import type { ExtractedFootnote } from "../../lib/footnoteEngine";
 
@@ -14,52 +14,90 @@ export function FootnotePopover({
   onJumpToSource,
   onClose,
 }: FootnotePopoverProps) {
-  const pos = useMemo(() => {
-    const width = 340;
-    const estH = 180;
-    const centerX = footnote.anchorRect.left + footnote.anchorRect.width / 2;
-    const left = Math.max(
-      14,
-      Math.min(window.innerWidth - width - 14, centerX - width / 2),
-    );
-    const spaceBelow = window.innerHeight - footnote.anchorRect.bottom;
-    const top =
-      spaceBelow >= estH + 20
-        ? footnote.anchorRect.bottom + 8
-        : Math.max(48, footnote.anchorRect.top - estH - 8);
-    return { left, top };
-  }, [footnote.anchorRect]);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+  const panel = useRef<HTMLDivElement>(null);
+  const [copy, setCopy] = useState("");
+  useLayoutEffect(() => {
+    const el = panel.current!;
+    const previous = document.activeElement;
+    const place = () => {
+      const anchor = footnote.anchorRect;
+      const w = el.offsetWidth,
+        h = el.offsetHeight;
+      const left = Math.max(
+        10,
+        Math.min(
+          window.innerWidth - w - 10,
+          anchor.left + anchor.width / 2 - w / 2,
+        ),
+      );
+      const below = anchor.bottom + 8;
+      const top =
+        below + h + 10 <= window.innerHeight ? below : anchor.top - h - 8;
+      el.style.left = left + "px";
+      el.style.top =
+        Math.max(10, Math.min(window.innerHeight - h - 10, top)) + "px";
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(el);
+    window.addEventListener("resize", place);
+    el.focus({ preventScroll: true });
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", place);
+      if (
+        previous instanceof HTMLElement &&
+        previous.isConnected &&
+        el.contains(document.activeElement)
+      )
+        previous.focus({ preventScroll: true });
+    };
+  }, [footnote]);
+  useEffect(() => {
+    const outside = (e: PointerEvent) => {
+      if (e.target instanceof Node && !panel.current?.contains(e.target))
+        onClose();
+    };
+    document.addEventListener("pointerdown", outside, true);
+    return () => document.removeEventListener("pointerdown", outside, true);
   }, [onClose]);
-
   return (
     <div
-      onClick={(e) => e.stopPropagation()}
-      className="hr-popover fixed z-50 w-[348px] max-w-[92vw] overflow-hidden"
-      style={{
-        left: `${pos.left}px`,
-        top: `${pos.top}px`,
+      ref={panel}
+      role="dialog"
+      aria-label={tr("Catatan Kaki")}
+      tabIndex={-1}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Escape") {
+          e.preventDefault();
+          onClose();
+        }
       }}
+      onClick={(e) => e.stopPropagation()}
+      className="hr-popover fixed z-50 flex w-[348px] max-w-[calc(100vw-20px)] max-h-[calc(100dvh-20px)] flex-col overflow-hidden"
     >
       <div
         className="flex items-center justify-between border-b px-3.5 py-2.5 text-xs"
         style={{ borderColor: "var(--hr-border-subtle)" }}
       >
-        <span className="font-semibold" style={{ color: "var(--hr-text)" }}>
+        <span
+          className="min-w-0 truncate font-semibold"
+          style={{ color: "var(--hr-text)" }}
+        >
           {tr("Catatan Kaki")} {footnote.label}
         </span>
-        <div className="flex items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
-            onClick={() =>
-              void navigator.clipboard.writeText(footnote.plainText)
-            }
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(footnote.plainText);
+                setCopy(tr("Catatan kaki disalin."));
+              } catch {
+                setCopy(tr("Pilih teks untuk menyalin secara manual."));
+              }
+            }}
             title={tr("Salin catatan kaki")}
             className="hr-icon-btn"
             style={{ width: 28, height: 28 }}
@@ -78,6 +116,7 @@ export function FootnotePopover({
           </button>
           <button
             type="button"
+            aria-label={tr("Tutup")}
             onClick={onClose}
             className="hr-icon-btn"
             style={{ width: 28, height: 28 }}
@@ -87,8 +126,13 @@ export function FootnotePopover({
         </div>
       </div>
 
+      {copy && (
+        <p role="status" className="px-4 py-1 text-xs">
+          {copy}
+        </p>
+      )}
       <div
-        className="hr-reader-prose max-h-56 overflow-y-auto px-4 py-3 text-[13px] leading-relaxed"
+        className="hr-reader-prose min-h-0 max-h-56 overflow-y-auto overscroll-contain [overflow-wrap:anywhere] px-4 py-3 text-[13px] leading-relaxed"
         dangerouslySetInnerHTML={{ __html: footnote.html }}
       />
     </div>

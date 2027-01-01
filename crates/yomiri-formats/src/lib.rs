@@ -13,6 +13,7 @@ pub mod markdown_render;
 pub mod media_util;
 pub mod sanitize;
 pub mod search;
+pub mod study;
 
 use serde::{Deserialize, Serialize};
 use yomiri_models::{BookFormat, BookMetadata, LayoutMode, SectionInfo, TocNode, YomiriResult};

@@ -114,6 +114,13 @@ pub async fn check_github_updates(current: &str, pre: bool) -> Result<UpdateChec
     })
 }
 impl Asset {
+    fn check_budget(&self, budget: Option<u64>) -> Result<(), String> {
+        if budget.is_some_and(|max| self.size > max) {
+            return Err("Ruang tidak cukup untuk pembaruan.".into());
+        }
+        Ok(())
+    }
+
     fn expected_digest(&self) -> Result<&str, String> {
         self.digest
             .as_deref()
@@ -215,9 +222,7 @@ pub async fn download(
         .find(|a| a.name == name)
         .ok_or("Installer tidak tersedia.")?;
     asset.expected_digest()?;
-    if budget.is_some_and(|max| asset.size > max) {
-        return Err("Ruang tidak cukup untuk pembaruan.".into());
-    }
+    asset.check_budget(budget)?;
     let mut res = request(
         &client()?,
         format!("https://github.com/{REPO}/releases/download/v{v}/{name}"),
@@ -263,6 +268,8 @@ mod tests {
             digest: Some(format!("sha256:{}", hex::encode(Sha256::digest(b"abc")))),
             state: "uploaded".into(),
         };
+        assert!(a.check_budget(Some(2)).is_err());
+        assert!(a.check_budget(Some(3)).is_ok());
         assert!(a.verify(3, Sha256::new().chain_update(b"abc")).is_ok());
         assert!(a.verify(3, Sha256::new().chain_update(b"abd")).is_err());
         assert!(a.verify(2, Sha256::new().chain_update(b"ab")).is_err());

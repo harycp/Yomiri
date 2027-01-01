@@ -243,8 +243,12 @@ export function captureTextAnchor(
   const exact = fullText.slice(startOffset, endOffset);
   if (!exact.trim()) return null;
 
-  const prefix = fullText.slice(Math.max(0, startOffset - 32), startOffset);
-  const suffix = fullText.slice(endOffset, Math.min(fullText.length, endOffset + 32));
+  // Do not cut a surrogate pair at the edge of the saved context. Rust
+  // expects valid Unicode even though the selector uses UTF-16 positions.
+  const prefix = fullText.slice(Math.max(0, startOffset - 32), startOffset)
+    .replace(/^[\udc00-\udfff]/u, "");
+  const suffix = fullText.slice(endOffset, endOffset + 32)
+    .replace(/[\ud800-\udbff]$/u, "");
 
   const spineStep = (spineIndex + 1) * 2;
   const startCfi = buildInnerCfiSteps(range.startContainer, range.startOffset, proseRoot);
@@ -266,6 +270,7 @@ function resolveAnchorWithSelfHealing(
   anchor: TextAnchor,
   runs: TextRun[],
   fullText: string,
+  requireUniqueContext = false,
 ): { range: Range; healed: boolean; nextAnchor: TextAnchor } | null {
   const { start, end } = anchor.text_position;
   const { exact, prefix, suffix } = anchor.text_quote;
@@ -295,7 +300,8 @@ function resolveAnchorWithSelfHealing(
 
   if (candidates.length > 0) {
     let bestIdx = candidates[0];
-    let bestScore = -1;
+    let bestScore = -Infinity;
+    let ties=0;
 
     for (const idx of candidates) {
       let score = 0;
@@ -308,14 +314,17 @@ function resolveAnchorWithSelfHealing(
 
       // Prefer candidate closest to original offset
       const distPenalty = Math.min(40, Math.abs(idx - start) / 250);
-      score -= distPenalty;
+      if(!requireUniqueContext)score -= distPenalty;
 
+      if(score===bestScore)ties++;
       if (score > bestScore) {
+        ties=1;
         bestScore = score;
         bestIdx = idx;
       }
     }
 
+    if(requireUniqueContext&&ties>1)return null;
     const range = buildRangeFromOffsets(runs, bestIdx, bestIdx + exact.length);
     if (range) {
       return {
@@ -328,6 +337,9 @@ function resolveAnchorWithSelfHealing(
       };
     }
   }
+
+  // An example must not silently point at a different sentence with the same opening.
+  if(requireUniqueContext)return null;
 
   // 3. Self-healing path B: whitespace-collapsed fuzzy substring fallback
   const compactNeedle = exact.replace(/\s+/g, " ").trim();
@@ -572,4 +584,10 @@ export function computeNoteBadgePins(
     });
   }
   return pins;
+}
+
+export function locateExample(root:HTMLElement,anchor:TextAnchor){
+  if (!anchor.text_quote?.exact?.trim() || !anchor.text_position) return null;
+  const { runs, fullText } = collectCanonicalTextRuns(root);
+  return resolveAnchorWithSelfHealing(anchor, runs, fullText, true)?.range ?? null;
 }

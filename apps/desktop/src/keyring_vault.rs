@@ -64,9 +64,14 @@ mod mobile_store {
     }
 
     pub fn get(account: &str) -> Option<String> {
-        let _guard = lock().lock().ok()?;
-        let p = path()?;
-        read_map(p).ok()?.remove(account).filter(|s| !s.is_empty())
+        try_get(account).ok().flatten()
+    }
+
+    pub fn try_get(account: &str) -> YomiriResult<Option<String>> {
+        let unavailable = || YomiriError::Unauthorized("Penyimpanan kredensial belum siap.".into());
+        let _guard = lock().lock().map_err(|_| unavailable())?;
+        let p = path().ok_or_else(unavailable)?;
+        Ok(read_map(p)?.remove(account).filter(|s| !s.is_empty()))
     }
 
     pub fn set(account: &str, value: Option<&str>) -> YomiriResult<()> {
@@ -191,14 +196,21 @@ pub fn save_app_lock_hash(hash: Option<&str>) -> YomiriResult<()> {
     set_optional(KEY_APP_LOCK_HASH, hash)
 }
 
-#[must_use]
-pub fn load_app_lock_hash() -> Option<String> {
-    get_optional(KEY_APP_LOCK_HASH)
-}
-
-#[must_use]
-pub fn has_app_lock_hash() -> bool {
-    get_optional(KEY_APP_LOCK_HASH).is_some()
+pub fn load_app_lock_hash() -> YomiriResult<Option<String>> {
+    #[cfg(target_os = "android")]
+    {
+        mobile_store::try_get(KEY_APP_LOCK_HASH)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        match entry_for(KEY_APP_LOCK_HASH)?.get_password() {
+            Ok(value) => Ok(Some(value)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(_) => Err(YomiriError::Unauthorized(
+                "Kunci aplikasi tidak dapat dibaca.".into(),
+            )),
+        }
+    }
 }
 
 pub fn save_kosync_auth_key(auth_key: Option<&str>) -> YomiriResult<()> {

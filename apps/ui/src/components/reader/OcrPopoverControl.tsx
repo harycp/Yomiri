@@ -1,4 +1,10 @@
-import { countLabel, tr } from "../../lib/i18n";
+import { LanguagePacks, OcrReview, RegionReader } from "./OcrReview";
+import {
+  type ScanOptions,
+  pageRange,
+  runScanBatch,
+} from "../../lib/ocrPreparation";
+import { tr } from "../../lib/i18n";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Check,
@@ -16,6 +22,7 @@ import {
   getOcrCapabilities,
   getPdfOcrCapabilities,
   listOcrBookPages,
+  ocrTextBytes,
 } from "../../lib/tauri";
 
 interface OcrPopoverControlProps {
@@ -33,7 +40,10 @@ interface OcrPopoverControlProps {
     pageIndex: number,
     engine: string | null,
     lang: string | null,
+    options?: ScanOptions,
   ) => Promise<OcrPageResult>;
+  onCorrected: (page: OcrPageResult) => void;
+  preview?: () => Promise<Uint8Array>;
   onCacheCleared?: () => void;
   onStatus?: (msg: string) => void;
 }
@@ -50,6 +60,8 @@ export function OcrPopoverControl({
   onToggleBoxes,
   onRecognizePage,
   onCacheCleared,
+  onCorrected,
+  preview,
   onStatus,
 }: OcrPopoverControlProps) {
   const [placement, setPlacement] = useState({ top: 0, right: 0 });
@@ -67,13 +79,80 @@ export function OcrPopoverControl({
   const [copied, setCopied] = useState(false);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const cancelBatchRef = useRef(false);
+  const task = useRef<AbortController | null>(null);
+  const [confirmPage, setConfirmPage] = useState<string | null>(null);
+  const revision = currentPageOcr?.updatedAt;
+  const revisionKey = revision ? currentPage + ":" + revision : null;
+  useEffect(() => setConfirmPage(null), [revisionKey, open, currentPage]);
+  const running = useRef(false);
+  const [paused, setPaused] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const pause = useRef<{ wait: Promise<void>; resume: () => void } | null>(
+    null,
+  );
+  function togglePause() {
+    if (task.current?.signal.aborted) return;
+    if (pause.current) {
+      pause.current.resume();
+      pause.current = null;
+      setPaused(false);
+    } else {
+      let resume!: () => void;
+      const wait = new Promise<void>((resolve) => {
+        resume = resolve;
+      });
+      pause.current = { wait, resume };
+      setPaused(true);
+    }
+  }
+  function cancelBatch() {
+    task.current?.abort();
+    pause.current?.resume();
+    pause.current = null;
+  }
+  const [first, setFirst] = useState(1);
+  const [last, setLast] = useState(totalPages);
+  const [size, setSize] = useState(0);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [clean, setClean] = useState(true);
+  const [rotation, setRotation] = useState<ScanOptions["rotation"]>("auto");
+  const bundled = pdf && selectedEngine === "local-pdf";
+  const options = { clean, rotation };
+
+  useEffect(() => {
+    setFirst(1);
+    setLast(totalPages);
+    return cancelBatch;
+  }, [bookId, totalPages]);
+  useEffect(() => {
+    if (!open || running.current) return;
+    let alive = true;
+    void ocrTextBytes(bookId)
+      .then((value) => {
+        if (alive) setSize(value);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [
+    bookId,
+    open,
+    indexedPages,
+    batchProgress,
+    scanningSingle,
+    currentPageOcr,
+  ]);
 
   useEffect(() => {
     let active = true;
-    void listOcrBookPages(bookId).then((pages) => {
-      if (active) setIndexedPages(pages);
-    });
+    void listOcrBookPages(bookId)
+      .then((pages) => {
+        if (active && !running.current) setIndexedPages(pages);
+      })
+      .catch(() => {
+        if (active) setErrorMsg(tr("Hasil tersimpan belum dapat diperiksa."));
+      });
     return () => {
       active = false;
     };
@@ -87,10 +166,14 @@ export function OcrPopoverControl({
         if (!active) return;
         setCaps(c);
         if (c.defaultEngine) setSelectedEngine(c.defaultEngine);
-        if (c.defaultLang) setSelectedLang(c.defaultLang);
+        if (c.defaultLang && c.defaultEngine !== "local-pdf")
+          setSelectedLang(c.defaultLang);
       })
-      .catch((err) => {
-        if (active) setErrorMsg(String(err));
+      .catch(() => {
+        if (active) {
+          setCaps({ engines: [], defaultLang: "auto", defaultEngine: null });
+          setErrorMsg(tr("Teks pada halaman ini belum dapat dikenali."));
+        }
       });
     return () => {
       active = false;
@@ -98,7 +181,10 @@ export function OcrPopoverControl({
   }, [open, caps, pdf]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setConfirmClear(false);
+      return;
+    }
     const onDown = (e: MouseEvent) => {
       if (
         containerRef.current &&
@@ -118,24 +204,54 @@ export function OcrPopoverControl({
     };
   }, [open]);
 
+  useEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const rect = containerRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      setPlacement({
+        top: Math.min(rect.bottom + 6, window.innerHeight * 0.4),
+        right: Math.max(
+          10,
+          Math.min(window.innerWidth - 340, window.innerWidth - rect.right),
+        ),
+      });
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [open]);
   const activeEngineInfo = caps?.engines.find((e) => e.id === selectedEngine);
   const availableEngines = caps?.engines.filter((e) => e.available) ?? [];
   const hasEngine = availableEngines.length > 0;
 
   const handleScanCurrent = useCallback(async () => {
     setErrorMsg(null);
+    setConfirmClear(false);
+    if (running.current) return;
+    if (revisionKey && confirmPage !== revisionKey) {
+      setConfirmPage(revisionKey);
+      return;
+    }
+    setConfirmPage(null);
+    const controller = new AbortController();
+    task.current = controller;
+    running.current = true;
     setScanningSingle(true);
     try {
       const res = await onRecognizePage(
         currentPage,
         selectedEngine || null,
         selectedLang === "auto" ? null : selectedLang,
+        { ...options, expected: revision, signal: controller.signal },
       );
-      setIndexedPages((prev) =>
-        prev.includes(currentPage)
-          ? prev
-          : [...prev, currentPage].sort((a, b) => a - b),
-      );
+      if (controller.signal.aborted) return;
+      if (res.plainText.trim())
+        setIndexedPages((prev) =>
+          prev.includes(currentPage)
+            ? prev
+            : [...prev, currentPage].sort((a, b) => a - b),
+        );
       onToggleTextLayer(true);
       onStatus?.(
         res.plainText.trim()
@@ -149,9 +265,12 @@ export function OcrPopoverControl({
               currentPage + 1,
             ),
       );
-    } catch (err) {
-      setErrorMsg(String(err));
+    } catch {
+      if (!controller.signal.aborted)
+        setErrorMsg(tr("Teks pada halaman ini belum dapat dikenali."));
     } finally {
+      task.current = null;
+      running.current = false;
       setScanningSingle(false);
     }
   }, [
@@ -161,70 +280,92 @@ export function OcrPopoverControl({
     onToggleTextLayer,
     selectedEngine,
     selectedLang,
+    options,
+    revision,
+    revisionKey,
+    confirmPage,
   ]);
 
-  const handleScanAll = useCallback(async () => {
-    if (totalPages <= 0) return;
+  async function handleScanAll() {
+    if (running.current) return;
     setErrorMsg(null);
-    cancelBatchRef.current = false;
-    const existingSet = new Set(indexedPages);
-    const pending: number[] = [];
-    for (let i = 0; i < totalPages; i++) {
-      if (!existingSet.has(i)) pending.push(i);
-    }
-    const queue =
-      pending.length > 0
-        ? pending
-        : Array.from({ length: totalPages }, (_, i) => i);
-    setBatchProgress({ done: 0, total: queue.length });
-
-    let completed = 0;
-    for (const pageIdx of queue) {
-      if (cancelBatchRef.current) break;
-      try {
-        await onRecognizePage(
-          pageIdx,
-          selectedEngine || null,
-          selectedLang === "auto" ? null : selectedLang,
-        );
-        completed += 1;
-        setIndexedPages((prev) =>
-          prev.includes(pageIdx)
-            ? prev
-            : [...prev, pageIdx].sort((a, b) => a - b),
-        );
-        setBatchProgress({ done: completed, total: queue.length });
-      } catch {
-        setErrorMsg(tr("Halaman {0} belum dapat dibaca.", pageIdx + 1));
-        break;
+    setConfirmClear(false);
+    running.current = true;
+    setConfirmPage(null);
+    const controller = new AbortController();
+    task.current = controller;
+    setStopping(false);
+    setBatchProgress({ done: 0, total: 0 });
+    try {
+      const saved = await listOcrBookPages(bookId);
+      if (controller.signal.aborted) return;
+      setIndexedPages(saved);
+      const pages = pageRange(first, last, totalPages, saved);
+      if (!pages) {
+        setErrorMsg(tr("Periksa rentang halaman."));
+        return;
       }
-    }
-
-    setBatchProgress(null);
-    if (completed > 0) {
-      onToggleTextLayer(true);
-      onStatus?.(
-        cancelBatchRef.current
-          ? tr("Pembacaan dihentikan ({0} halaman tersimpan).", completed)
-          : tr(
-              "Semua halaman selesai dibaca dan siap dicari ({0} halaman).",
-              completed,
-            ),
+      if (!pages.length) {
+        setErrorMsg(tr("Rentang ini sudah tersimpan."));
+        return;
+      }
+      setBatchProgress({ done: 0, total: pages.length });
+      const { completed, empty, failed, stopped } = await runScanBatch(
+        pages,
+        controller.signal,
+        () => pause.current?.wait,
+        (page) =>
+          onRecognizePage(
+            page,
+            selectedEngine || null,
+            selectedLang === "auto" ? null : selectedLang,
+            { ...options, signal: controller.signal },
+          ),
+        (done) => setBatchProgress({ done, total: pages.length }),
       );
+      setIndexedPages((prev) =>
+        Array.from(new Set([...prev, ...completed])).sort((a, b) => a - b),
+      );
+      if (completed.length) onToggleTextLayer(true);
+      const messages = [];
+      if (stopped)
+        messages.push(
+          tr("Pembacaan dihentikan setelah tiga kesalahan berturut-turut."),
+        );
+      if (failed.length)
+        messages.push(
+          tr("Belum terbaca · {0}", failed.slice(0, 15).join(", ")),
+        );
+      if (empty.length)
+        messages.push(
+          tr(
+            "Tanpa teks · {0}",
+            empty.slice(0, 15).join(", ") + (empty.length > 15 ? "…" : ""),
+          ),
+        );
+      if (messages.length) setErrorMsg(messages.join(" "));
+      onStatus?.(
+        tr("{0} dari {1} halaman tersimpan.", completed.length, pages.length),
+      );
+    } catch {
+      setErrorMsg(tr("Hasil tersimpan belum dapat diperiksa."));
+    } finally {
+      cancelBatch();
+      task.current = null;
+      setPaused(false);
+      running.current = false;
+      setBatchProgress(null);
     }
-  }, [
-    indexedPages,
-    onRecognizePage,
-    onStatus,
-    onToggleTextLayer,
-    selectedEngine,
-    selectedLang,
-    totalPages,
-  ]);
+  }
 
-  const handleCopyText = useCallback(() => {
+  const handleCopyText = useCallback(async () => {
     if (!currentPageOcr?.plainText.trim()) return;
-    void navigator.clipboard.writeText(currentPageOcr.plainText);
+    try {
+      await navigator.clipboard.writeText(currentPageOcr.plainText);
+    } catch {
+      setErrorMsg(tr("Teks belum dapat disalin."));
+      return;
+    }
     setCopied(true);
     onStatus?.(tr("Teks halaman berhasil disalin."));
     setTimeout(() => setCopied(false), 1800);
@@ -232,6 +373,15 @@ export function OcrPopoverControl({
 
   const handleClearCache = useCallback(async () => {
     setErrorMsg(null);
+    if (running.current) return;
+    if (!confirmClear) {
+      setConfirmClear(true);
+      return;
+    }
+    running.current = true;
+    setConfirmPage(null);
+    setConfirmClear(false);
+    setScanningSingle(true);
     try {
       const removed = await clearBookOcrCache(bookId);
       setIndexedPages([]);
@@ -241,8 +391,11 @@ export function OcrPopoverControl({
       );
     } catch {
       setErrorMsg(tr("Gagal membersihkan hasil pembacaan teks."));
+    } finally {
+      running.current = false;
+      setScanningSingle(false);
     }
-  }, [bookId, onCacheCleared, onStatus]);
+  }, [bookId, onCacheCleared, onStatus, confirmClear]);
 
   const isBusy = scanningSingle || batchProgress !== null;
 
@@ -250,17 +403,8 @@ export function OcrPopoverControl({
     <div ref={containerRef} className="relative">
       <button
         type="button"
-        onClick={(event) => {
-          const rect = event.currentTarget.getBoundingClientRect();
-          setPlacement({
-            top: Math.min(rect.bottom + 6, window.innerHeight * 0.4),
-            right: Math.max(
-              10,
-              Math.min(window.innerWidth - 340, window.innerWidth - rect.right),
-            ),
-          });
-          setOpen((v) => !v);
-        }}
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
         className="hr-btn-ghost"
         data-active={open || Boolean(currentPageOcr)}
         title={tr(
@@ -351,7 +495,11 @@ export function OcrPopoverControl({
                         const nextId = e.target.value;
                         setSelectedEngine(nextId);
                         const eng = caps.engines.find((x) => x.id === nextId);
-                        setSelectedLang(eng?.languages[0]?.code ?? "auto");
+                        setSelectedLang(
+                          nextId === "local-pdf"
+                            ? "auto"
+                            : (eng?.languages[0]?.code ?? "auto"),
+                        );
                       }}
                       disabled={isBusy}
                       className="hr-select h-8 w-full px-2.5 text-[12px]"
@@ -379,7 +527,9 @@ export function OcrPopoverControl({
                     className="hr-select h-8 w-full px-2.5 text-[12px]"
                   >
                     <option value="auto">
-                      {tr("Otomatis (sesuai perangkat)")}
+                      {bundled
+                        ? "Bahasa Indonesia + English"
+                        : tr("Otomatis (sesuai perangkat)")}
                     </option>
                     {(activeEngineInfo?.languages ?? []).map((lang) => (
                       <option key={lang.code} value={lang.code}>
@@ -390,6 +540,69 @@ export function OcrPopoverControl({
                 </label>
               </div>
 
+              {bundled && !isBusy && (
+                <>
+                  <label className="flex gap-2">
+                    <input
+                      type="checkbox"
+                      checked={clean}
+                      onChange={(e) => setClean(e.target.checked)}
+                    />
+                    {tr("Bersihkan bayangan dan bintik")}
+                  </label>
+                  <label className="block">
+                    {tr("Orientasi teks")}
+                    <select
+                      className="hr-select w-full"
+                      value={rotation}
+                      onChange={(e) =>
+                        setRotation(e.target.value as ScanOptions["rotation"])
+                      }
+                    >
+                      <option value="auto">{tr("Luruskan otomatis")}</option>
+                      {["0", "90", "180", "270"].map((v) => (
+                        <option key={v} value={v}>
+                          {v}°
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {preview && !isBusy && (
+                    <RegionReader
+                      key={[
+                        bookId,
+                        currentPage,
+                        selectedLang,
+                        clean,
+                        rotation,
+                      ].join(":")}
+                      options={options}
+                      preview={preview}
+                      language={
+                        selectedLang === "auto" ? "ind+eng" : selectedLang
+                      }
+                    />
+                  )}
+                  {!isBusy && (
+                    <LanguagePacks
+                      codes={
+                        activeEngineInfo?.languages.map((l) => l.code) ?? []
+                      }
+                      refresh={async () => {
+                        setCaps(await getPdfOcrCapabilities());
+                        setSelectedLang("auto");
+                      }}
+                    />
+                  )}
+                </>
+              )}
+              {currentPageOcr && !isBusy && (
+                <OcrReview
+                  key={currentPageOcr.updatedAt + currentPage}
+                  page={currentPageOcr}
+                  save={onCorrected}
+                />
+              )}
               {/* Layer toggles */}
               <div className="hr-card-inset space-y-2.5 p-3">
                 <div className="flex items-center justify-between gap-3 text-[12px]">
@@ -431,15 +644,25 @@ export function OcrPopoverControl({
                       {batchProgress.total}…
                     </span>
                     <button
+                      className="hr-pill-btn"
                       type="button"
+                      disabled={stopping}
+                      onClick={togglePause}
+                    >
+                      {paused ? tr("Lanjutkan") : tr("Jeda")}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={stopping}
                       onClick={() => {
-                        cancelBatchRef.current = true;
+                        setStopping(true);
+                        cancelBatch();
                       }}
                       className="hr-btn-ghost h-6 px-2 text-[11px]"
                       data-danger="true"
                     >
                       <Square className="h-2.5 w-2.5 fill-current" />
-                      <span>{tr("Batal")}</span>
+                      <span>{stopping ? tr("Membatalkan…") : tr("Batal")}</span>
                     </button>
                   </div>
                   <div
@@ -466,6 +689,13 @@ export function OcrPopoverControl({
                 </div>
               )}
 
+              {confirmPage && confirmPage === revisionKey && (
+                <p role="status">
+                  {tr(
+                    "Baca ulang akan mengganti teks dan koreksi halaman ini.",
+                  )}
+                </p>
+              )}
               {/* Primary actions */}
               <div className="flex flex-col gap-2">
                 <button
@@ -480,24 +710,65 @@ export function OcrPopoverControl({
                     <ScanText className="h-3.5 w-3.5" />
                   )}
                   <span>
-                    {currentPageOcr
-                      ? tr("Baca Ulang Halaman {0}", currentPage + 1)
-                      : tr("Baca Halaman {0}", currentPage + 1)}
+                    {confirmPage && confirmPage === revisionKey
+                      ? tr("Ganti hasil halaman {0}", currentPage + 1)
+                      : currentPageOcr
+                        ? tr("Baca Ulang Halaman {0}", currentPage + 1)
+                        : tr("Baca Halaman {0}", currentPage + 1)}
                   </span>
                 </button>
 
-                <button
-                  type="button"
-                  disabled={isBusy || totalPages <= 1}
-                  onClick={() => void handleScanAll()}
-                  className="hr-pill-btn w-full justify-center disabled:opacity-45"
-                >
-                  <span>
-                    {tr("Baca Semua ({0})", countLabel("halaman", totalPages))}
-                  </span>
-                </button>
+                {scanningSingle && bundled && task.current && (
+                  <button
+                    type="button"
+                    className="hr-pill-btn"
+                    onClick={cancelBatch}
+                  >
+                    {tr("Batal")}
+                  </button>
+                )}
+                {totalPages > 1 && (
+                  <>
+                    <div className="flex gap-2">
+                      <label className="min-w-0">
+                        {tr("Dari halaman")}
+                        <input
+                          type="number"
+                          min={1}
+                          max={totalPages}
+                          className="hr-input w-full"
+                          value={first || ""}
+                          disabled={isBusy}
+                          onChange={(e) => setFirst(Number(e.target.value))}
+                        />
+                      </label>
+                      <label className="min-w-0">
+                        {tr("Sampai halaman")}
+                        <input
+                          type="number"
+                          min={first}
+                          max={totalPages}
+                          className="hr-input w-full"
+                          disabled={isBusy}
+                          value={last || ""}
+                          onChange={(e) => setLast(Number(e.target.value))}
+                        />
+                      </label>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isBusy || totalPages <= 1}
+                      onClick={() => void handleScanAll()}
+                      className="hr-pill-btn w-full justify-center disabled:opacity-45"
+                    >
+                      <span>{tr("Baca yang belum tersimpan")}</span>
+                    </button>
+                  </>
+                )}
               </div>
-
+              {indexedPages.length > 0 && (
+                <p>{tr("Teks dan posisi · {0} KiB", Math.ceil(size / 1024))}</p>
+              )}
               {/* Footer utility actions */}
               <div
                 className="flex items-center justify-between border-t pt-2.5"
@@ -525,7 +796,9 @@ export function OcrPopoverControl({
                   data-danger={indexedPages.length > 0 ? "true" : undefined}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  <span>{tr("Hapus hasil")}</span>
+                  <span>
+                    {confirmClear ? tr("Konfirmasi hapus") : tr("Hapus hasil")}
+                  </span>
                 </button>
               </div>
             </div>

@@ -319,9 +319,13 @@ pub async fn stage_update(
 
 #[tauri::command]
 pub async fn discard_update(manager: State<'_, UpdateManager>) -> Result<(), String> {
+    cancel_staging(&manager).await;
+    Ok(())
+}
+
+async fn cancel_staging(manager: &UpdateManager) {
     manager.cancel.send_modify(|n| *n = n.wrapping_add(1));
     manager.staged.lock().await.take();
-    Ok(())
 }
 
 #[tauri::command]
@@ -401,6 +405,26 @@ mod tests {
         assert_eq!(read_package(&mut tmp, &digest).unwrap(), b"original");
         tmp.write_all(b"changed").unwrap();
         assert!(read_package(&mut tmp, &digest).is_err());
+    }
+
+    #[test]
+    fn cancelling_a_transfer_releases_the_slot_and_does_not_cancel_the_next_one() {
+        tauri::async_runtime::block_on(async {
+            let manager = UpdateManager::default();
+            let mut signal = manager.cancel.subscribe();
+            let transfer = manager.staged.lock().await;
+            let observe = async {
+                signal.changed().await.unwrap();
+                drop(transfer);
+            };
+            tokio::time::timeout(Duration::from_secs(5), async {
+                tokio::join!(cancel_staging(&manager), observe);
+            })
+            .await
+            .unwrap();
+            assert!(manager.staged.try_lock().unwrap().is_none());
+            assert!(!manager.cancel.subscribe().has_changed().unwrap());
+        });
     }
 
     #[test]

@@ -655,12 +655,30 @@ pub async fn export_vocab_to_anki_entry(
 // App Lock (Argon2id in OS Keyring) & GitHub Releases Update Checker
 // ============================================================================
 
-pub fn get_app_lock_status_entry(storage: &StorageEngine) -> YomiriResult<AppLockStatus> {
-    let config = storage.get_app_lock_config()?;
+fn required_lock_hash(value: YomiriResult<Option<String>>) -> YomiriResult<String> {
+    value?
+        .filter(|hash| app_lock::valid_lock_hash(hash))
+        .ok_or_else(|| YomiriError::Unauthorized("Kunci aplikasi tidak tersedia.".into()))
+}
+
+fn lock_status(
+    config: AppLockConfig,
+    load: impl FnOnce() -> YomiriResult<Option<String>>,
+) -> YomiriResult<AppLockStatus> {
+    if config.enabled {
+        required_lock_hash(load())?;
+    }
     Ok(AppLockStatus {
+        has_secret: config.enabled,
         config,
-        has_secret: keyring_vault::has_app_lock_hash(),
     })
+}
+
+pub fn get_app_lock_status_entry(storage: &StorageEngine) -> YomiriResult<AppLockStatus> {
+    lock_status(
+        storage.get_app_lock_config()?,
+        keyring_vault::load_app_lock_hash,
+    )
 }
 
 pub fn configure_app_lock_entry(
@@ -672,12 +690,14 @@ pub fn configure_app_lock_entry(
     idle_timeout_minutes: u32,
 ) -> YomiriResult<AppLockStatus> {
     let existing_cfg = storage.get_app_lock_config()?;
-    let existing_hash = keyring_vault::load_app_lock_hash();
+    let existing_hash = if existing_cfg.enabled {
+        Some(required_lock_hash(keyring_vault::load_app_lock_hash())?)
+    } else {
+        None
+    };
 
     // Require verifying current PIN/password before changing an active lock
-    if existing_cfg.enabled
-        && let Some(ref stored) = existing_hash
-    {
+    if let Some(ref stored) = existing_hash {
         let provided = current_secret.as_deref().unwrap_or("");
         if !app_lock::verify_app_lock_secret(provided, stored) {
             return Err(YomiriError::Unauthorized(
@@ -701,37 +721,40 @@ pub fn configure_app_lock_entry(
         lock_on_startup,
         idle_timeout_minutes,
     };
-    storage.save_app_lock_config(&next)?;
+    if let Err(error) = storage.save_app_lock_config(&next) {
+        keyring_vault::save_app_lock_hash(existing_hash.as_deref())?;
+        return Err(error);
+    }
     Ok(AppLockStatus {
         config: next,
         has_secret: true,
     })
 }
 
-pub fn verify_app_lock_entry(secret: &str) -> bool {
-    match keyring_vault::load_app_lock_hash() {
-        Some(hash) => app_lock::verify_app_lock_secret(secret, &hash),
-        None => true,
-    }
+pub fn verify_app_lock_entry(secret: &str) -> YomiriResult<bool> {
+    let hash = required_lock_hash(keyring_vault::load_app_lock_hash())?;
+    Ok(app_lock::verify_app_lock_secret(secret, &hash))
 }
 
 pub fn disable_app_lock_entry(
     storage: &StorageEngine,
     current_secret: &str,
 ) -> YomiriResult<AppLockStatus> {
-    if let Some(hash) = keyring_vault::load_app_lock_hash()
-        && !app_lock::verify_app_lock_secret(current_secret, &hash)
-    {
+    let hash = required_lock_hash(keyring_vault::load_app_lock_hash())?;
+    if !app_lock::verify_app_lock_secret(current_secret, &hash) {
         return Err(YomiriError::Unauthorized(
             "Kode kunci yang dimasukkan salah.".to_string(),
         ));
     }
-    keyring_vault::save_app_lock_hash(None)?;
     let cfg = AppLockConfig {
         enabled: false,
         ..storage.get_app_lock_config()?
     };
-    storage.save_app_lock_config(&cfg)?;
+    keyring_vault::save_app_lock_hash(None)?;
+    if let Err(error) = storage.save_app_lock_config(&cfg) {
+        keyring_vault::save_app_lock_hash(Some(&hash))?;
+        return Err(error);
+    }
     Ok(AppLockStatus {
         config: cfg,
         has_secret: false,
@@ -748,4 +771,42 @@ pub async fn check_updates_entry(
     updater::check_github_updates(env!("CARGO_PKG_VERSION"), include_pre)
         .await
         .map_err(YomiriError::ServiceError)
+}
+
+#[cfg(test)]
+mod lock_status_tests {
+    use super::*;
+
+    #[test]
+    fn incomplete_configuration_does_not_mean_disabled() {
+        assert!(serde_json::from_str::<AppLockConfig>("{}").is_err());
+    }
+
+    #[test]
+    fn disabled_does_not_require_the_platform_store() {
+        let status = lock_status(AppLockConfig::default(), || {
+            panic!("unexpected credential read")
+        })
+        .unwrap();
+        assert!(!status.config.enabled && !status.has_secret);
+    }
+
+    #[test]
+    fn enabled_requires_a_readable_hash_even_for_manual_locking() {
+        let config = || AppLockConfig {
+            enabled: true,
+            lock_on_startup: false,
+            ..Default::default()
+        };
+        assert!(lock_status(config(), || Ok(None)).is_err());
+        assert!(lock_status(config(), || Ok(Some("invalid".into()))).is_err());
+        assert!(
+            lock_status(config(), || Err(YomiriError::Unauthorized(
+                "offline".into()
+            )))
+            .is_err()
+        );
+        let hash = app_lock::hash_app_lock_secret(AppLockMode::Pin, "1234").unwrap();
+        assert!(lock_status(config(), || Ok(Some(hash))).unwrap().has_secret);
+    }
 }

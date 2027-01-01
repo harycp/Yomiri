@@ -8,8 +8,11 @@ mod journey;
 pub mod migrations;
 pub mod notes_repo;
 pub mod obsidian;
+pub mod ocr_languages;
 pub mod ocr_repo;
 pub mod package_hdz;
+pub mod reader_index;
+pub mod reader_state;
 mod reading_activity;
 pub mod reading_memory;
 pub mod snapshot;
@@ -46,10 +49,12 @@ impl StorageEngine {
         let conn = Connection::open(vault.database_path())
             .map_err(|e| YomiriError::StorageError(e.to_string()))?;
         migrations::run_migrations(&conn)?;
-        Ok(Self {
+        let storage = Self {
             conn: Mutex::new(conn),
             vault,
-        })
+        };
+        drop(storage.recovery_guard()?);
+        Ok(storage)
     }
 
     #[must_use]
@@ -313,6 +318,7 @@ impl StorageEngine {
             params![book_id],
         )
         .map_err(|e| YomiriError::StorageError(e.to_string()))?;
+        conn.execute("DELETE FROM kv_settings WHERE key='reader:'||?1 OR key IN (SELECT 'examples:'||id FROM vocab_words WHERE book_id=?1)",[book_id]).map_err(|e| YomiriError::StorageError(e.to_string()))?;
         conn.execute("DELETE FROM books WHERE id = ?1", params![book_id])
             .map_err(|e| YomiriError::StorageError(e.to_string()))?;
         drop(conn);

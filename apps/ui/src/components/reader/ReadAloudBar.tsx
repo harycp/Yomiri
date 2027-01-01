@@ -1,3 +1,4 @@
+import type { SpeechOptions } from "../../lib/readAloudEngine";
 import { tr, type Message } from "../../lib/i18n";
 import { useState } from "react";
 import {
@@ -22,6 +23,11 @@ import {
 import { openOsSpeechSettings } from "../../lib/tauri";
 
 interface ReadAloudBarProps {
+  preferences: SpeechOptions;
+  updatePreferences: (patch: SpeechOptions) => void;
+  minutes: number;
+  onBookmark: () => void;
+  onSkip: (seconds: number) => void;
   playing: boolean;
   currentIndex: number;
   totalSegments: number;
@@ -61,6 +67,11 @@ function formatCountdown(sec: number): string {
 
 export function ReadAloudBar({
   playing,
+  preferences,
+  updatePreferences,
+  minutes,
+  onBookmark,
+  onSkip,
   currentIndex,
   totalSegments,
   activeText,
@@ -79,6 +90,11 @@ export function ReadAloudBar({
   onChangeSleepMode,
   onStatus,
 }: ReadAloudBarProps) {
+  const [rules, setRules] = useState(
+    typeof preferences.pronunciation === "string"
+      ? preferences.pronunciation
+      : "",
+  );
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -88,9 +104,7 @@ export function ReadAloudBar({
     : null;
   const activeVoiceBadge = selectedVoice
     ? selectedVoice.name
-    : indonesianAvailable
-      ? tr("Otomatis (Indonesia)")
-      : (voices[0]?.name ?? tr("Pilih suara"));
+    : tr("Otomatis (sesuai bahasa buku)");
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -118,12 +132,16 @@ export function ReadAloudBar({
   return (
     <div
       className="fixed bottom-[calc(3.5rem+env(safe-area-inset-bottom))] left-1/2 z-40 flex max-w-[calc(100vw-16px)] -translate-x-1/2 flex-col items-center gap-2"
+      style={{
+        maxHeight:
+          "calc(100dvh - 4rem - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px))",
+      }}
       onMouseDown={(e) => e.stopPropagation()}
     >
       {/* Compact Quiet Ivory Settings Popover */}
       {drawerOpen && (
         <div
-          className="hr-popover w-[380px] max-w-[calc(100vw-24px)] space-y-3 p-4 text-[12px]"
+          className="hr-popover min-h-0 overscroll-contain max-h-[min(68dvh,560px)] overflow-y-auto w-[380px] max-w-[calc(100vw-24px)] space-y-3 p-4 text-[12px]"
           style={{ color: "var(--hr-text)" }}
         >
           <div className="flex items-center justify-between">
@@ -141,6 +159,72 @@ export function ReadAloudBar({
             </button>
           </div>
 
+          <div className="hr-card-inset space-y-2 p-3">
+            <p className="tabular-nums">
+              {tr("Sekitar {0} menit tersisa di bagian ini", minutes)}
+            </p>
+            <div className="flex flex-wrap items-center gap-1">
+              <button
+                className="hr-pill-btn"
+                aria-label={tr("Mundur sekitar 10 detik")}
+                onClick={() => onSkip(-10)}
+              >
+                −10 s
+              </button>
+              <button
+                className="hr-pill-btn"
+                aria-label={tr("Maju sekitar 10 detik")}
+                onClick={() => onSkip(10)}
+              >
+                +10 s
+              </button>
+              <button className="hr-pill-btn" onClick={onBookmark}>
+                {tr("Simpan posisi dengar")}
+              </button>
+            </div>
+            {(
+              [
+                ["pauses", "Jeda sesuai tanda baca"],
+                ["skip", "Lewati nomor halaman dan tautan panjang"],
+                ["unplug", "Jeda saat earphone dilepas"],
+              ] as const
+            ).map(
+              ([key, label]) =>
+                (key !== "unplug" || /android/i.test(navigator.userAgent)) && (
+                  <label
+                    className="flex items-center justify-between gap-2"
+                    key={key}
+                  >
+                    {tr(label)}
+                    <input
+                      type="checkbox"
+                      checked={preferences[key] !== false}
+                      onChange={(e) =>
+                        updatePreferences({ [key]: e.target.checked })
+                      }
+                    />
+                  </label>
+                ),
+            )}
+            <label className="block">
+              {tr("Pengucapan khusus")}
+              <textarea
+                className="hr-input mt-1 w-full"
+                rows={2}
+                maxLength={1800}
+                placeholder={tr("Satu per baris, misalnya Yomiri = Yo mi ri")}
+                value={rules}
+                onChange={(e) => setRules(e.target.value)}
+              />
+            </label>
+            <button
+              className="hr-pill-btn"
+              disabled={rules === (preferences.pronunciation ?? "")}
+              onClick={() => updatePreferences({ pronunciation: rules })}
+            >
+              {tr("Terapkan pengucapan")}
+            </button>
+          </div>
           {/* Voice selector with instant refresh */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
@@ -177,7 +261,7 @@ export function ReadAloudBar({
               ))}
             </select>
 
-            {!indonesianAvailable && (
+            {!indonesianAvailable && /windows/i.test(navigator.userAgent) && (
               <div className="hr-card-inset mt-2 space-y-2 p-3 text-[11.5px]">
                 <div className="font-medium">
                   {tr(
@@ -233,7 +317,7 @@ export function ReadAloudBar({
                 {rate}×
               </span>
             </div>
-            <div className="hr-segment w-full justify-between">
+            <div className="hr-segment w-full flex-wrap justify-between">
               {RATE_OPTIONS.map((r) => (
                 <button
                   key={r}
@@ -293,14 +377,14 @@ export function ReadAloudBar({
 
       {/* Main Floating Quiet Ivory Player Pill */}
       <div
-        className="hr-popover flex max-w-full items-center gap-1.5 rounded-full px-2.5 py-1.5 sm:gap-2 sm:px-3"
+        className="hr-popover flex shrink-0 max-w-full items-center gap-1.5 rounded-full px-2.5 py-1.5 sm:gap-2 sm:px-3"
         style={{
           color: "var(--hr-text)",
           borderRadius: "999px",
         }}
       >
         <div
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full"
+          className="hidden sm:flex h-7 w-7 shrink-0 items-center justify-center rounded-full"
           style={{
             backgroundColor: "var(--hr-surface)",
             color: "var(--hr-text-muted)",
@@ -377,7 +461,7 @@ export function ReadAloudBar({
         <button
           type="button"
           onClick={() => setDrawerOpen((v) => !v)}
-          className="hr-btn-ghost h-7 max-w-[140px] gap-1 px-2 text-[11.5px]"
+          className="hr-btn-ghost h-7 min-w-0 max-w-[140px] gap-1 px-2 text-[11.5px] max-sm:!hidden"
           data-active={drawerOpen}
           title={tr("Pilih suara, kecepatan & waktu tidur")}
         >

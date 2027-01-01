@@ -1,5 +1,9 @@
 # Reading offline and moving a library
 
+## If the app lock check fails
+
+Yomiri checks the local lock setting before loading books. A failed check or a delay longer than ten seconds keeps the library locked. Unlock your device and choose **Coba lagi** to retry. This does not reset the PIN or erase your library. If the stored credential is permanently missing, retrying cannot recreate it. Preserve your app data and backups.
+
 ## Before leaving 0.1.1
 
 Open each important book while still using the old version. Download missing books from your configured service and export a **full ZIP**. Keep your original installation, vault and archive until the replacement passes your checks. A record alone cannot reconstruct a missing book. The [previous release](https://github.com/harycp/Yomiri/releases/tag/v0.1.1) retains the legacy service code.
@@ -58,7 +62,23 @@ Open **Penyimpanan** and use **Bersihkan berkas sementara**. It only removes sta
 
 Open **Pengaturan → Umum → Bahasa aplikasi** and choose **English**. To switch back, go to **Settings → General → App language** and choose **Bahasa Indonesia**. The change takes effect immediately and is saved with your library settings. Both languages work offline. Book text, notes, catalog entries and reading voices keep their original language.
 
+## Look up a phrase and listen offline
+
+Select text and open **Arti** to compare installed dictionaries, try a base form and hear a word. **Baca dua bahasa** shows the source paragraph with local phrase matches in English or Indonesian. Unknown words stay visible. This is a reading aid with limited phrase coverage. **Penyimpanan** accepts a UTF-8 file of English and Indonesian pairs separated by a tab, one per line, without a header. A replacement pack must pass validation before the previous one changes. **Kosakata → Contoh dan lokasi** returns to a saved example.
+
+Press the headphones button to listen from a saved sentence within the current chapter. Select text and choose **Baca dari sini** to start elsewhere. The player accepts pronunciation rules such as `Yomiri = Yo mi ri`. Android uses an installed offline voice and a media service to read the prepared section. The next section needs the reader to load it. The notification shows playback controls without book content. Stop playback before changing books or removing voice data.
+
 ## Read PDFs on a phone
+
+To review a scan, open **Asli → Kenali teks**. Choose **Bawaan Yomiri** for automatic straightening, image cleanup, manual rotation and local language packs. Select **Pilih area halaman** to copy a region without changing the saved page. A page range skips saved pages. Pause or cancel after the current page, then run the same range again to finish missing pages. **Periksa teks** updates a saved line and the offline search index. Rescanning the page or clearing its recognition results can remove these edits.
+
+In reflowable books, **Aa → Tampilan → Profil membaca** applies a style to one book, its format or all books. Book preferences take precedence over format settings, which take precedence over global defaults. **Kenyamanan membaca** includes scheduled dark paper. Use **Aa → Halaman → Gestur dan navigasi** to customize taps, swipes and reduced motion.
+
+In the development build, choose **Adaptif** to keep illustrations, diagrams and recognized equations alongside reflowed text. The first visit to a page with a text image may take longer while Yomiri reads it on the device. Results from individual image regions stay in memory for up to four recent pages. Use **Kenali teks** on the original page for a full, searchable scan. Use **Asli** to check the exact layout when a drawing, formula, column or table is ambiguous.
+
+In **Adaptif**, follow a matching numbered reference such as [1] to preview its note on the same page. A subdued prefix at the beginning of a paragraph can show the end of the previous page's sentence. Copying or highlighting selects the current page's text. Wide numeric tables scroll independently.
+
+In **Teks** or **Adaptif**, select a short continuous piece of text, choose **Koreksi teks** and enter its replacement. This creates a literal, case-sensitive display rule for matching text throughout this book. Disable or remove it under the text rules in **Aa**. The PDF, recognized text index and quoted text keep the source wording. Use a full backup ZIP to transfer corrections. An individual HDZ export includes book display preferences but omits text rules.
 
 Choose **Teks** to reflow a PDF. The reader rebuilds paragraphs from the text layer and checks for saved recognition results. If the page has no readable text, the encoding appears damaged or a page-sized image has very little selectable text, Yomiri tries local recognition for that page. The bundled recognizer supports Indonesian and English. Windows can also use installed recognition languages. Results stay in the library and can be searched offline.
 
@@ -72,8 +92,19 @@ In paginated mode, swipe horizontally from the reading area. Release after rough
 2. Open **Penyimpanan → Lokal**. Check the missing-file list. Size estimates cover named vault folders and the database file. SQLite journals and system overhead can consume additional space.
 3. Use a **snapshot** to save database state. Daily snapshots are local and subject to retention. A snapshot cannot recover lost book binaries.
 4. Use **Ekspor cadangan** for the full ZIP. It includes the database and local books, covers, fonts and dictionaries. Keep a second copy off the device. For individual books use HDZ export and review the import preview on the receiving device.
-5. To restore, close open books, create a separate full backup of the destination and open **Pengaturan → Data**. Choose a trusted archive. Ensure space for the archive, extracted files and a safety snapshot. Wait for manual sync to finish and close all book tabs. The app checks the database and extracts the archive into temporary storage before replacing files. If a write or database replacement fails, it attempts to restore the previous files. Keep your separate backup until verification is complete. Power loss during the final file changes can interrupt that rollback. If the app reports a recovery folder in the cache, preserve it before attempting another restore.
-6. Restart, check book counts and local availability, open a sample of books and verify progress, notes, fonts and dictionaries. Reconfigure integrations on a new device. Keep the old vault until verification is complete.
+5. To restore, close open books, create a separate full backup of the destination and open **Pengaturan → Data**. Choose a trusted archive. Ensure space for the archive, extracted files and a safety snapshot. Finish any imports, transfers, manual sync or updates first. Yomiri waits for pending saves before opening the ZIP picker or applying a snapshot. If saving fails, check free space and retry before closing the app. Cancelling the picker leaves the current library in place. The app checks the database and extracts the archive into temporary storage before replacing files. If the app closes during replacement, reopen it to let recovery finish. Yomiri uses the database commit to decide which files to keep. Preserve the vault, including the hidden recovery folder, if opening fails. Keep your separate backup until verification is complete. Sudden power loss can still affect files pending on the device.
+6. After a successful restore, the app reloads the library automatically. Check book counts and local availability, open a sample of books and verify progress, notes, fonts, reading preferences and dictionaries. Reconfigure integrations on a new device. Keep the old vault until verification is complete.
+
+### HDZ size limits
+
+A portable package can contain up to 64 entries. The book limit is 4 GiB and the cover limit is 16 MiB. Each JSON file is limited to 16 MiB with a 32 MiB combined limit. Older packages above these limits are rejected. Keep the original library or use a full backup instead.
+
+### When a backup cannot finish
+
+- A full ZIP requires every book recorded as local, including recoverable books in Trash. Books that have never been downloaded can remain remote. If a file is missing, check the local storage list and reimport the original file before retrying.
+- New ZIPs identify snapshots and full backups separately. Older full ZIPs remain readable when the required local files are present. Older archives may lack checksums or a type marker. Keep the original library until you have checked the restored books.
+- An HDZ export stops if an active ink page is unreadable. Keep the original book, the database and your last good copy. Check the reported page before trying again.
+- On Windows, a failed write leaves the previous archive in place. On Android, choose a new, empty document for a ZIP or HDZ. If your provider cannot open it for reading and writing, try a new file in local storage. Discard an incomplete new copy after a transfer error.
 
 ## Optional features
 
@@ -87,7 +118,7 @@ Use **Katalog** to choose a collection. Adding a source saves its address. Openi
 4. **Katalog → Jelajah** starts with six BRIN titles. **Sumber** lets you add public collections and personal feeds. Select up to three saved sources on **Jelajah** and press **Cari**. For a feed without search, Yomiri filters the pages you load. Each source can be retried separately.
 5. Use **Bandingkan edisi** to check format and access. A Wikisumber Indonesia export may contain a single page. A sample or lending link does not qualify for **Bisa diunduh**. See [source notes](CATALOG_SOURCES.md).
 6. **Ingin dibaca** stores the reference. To read offline, choose a supported download and wait for import. Files are limited to 500 MiB and space is reserved for both copies plus 64 MiB. Choose **Tersimpan** to find an interrupted transfer. Check the source again and choose the format to restart. No downloads start on launch.
-7. Identical file bytes reuse the existing library ID. A different edition keeps its own progress and notes. Clearing download history leaves the books and wishlist intact. Keep a full ZIP before upgrading to schema 9. Smart shelves, series corrections and the wishlist travel with the full backup. HDZ continues to carry individual book data.
+7. Identical file bytes reuse the existing library ID. A different edition keeps its own progress and notes. Clearing download history leaves the books and wishlist intact. Keep a full ZIP before upgrading to schema 10. Smart shelves, series corrections and the wishlist travel with the full backup. HDZ continues to carry individual book data.
 
 ### Personal sync
 
@@ -105,3 +136,10 @@ Install v0.4.1 manually once if your version is older. Keep a full ZIP backup ou
 Under **Pilihan pembaruan**, you can opt into one check when you first open General settings per session, automatic downloads after a check, and Wi-Fi only for in-app downloads. Checks and manual file exports can use other networks. Switching networks can interrupt an in-app download. Retry it on Wi-Fi. Nothing runs at launch or when closing a book.
 
 **Simpan berkas manual** saves a file after a size and SHA-256 check. Review the file before opening it. Windows installers do not have Authenticode signatures. When automatic verification fails, keep the installed version and check the official release details.
+
+
+## Reading memory and local search
+
+Schema 10 adds an optional digital text index and a local word vector package. Upgrading creates empty tables. Building an index explicitly copies text from the entire book, including unread chapters. Protected searches use only earlier sections and the supplied portion of the current section. With fixed pages they stop before the current page. Search history is kept per book and can be cleared separately from dictionary history.
+
+Manage the index in the search panel or in Settings under Data. Removing an index preserves the book, annotations, OCR and reading progress. Clearing OCR also removes corrected text. A full database backup can contain indexes, search history and an imported model. Protect the archive accordingly. See [reader testing notes](READER_v0.6.0.md).

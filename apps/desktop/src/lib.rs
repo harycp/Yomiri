@@ -1,10 +1,15 @@
 //! Tauri v2 desktop host registering the `yomiri://` streaming protocol and Phase 1–5 IPC commands.
 
+mod archives;
 mod dict_session;
 mod ecosystem;
 mod keyring_vault;
+mod ocr_tools;
 mod permissions;
 mod protocol;
+mod reader_tools;
+mod study;
+mod word_model;
 use permissions::{Feature, Permissions};
 mod session;
 mod sync_manager;
@@ -27,17 +32,16 @@ use uuid::Uuid;
 use yomiri_formats::{BookSearchMatch, SectionPayload, md5_bytes_hex, render_note_content_safe};
 use yomiri_models::{
     AnkiExportReport, AppLockMode, AppLockStatus, Book, BookStyleOverride, Bookmark,
-    ConnectionTestResult, CustomFont, DictionaryLookupResult, HdzInspectReport, ImportReport,
-    IntegrationsConfig, IntegrationsConfigView, KoreaderConfig, KoreaderConfigView,
-    KoreaderSyncReport, LocalDictionary, MetadataCandidate, MetadataSearchQuery, Note,
-    NoteContentFormat, NoteFilter, ObsidianExportReport, OcrCapabilities, OcrPageResult,
-    OpdsCatalogView, OpdsFeed, PdfInkPage, ReadingProgress, ReadingStatsSummary,
-    SendToKindlePayload, SendToKindleResult, Shelf, SnapshotInfo, SyncConfig, SyncConfigView,
-    SyncProviderKind, SyncReport, TextRule, UpdateCheckResult, UserSettings, VocabQuery, VocabWord,
-    VocabWordWithBook,
+    ConnectionTestResult, CustomFont, DictionaryLookupResult, ImportReport, IntegrationsConfig,
+    IntegrationsConfigView, KoreaderConfig, KoreaderConfigView, KoreaderSyncReport,
+    LocalDictionary, MetadataCandidate, MetadataSearchQuery, Note, NoteContentFormat, NoteFilter,
+    ObsidianExportReport, OcrCapabilities, OcrPageResult, OpdsCatalogView, OpdsFeed, PdfInkPage,
+    ReadingProgress, ReadingStatsSummary, SendToKindlePayload, SendToKindleResult, Shelf,
+    SyncConfig, SyncConfigView, SyncProviderKind, SyncReport, TextRule, UpdateCheckResult,
+    UserSettings, VocabQuery, VocabWord, VocabWordWithBook,
 };
 use yomiri_services::{download_verified_cover_bytes, ocr as local_ocr, search_metadata_direct};
-use yomiri_storage::{HdzConflictPolicy, StorageEngine};
+use yomiri_storage::StorageEngine;
 
 use crate::{
     dict_session::{DictSessionPool, import_local_dictionary, lookup_across_dictionaries},
@@ -408,11 +412,44 @@ async fn save_file_async(
     rx.await.ok().flatten()
 }
 
+enum ExportKind<'a> {
+    Backup(&'a str),
+    Other(&'a str),
+}
+
+/// A document provider doesn't offer a portable atomic rename. Use a new
+/// document and never truncate an existing backup, even if copying fails.
+fn copy_backup_document(
+    mut src: impl std::io::Read,
+    expected: u64,
+    out: &mut fs::File,
+) -> std::io::Result<()> {
+    let meta = out.metadata()?;
+    if meta.len() != 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "Dokumen sudah berisi data. Pilih nama baru untuk cadangan.",
+        ));
+    }
+    let copied = std::io::copy(&mut src, out)?;
+    std::io::Write::flush(out)?;
+    if meta.is_file() {
+        out.sync_all()?;
+    }
+    if copied != expected || (meta.is_file() && out.metadata()?.len() != expected) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::UnexpectedEof,
+            "Salinan cadangan tidak lengkap.",
+        ));
+    }
+    Ok(())
+}
+
 fn export_to_picked_dest<T, F>(
     app: &AppHandle,
     storage: &StorageEngine,
     dest: FilePath,
-    temp_ext: &str,
+    kind: ExportKind<'_>,
     writer_fn: F,
 ) -> Result<T, String>
 where
@@ -426,6 +463,9 @@ where
         .vault()
         .validate_child_path(&storage.vault().cache_dir())
         .map_err(|e| e.to_string())?;
+    let temp_ext = match kind {
+        ExportKind::Backup(ext) | ExportKind::Other(ext) => ext,
+    };
     let temp = TempPickedFile {
         path: cache.join(format!("export-{}.{temp_ext}", Uuid::now_v7())),
         delete_on_drop: true,
@@ -435,6 +475,16 @@ where
     let write_res = (|| -> Result<(), String> {
         let mut src = fs::File::open(&tmp_path)
             .map_err(|e| format!("Gagal membuka berkas hasil ekspor: {e}"))?;
+        if matches!(kind, ExportKind::Backup(_)) {
+            let length = src.metadata().map_err(|e| e.to_string())?.len();
+            // Android mode rw keeps the old bytes available for inspection.
+            let options = FsOpenOptions::new().read(true).write(true).clone();
+            let mut out = app.fs().open(dest, options).map_err(|_| {
+                "Tujuan cadangan tidak dapat dibuka. Pilih berkas lokal baru.".to_string()
+            })?;
+            return copy_backup_document(src, length, &mut out)
+                .map_err(|e| format!("Cadangan gagal disalin. {e}"));
+        }
         let mut out = app
             .fs()
             .open(
@@ -504,6 +554,22 @@ fn open_book(state: State<'_, AppState>, book_id: String) -> Result<OpenedBookSe
         let _ = state.storage.remember_position(saved);
     }
     Ok(session)
+}
+
+#[tauri::command]
+async fn reference_book(
+    state: State<'_, AppState>,
+    book_id: String,
+) -> Result<OpenedBookSession, String> {
+    validate_record_id(&book_id)?;
+    let storage = state.storage.clone();
+    let pool = state.pool.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        session::reference_session(&storage, &pool, &book_id)
+            .map_err(|_| "Buku referensi tidak tersedia".to_owned())
+    })
+    .await
+    .map_err(|_| "Referensi gagal dibuka")?
 }
 
 #[tauri::command]
@@ -1113,7 +1179,7 @@ async fn export_annotations(
         return Ok(None);
     };
 
-    export_to_picked_dest(&app, &state.storage, fp, &ext, |path| {
+    export_to_picked_dest(&app, &state.storage, fp, ExportKind::Other(&ext), |path| {
         state
             .storage
             .export_annotations(book_id.as_deref(), &fmt, path)
@@ -1255,9 +1321,13 @@ async fn save_quote_archive(
     )
     .await;
     let Some(dest) = dest else { return Ok(false) };
-    export_to_picked_dest(&app, &state.storage, dest, "zip", |path| {
-        write_quote_archive(path, &slides)
-    })?;
+    export_to_picked_dest(
+        &app,
+        &state.storage,
+        dest,
+        ExportKind::Other("zip"),
+        |path| write_quote_archive(path, &slides),
+    )?;
     Ok(true)
 }
 
@@ -1338,263 +1408,14 @@ async fn save_binary_export(
         return Ok(false);
     };
 
-    export_to_picked_dest(&app, &state.storage, fp, &extension, |path| {
-        write_card(path, &bytes)
-    })?;
+    export_to_picked_dest(
+        &app,
+        &state.storage,
+        fp,
+        ExportKind::Other(&extension),
+        |path| write_card(path, &bytes),
+    )?;
     Ok(true)
-}
-
-#[tauri::command]
-async fn export_book_hdz(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    book_id: String,
-) -> Result<bool, String> {
-    let book_title = state
-        .storage
-        .get_book(&book_id)
-        .ok()
-        .flatten()
-        .map(|b| b.title)
-        .unwrap_or_else(|| "book".to_string());
-    let safe_name: String = book_title
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_') {
-                c
-            } else {
-                '_'
-            }
-        })
-        .take(56)
-        .collect();
-    let default_name = format!("{}.hdz", safe_name.trim());
-
-    let dest = save_file_async(
-        &app,
-        dialog_text(
-            &app,
-            ("Ekspor paket portabel .hdz", "Paket buku Yomiri"),
-            ("Export portable .hdz package", "Yomiri book package"),
-        ),
-        &default_name,
-        &["hdz"],
-    )
-    .await;
-
-    let Some(fp) = dest else {
-        return Ok(false);
-    };
-
-    export_to_picked_dest(&app, &state.storage, fp, "hdz", |path| {
-        state
-            .storage
-            .export_book_hdz(&book_id, path)
-            .map_err(|e| e.to_string())
-    })?;
-    Ok(true)
-}
-
-#[tauri::command]
-async fn pick_and_inspect_hdz(
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<Option<HdzInspectReport>, String> {
-    let picked = pick_file_async(
-        &app,
-        dialog_text(
-            &app,
-            ("Impor paket portabel .hdz", "Paket buku Yomiri"),
-            ("Import portable .hdz package", "Yomiri book package"),
-        ),
-        &["hdz"],
-    )
-    .await;
-
-    let Some(fp) = picked else {
-        return Ok(None);
-    };
-    let temp = materialize_picked_file(&app, &state.storage, fp, Some("hdz"))?;
-
-    state
-        .storage
-        .inspect_book_hdz(&temp.path)
-        .map(Some)
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn inspect_book_hdz_path(
-    state: State<'_, AppState>,
-    source_path: String,
-) -> Result<HdzInspectReport, String> {
-    state
-        .storage
-        .inspect_book_hdz(std::path::Path::new(&source_path))
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn import_book_hdz_path(
-    state: State<'_, AppState>,
-    source_path: String,
-    conflict_policy: Option<String>,
-) -> Result<ImportReport, String> {
-    let policy = conflict_policy
-        .as_deref()
-        .map(HdzConflictPolicy::parse)
-        .unwrap_or_default();
-    state
-        .storage
-        .import_book_hdz_with_policy(std::path::Path::new(&source_path), policy)
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-async fn pick_and_import_hdz(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    conflict_policy: Option<String>,
-) -> Result<Option<ImportReport>, String> {
-    let picked = pick_file_async(
-        &app,
-        dialog_text(
-            &app,
-            ("Impor paket portabel .hdz", "Paket buku Yomiri"),
-            ("Import portable .hdz package", "Yomiri book package"),
-        ),
-        &["hdz"],
-    )
-    .await;
-
-    let Some(fp) = picked else {
-        return Ok(None);
-    };
-    let temp = materialize_picked_file(&app, &state.storage, fp, Some("hdz"))?;
-
-    let policy = conflict_policy
-        .as_deref()
-        .map(HdzConflictPolicy::parse)
-        .unwrap_or_default();
-    state
-        .storage
-        .import_book_hdz_with_policy(&temp.path, policy)
-        .map(Some)
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn list_snapshots(state: State<'_, AppState>) -> Result<Vec<SnapshotInfo>, String> {
-    state.storage.list_snapshots().map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn create_snapshot(state: State<'_, AppState>) -> Result<SnapshotInfo, String> {
-    let limit = state
-        .storage
-        .get_settings()
-        .map(|s| s.auto_snapshot_limit)
-        .unwrap_or(30);
-    state
-        .storage
-        .create_snapshot(limit)
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn restore_snapshot(
-    session: State<'_, CatalogSession>,
-    policy: State<'_, Permissions>,
-    state: State<'_, AppState>,
-    file_name: String,
-) -> Result<(), String> {
-    let _guard = state.sync_manager.pause_for_restore()?;
-    if !state.pool.is_empty() {
-        return Err("Tutup semua tab buku sebelum memulihkan pustaka.".into());
-    }
-    state.dict_pool.clear();
-    session.clear();
-    policy.clear();
-    state
-        .storage
-        .restore_snapshot(&file_name)
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn delete_snapshot(state: State<'_, AppState>, file_name: String) -> Result<(), String> {
-    state
-        .storage
-        .delete_snapshot(&file_name)
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-async fn export_full_backup(
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<Option<u64>, String> {
-    let stamp = Utc::now().format("%Y%m%d");
-    let dest = save_file_async(
-        &app,
-        dialog_text(
-            &app,
-            ("Cadangkan perpustakaan Yomiri", "Arsip cadangan"),
-            ("Back up Yomiri library", "Backup archive"),
-        ),
-        &format!("yomiri-backup-{stamp}.zip"),
-        &["zip"],
-    )
-    .await;
-
-    let Some(fp) = dest else {
-        return Ok(None);
-    };
-
-    export_to_picked_dest(&app, &state.storage, fp, "zip", |path| {
-        state
-            .storage
-            .export_full_vault_backup(path)
-            .map_err(|e| e.to_string())
-    })
-    .map(Some)
-}
-
-#[tauri::command]
-async fn pick_and_restore_full_backup(
-    session: State<'_, CatalogSession>,
-    policy: State<'_, Permissions>,
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<bool, String> {
-    let picked = pick_file_async(
-        &app,
-        dialog_text(
-            &app,
-            ("Pulihkan perpustakaan Yomiri", "Arsip cadangan"),
-            ("Restore Yomiri library", "Backup archive"),
-        ),
-        &["zip"],
-    )
-    .await;
-
-    let Some(fp) = picked else {
-        return Ok(false);
-    };
-    let temp = materialize_picked_file(&app, &state.storage, fp, Some("zip"))?;
-
-    let _guard = state.sync_manager.pause_for_restore()?;
-    if !state.pool.is_empty() {
-        return Err("Tutup semua tab buku sebelum memulihkan pustaka.".into());
-    }
-    state.dict_pool.clear();
-    session.clear();
-    policy.clear();
-    state
-        .storage
-        .restore_full_vault_backup(&temp.path)
-        .map(|()| true)
-        .map_err(|e| e.to_string())
 }
 
 // =============================================================================
@@ -1971,9 +1792,11 @@ async fn save_pdf_recognition(
     page_index: u32,
     lang: String,
     tsv: String,
+    expected: Option<chrono::DateTime<Utc>>,
 ) -> Result<OcrPageResult, String> {
     if Uuid::parse_str(&book_id).is_err()
-        || !matches!(lang.as_str(), "ind" | "eng" | "ind+eng")
+        || !(matches!(lang.as_str(), "ind" | "eng" | "ind+eng")
+            || yomiri_storage::ocr_languages::valid_code(&lang))
         || tsv.len() > 2 * 1024 * 1024
         || tsv.lines().count() > 24000
     {
@@ -1994,7 +1817,7 @@ async fn save_pdf_recognition(
     if !(1..=2400).contains(&width) || !(1..=2400).contains(&height) {
         return Err("Ukuran halaman tidak valid".into());
     }
-    let result = OcrPageResult {
+    let mut result = OcrPageResult {
         book_id,
         page_index,
         engine: "local-pdf".into(),
@@ -2008,7 +1831,7 @@ async fn save_pdf_recognition(
     if !result.plain_text.is_empty() {
         state
             .storage
-            .upsert_ocr_page(&result)
+            .save_ocr_scan(&mut result, expected)
             .map_err(|e| e.to_string())?;
     }
     Ok(result)
@@ -2045,20 +1868,45 @@ async fn ocr_pdf_page_bytes(
         .filter(|s| !s.is_empty())
         .map(ToString::to_string);
 
+    let expected = headers
+        .get("x-ocr-expected")
+        .map(|value| {
+            value
+                .to_str()
+                .ok()
+                .and_then(|v| v.parse::<chrono::DateTime<Utc>>().ok())
+                .ok_or("Versi halaman tidak valid")
+        })
+        .transpose()?;
+    validate_record_id(&book_id)?;
+    let book = state
+        .storage
+        .get_book(&book_id)
+        .map_err(|_| "Buku tidak tersedia")?
+        .ok_or("Buku tidak ditemukan")?;
+    if book.format != yomiri_models::BookFormat::Pdf
+        || book.deleted_at.is_some()
+        || page_index >= book.page_count.max(0) as u32
+    {
+        return Err("Halaman PDF tidak valid".into());
+    }
     let bytes = match request.body() {
-        tauri::ipc::InvokeBody::Raw(raw) => raw.clone(),
+        tauri::ipc::InvokeBody::Raw(raw) => {
+            local_ocr::validate_ocr_image_bytes(raw).map_err(|_| "Gambar halaman tidak valid")?;
+            raw.clone()
+        }
         tauri::ipc::InvokeBody::Json(_) => {
             return Err("Data gambar halaman tidak valid".to_string());
         }
     };
 
-    let result = local_ocr::recognize_page_local(book_id, page_index, bytes, engine, lang)
+    let mut result = local_ocr::recognize_page_local(book_id, page_index, bytes, engine, lang)
         .await
         .map_err(|e| e.to_string())?;
 
     state
         .storage
-        .upsert_ocr_page(&result)
+        .save_ocr_scan(&mut result, expected)
         .map_err(|e| e.to_string())?;
 
     Ok(result)
@@ -2071,7 +1919,9 @@ async fn ocr_book_page(
     page_index: u32,
     engine: Option<String>,
     lang: Option<String>,
+    expected: Option<chrono::DateTime<Utc>>,
 ) -> Result<OcrPageResult, String> {
+    validate_record_id(&book_id)?;
     let storage = Arc::clone(&state.storage);
     let pool = Arc::clone(&state.pool);
     let bid = book_id.clone();
@@ -2088,13 +1938,14 @@ async fn ocr_book_page(
     .await
     .map_err(|e| format!("Gagal menyiapkan gambar halaman: {e}"))??;
 
-    let result = local_ocr::recognize_page_local(book_id, page_index, image_bytes, engine, lang)
-        .await
-        .map_err(|e| e.to_string())?;
+    let mut result =
+        local_ocr::recognize_page_local(book_id, page_index, image_bytes, engine, lang)
+            .await
+            .map_err(|e| e.to_string())?;
 
     state
         .storage
-        .upsert_ocr_page(&result)
+        .save_ocr_scan(&mut result, expected)
         .map_err(|e| e.to_string())?;
 
     Ok(result)
@@ -2212,6 +2063,17 @@ fn upsert_vocab_word(
     definition: Option<String>,
     chapter_title: Option<String>,
 ) -> Result<VocabWord, String> {
+    validate_record_id(&book_id)?;
+    if let Some(id) = &id {
+        validate_record_id(id)?;
+    }
+    if word.len() > 1024
+        || sentence.as_ref().is_some_and(|s| s.len() > 8192)
+        || definition.as_ref().is_some_and(|s| s.len() > 4096)
+        || chapter_title.as_ref().is_some_and(|s| s.len() > 2048)
+    {
+        return Err("Entri terlalu panjang".into());
+    }
     state
         .storage
         .upsert_vocab_word(
@@ -2227,6 +2089,7 @@ fn upsert_vocab_word(
 
 #[tauri::command]
 fn delete_vocab_word(state: State<'_, AppState>, vocab_id: String) -> Result<(), String> {
+    validate_record_id(&vocab_id)?;
     state
         .storage
         .delete_vocab_word(&vocab_id)
@@ -2510,7 +2373,7 @@ async fn export_vocab_to_anki(
 }
 
 #[tauri::command]
-fn get_app_lock_status(state: State<'_, AppState>) -> Result<AppLockStatus, String> {
+async fn get_app_lock_status(state: State<'_, AppState>) -> Result<AppLockStatus, String> {
     ecosystem::get_app_lock_status_entry(&state.storage).map_err(|e| e.to_string())
 }
 
@@ -2535,8 +2398,9 @@ fn configure_app_lock(
 }
 
 #[tauri::command]
-fn verify_app_lock_secret(secret: String) -> bool {
+async fn verify_app_lock_secret(secret: String) -> Result<bool, String> {
     ecosystem::verify_app_lock_entry(&secret)
+        .map_err(|_| "Kunci aplikasi tidak dapat dibaca.".into())
 }
 
 #[tauri::command]
@@ -2628,12 +2492,18 @@ async fn download_update(
                 .as_file()
                 .sync_all()
                 .map_err(|_| "Gagal menyimpan unduhan. Periksa ruang kosong.")?;
-            export_to_picked_dest(&app, &state.storage, dest, &extension, |path| {
-                pending.persist_noclobber(path).map_err(|_| {
-                    "Pilih nama berkas baru di folder yang dapat ditulis.".to_string()
-                })?;
-                Ok(())
-            })?;
+            export_to_picked_dest(
+                &app,
+                &state.storage,
+                dest,
+                ExportKind::Other(&extension),
+                |path| {
+                    pending.persist_noclobber(path).map_err(|_| {
+                        "Pilih nama berkas baru di folder yang dapat ditulis.".to_string()
+                    })?;
+                    Ok(())
+                },
+            )?;
             let _ = app.emit("yomiri://download-progress", 100u64);
             Ok(Some(name))
         })
@@ -2707,6 +2577,7 @@ pub fn run() {
     builder
         .manage(Permissions::default())
         .manage(CatalogSession::default())
+        .manage(archives::PendingArchive::default())
         .manage(updates::UpdateManager::default())
         .plugin(
             tauri::plugin::Builder::<tauri::Wry>::new("reader-actions")
@@ -2805,6 +2676,7 @@ pub fn run() {
             open_book,
             close_book,
             read_book_raw_bytes,
+            reference_book,
             get_book_section,
             search_in_book,
             save_book_cover,
@@ -2861,17 +2733,17 @@ pub fn run() {
             share_quote_png,
             bookmark_feedback,
             clear_stale_transfers,
-            export_book_hdz,
-            pick_and_inspect_hdz,
-            inspect_book_hdz_path,
-            import_book_hdz_path,
-            pick_and_import_hdz,
-            list_snapshots,
-            create_snapshot,
-            restore_snapshot,
-            delete_snapshot,
-            export_full_backup,
-            pick_and_restore_full_backup,
+            archives::export_book_hdz,
+            archives::pick_and_inspect_hdz,
+            archives::inspect_book_hdz_path,
+            archives::import_book_hdz_path,
+            archives::pick_and_import_hdz,
+            archives::list_snapshots,
+            archives::create_snapshot,
+            archives::restore_snapshot,
+            archives::delete_snapshot,
+            archives::export_full_backup,
+            archives::pick_and_restore_full_backup,
             // Phase 3 IPC Commands
             get_sync_config,
             save_sync_config,
@@ -2886,6 +2758,12 @@ pub fn run() {
             send_to_kindle,
             // Phase 4 IPC Commands
             get_fixed_page_meta,
+            ocr_tools::ocr_text_bytes,
+            ocr_tools::correct_ocr_line,
+            ocr_tools::list_ocr_languages,
+            ocr_tools::install_ocr_language,
+            ocr_tools::remove_ocr_language,
+            ocr_tools::read_ocr_language,
             get_ocr_capabilities,
             get_ocr_page,
             list_ocr_book_pages,
@@ -2898,6 +2776,16 @@ pub fn run() {
             pick_and_import_dictionary,
             toggle_local_dictionary,
             delete_local_dictionary,
+            word_model::study_model,
+            study::study_book,
+            study::study_review,
+            study::reader_index,
+            study::reader_packages,
+            reader_tools::reader_state,
+            reader_tools::vocab_examples,
+            reader_tools::save_vocab_example,
+            reader_tools::translation_pack,
+            reader_tools::reader_audio,
             lookup_dictionary_word,
             list_vocab_words,
             upsert_vocab_word,
@@ -2939,6 +2827,39 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running yomiri desktop application");
+}
+
+#[cfg(test)]
+mod backup_document_tests {
+    use super::*;
+
+    #[test]
+    fn new_document_receives_the_whole_archive_and_existing_data_is_preserved() {
+        let mut dest = tempfile::tempfile().unwrap();
+        copy_backup_document(b"archive".as_slice(), 7, &mut dest).unwrap();
+        let mut existing = std::io::Cursor::new(b"other");
+        assert_eq!(
+            copy_backup_document(&mut existing, 5, &mut dest)
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(existing.position(), 0);
+        std::io::Seek::rewind(&mut dest).unwrap();
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut dest, &mut bytes).unwrap();
+        assert_eq!(bytes, b"archive");
+    }
+
+    #[test]
+    fn short_or_failed_document_copy_is_not_success() {
+        let mut dest = tempfile::tempfile().unwrap();
+        let err = copy_backup_document(b"short".as_slice(), 10, &mut dest).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::UnexpectedEof);
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let mut read_only = fs::File::open(file.path()).unwrap();
+        assert!(copy_backup_document(b"data".as_slice(), 4, &mut read_only).is_err());
+    }
 }
 
 #[cfg(test)]

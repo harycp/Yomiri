@@ -1,5 +1,5 @@
 import { countLabel, tr } from "../../lib/i18n";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useRef } from "react";
 import {
   BookMarked,
   BookOpen,
@@ -14,6 +14,8 @@ import {
 import {
   type Book,
   type VocabWordWithBook,
+  type VocabExample,
+  vocabExamples,
   deleteVocabWord,
   exportVocabToAnki,
   listVocabWords,
@@ -22,7 +24,7 @@ import {
 
 interface VocabWorkspaceProps {
   books: Book[];
-  onOpenBook: (bookId: string) => void;
+  onOpenBook: (bookId: string, example?: VocabExample) => void;
   onStatus: (msg: string) => void;
 }
 
@@ -31,6 +33,10 @@ export function VocabWorkspace({
   onOpenBook,
   onStatus,
 }: VocabWorkspaceProps) {
+  const [examples, setExamples] = useState<{
+    id: string;
+    rows: VocabExample[];
+  } | null>(null);
   const [items, setItems] = useState<VocabWordWithBook[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
@@ -39,7 +45,13 @@ export function VocabWorkspace({
   const [editDef, setEditDef] = useState("");
   const [exportingAnki, setExportingAnki] = useState(false);
 
+  const listRequest = useRef(0);
+  const examplesRequest = useRef(0);
+  const [mutating, setMutating] = useState(false);
+  const [revision, reload] = useState(0);
+
   const load = useCallback(async () => {
+    const token = ++listRequest.current;
     setLoading(true);
     try {
       const list = await listVocabWords({
@@ -47,20 +59,28 @@ export function VocabWorkspace({
         search: search.trim() || null,
         limit: 500,
       });
-      setItems(list);
+      if (token === listRequest.current) setItems(list);
     } catch {
+      if (token !== listRequest.current) return;
+      setItems([]);
       onStatus(tr("Gagal memuat daftar kosakata."));
     } finally {
-      setLoading(false);
+      if (token === listRequest.current) setLoading(false);
     }
   }, [bookFilter, onStatus, search]);
 
   useEffect(() => {
     const t = window.setTimeout(() => void load(), 160);
-    return () => window.clearTimeout(t);
-  }, [load]);
+    return () => {
+      listRequest.current++;
+      examplesRequest.current++;
+      window.clearTimeout(t);
+    };
+  }, [load, revision]);
 
   const handleSaveEdit = async (item: VocabWordWithBook) => {
+    if (mutating) return;
+    setMutating(true);
     try {
       await upsertVocabWord({
         id: item.id,
@@ -72,19 +92,30 @@ export function VocabWorkspace({
       });
       setEditingId(null);
       onStatus(tr('Arti kata "{0}" diperbarui.', item.word));
-      void load();
+      reload((n) => n + 1);
     } catch {
       onStatus(tr("Gagal menyimpan perubahan arti kata."));
+    } finally {
+      setMutating(false);
     }
   };
 
   const handleDelete = async (item: VocabWordWithBook) => {
+    if (mutating) return;
+    setMutating(true);
     try {
       await deleteVocabWord(item.id);
+      listRequest.current++;
+      examplesRequest.current++;
+      setExamples((old) => (old?.id === item.id ? null : old));
+      setEditingId((old) => (old === item.id ? null : old));
+      reload((n) => n + 1);
       setItems((prev) => prev.filter((x) => x.id !== item.id));
       onStatus(tr('"{0}" dihapus dari Kosakata.', item.word));
     } catch {
       onStatus(tr("Gagal menghapus kata."));
+    } finally {
+      setMutating(false);
     }
   };
 
@@ -228,10 +259,10 @@ export function VocabWorkspace({
               return (
                 <article
                   key={item.id}
-                  className="hr-card space-y-2 rounded-2xl p-4"
+                  className="hr-card space-y-2 rounded-2xl p-4 [overflow-wrap:anywhere]"
                 >
                   <div className="flex items-start justify-between gap-3">
-                    <div>
+                    <div className="min-w-0">
                       <h2 className="text-[16px] font-semibold">{item.word}</h2>
                       <div
                         className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[12px]"
@@ -240,7 +271,7 @@ export function VocabWorkspace({
                         <button
                           type="button"
                           onClick={() => onOpenBook(item.book_id)}
-                          className="inline-flex items-center gap-1 hover:underline"
+                          className="inline-flex min-w-0 items-center gap-1 text-left hover:underline"
                         >
                           <BookOpen className="h-3 w-3" />
                           <span>{item.book_title}</span>
@@ -274,12 +305,14 @@ export function VocabWorkspace({
                         }}
                         className="hr-icon-btn"
                         style={{ width: 30, height: 30 }}
+                        disabled={mutating}
                         title={tr("Ubah arti")}
                       >
                         <Edit3 className="h-3.5 w-3.5" />
                       </button>
                       <button
                         type="button"
+                        disabled={mutating}
                         onClick={() => void handleDelete(item)}
                         className="hr-icon-btn"
                         style={{
@@ -298,6 +331,7 @@ export function VocabWorkspace({
                     <div className="space-y-2 pt-1">
                       <textarea
                         rows={3}
+                        disabled={mutating}
                         value={editDef}
                         onChange={(e) => setEditDef(e.target.value)}
                         placeholder={tr("Tulis arti atau catatan kata…")}
@@ -306,6 +340,7 @@ export function VocabWorkspace({
                       <div className="flex justify-end gap-2">
                         <button
                           type="button"
+                          disabled={mutating}
                           onClick={() => setEditingId(null)}
                           className="hr-pill-btn"
                         >
@@ -313,6 +348,7 @@ export function VocabWorkspace({
                         </button>
                         <button
                           type="button"
+                          disabled={mutating}
                           onClick={() => void handleSaveEdit(item)}
                           className="hr-btn-primary-sm"
                         >
@@ -328,7 +364,44 @@ export function VocabWorkspace({
                     )
                   )}
 
-                  {item.sentence && (
+                  <button
+                    className="hr-btn-ghost"
+                    onClick={async () => {
+                      const token = ++examplesRequest.current;
+                      if (examples?.id === item.id) {
+                        setExamples(null);
+                        return;
+                      }
+                      try {
+                        const rows = await vocabExamples(item.id);
+                        if (token === examplesRequest.current)
+                          setExamples({ id: item.id, rows });
+                      } catch {
+                        if (token === examplesRequest.current)
+                          onStatus(tr("Contoh tidak tersedia."));
+                      }
+                    }}
+                  >
+                    {tr("Contoh dan lokasi")}
+                  </button>
+                  {examples?.id === item.id && (
+                    <div className="space-y-2">
+                      {!examples.rows.length && (
+                        <p>{tr("Belum ada lokasi tersimpan.")}</p>
+                      )}
+                      {examples.rows.map((row, i) => (
+                        <button
+                          key={i}
+                          className="hr-card-inset block w-full p-3 text-left text-xs"
+                          onClick={() => onOpenBook(item.book_id, row)}
+                        >
+                          <strong>{tr("Bagian {0}", row.chapter + 1)}</strong> ·{" "}
+                          {row.sentence}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {item.sentence && examples?.id !== item.id && (
                     <blockquote
                       className="hr-card-inset px-3 py-2 text-[12px] italic"
                       style={{ color: "var(--hr-text-muted)" }}

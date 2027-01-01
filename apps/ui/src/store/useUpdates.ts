@@ -1,9 +1,8 @@
 import { create } from "zustand";
 import { tr } from "../lib/i18n";
-import { flushDrafts } from "../lib/noteDrafts";
-import { flushReadingActivity } from "../lib/readingTracker";
+import { librarySession } from "../lib/librarySession";
 import { canStage, releaseSummary, sessionForUpdate } from "../lib/updatePlan";
-import { readingProgress, useYomiriStore } from "./useYomiriStore";
+import { saveLibraryChanges, useYomiriStore } from "./useYomiriStore";
 import {
   checkAppUpdates,
   discardUpdate,
@@ -206,6 +205,7 @@ export async function cancelUpdate() {
 function busyBeforeInstall() {
   const { syncing, importing, activeTabId, activeNav } = library();
   return (
+    librarySession.busy() ||
     syncing ||
     importing ||
     activeTabId !== "library" ||
@@ -222,11 +222,7 @@ export async function installReady() {
   }
   set({ phase: "installing", message: "" });
   try {
-    await Promise.all([
-      flushDrafts(true),
-      flushReadingActivity(true),
-      readingProgress.beforeUpdate(),
-    ]);
+    await saveLibraryChanges();
   } catch {
     set({
       phase: "ready",

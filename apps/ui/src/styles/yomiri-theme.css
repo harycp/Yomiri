@@ -1109,3 +1109,38 @@ input[type="range"]::-webkit-slider-thumb {
  .hr-discovery :is(button,.hr-input,summary) {min-height:44px}
  .hr-editions {margin:auto auto 0;border-radius:1.25rem 1.25rem 0 0;padding-bottom:calc(1rem + env(safe-area-inset-bottom,0px))}
 }
+
+/* PDF text stays selectable and wide tables scroll inside the active column. */
+.hr-reader-prose .hr-pdf-table {
+    overflow: auto;
+    max-width: 100%;
+    max-height: 60dvh;
+    break-inside: avoid;
+    overscroll-behavior: contain;
+    touch-action: pan-x pan-y;
+}
+.hr-reader-prose .hr-pdf-table td { max-width: 22em; overflow-wrap: anywhere; }
+.hr-reader-prose .hr-pdf-figure {
+    position: relative;
+    width: fit-content;
+    max-width: 100%;
+    margin: 0 auto;
+    break-inside: avoid;
+}
+.hr-reader-prose .hr-pdf-equation {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    white-space: nowrap;
+    user-select: all;
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+}
+.hr-reader-prose .hr-pdf-figure img { max-height: 52dvh; margin: .6em auto; }
+.hr-reader-prose [data-hr-continuation]::before {
+    content: attr(data-hr-continuation);
+    opacity: .72;
+}
+.hr-reader-prose a[role="doc-noteref"] { color: inherit; text-decoration: underline; }
