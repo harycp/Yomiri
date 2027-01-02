@@ -1,6 +1,6 @@
 import { appLocale, countLabel, tr } from "../../lib/i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Activity, BarChart3, ChevronRight } from "lucide-react";
+import { Activity, BarChart3, ChevronDown, ChevronRight } from "lucide-react";
 import { useYomiriStore, readingProgress } from "../../store/useYomiriStore";
 import { RecapPanel } from "./ReadingRecap";
 import { ReadingGoalsPanel } from "./ReadingGoalsPanel";
@@ -34,7 +34,7 @@ const RANGE_PRESETS = [
 const HEATMAP_COLORS = [
   "var(--hr-bg)",
   "color-mix(in srgb, var(--hr-text) 20%, transparent)",
-  "color-mix(in srgb, var(--hr-text) 42%, transparent)",
+  "color-mix(in srgb, var(--hr-text) 35%, transparent)",
   "color-mix(in srgb, var(--hr-text) 68%, transparent)",
   "var(--hr-text)",
 ];
@@ -195,11 +195,14 @@ export function StatsDashboard({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-xl font-semibold">{tr("Statistik Baca")}</h1>
         <button
-          className="hr-pill-btn"
+          className="hr-pill-btn hr-recap-toggle"
+          aria-controls={ready && recap ? "hr-recap" : undefined}
+          data-active={recap}
           aria-expanded={recap}
           onClick={() => setRecap(!recap)}
         >
           {tr("Rekap baca")}
+          <ChevronDown size={15} className={recap ? "rotate-180" : ""} />
         </button>
       </div>
       {ready && recap && (
@@ -636,7 +639,7 @@ export function StatsDashboard({
             )}
           </div>
 
-          <Calendar stats={stats} selected={selected} select={select} />
+          <ReadingCalendar stats={stats} selected={selected} select={select} />
           <section className="hr-card space-y-3 rounded-2xl p-4 text-sm">
             <h2 className="font-semibold">{tr("Buku Paling Lama Dibaca")}</h2>
             {stats.top_books.map((item) => {
@@ -697,102 +700,131 @@ export function StatsDashboard({
   );
 }
 
-function Calendar({
+export function ReadingCalendar({
   stats,
   selected,
   select,
 }: {
-  stats: ReadingStatsSummary;
+  stats: Pick<ReadingStatsSummary, "heatmap" | "active_days">;
   selected: string;
   select: (day: string) => void;
 }) {
   const days = stats.heatmap;
   const locale = appLocale;
-  // Reuse a formatter for up to three years of buttons. Selecting a day
-  // changes its details without formatting every date in the grid again.
-  const dayLabels = useMemo(() => {
+  // A rolling week fits one row. Longer ranges align to Monday, with
+  // weeks running across the panel once a month view would exceed six rows.
+  const offset =
+    days.length > 7
+      ? (new Date(days[0].date_ymd + "T12:00:00").getDay() + 6) % 7
+      : 0;
+  const weekly = offset + days.length > 42;
+  const columns = Math.min(days.length, 7);
+  const labels = useMemo(() => {
+    const weekday = new Intl.DateTimeFormat(locale, { weekday: "short" });
+    const month = new Intl.DateTimeFormat(locale, { month: "short" });
     const formatter = new Intl.DateTimeFormat(locale, { dateStyle: "medium" });
-    return days.map(
-      (d) =>
-        formatter.format(new Date(d.date_ymd + "T12:00:00")) +
-        " · " +
-        formatDurationCompact(d.duration_seconds),
-    );
-  }, [days, locale]);
+    return {
+      weekdays: Array.from({ length: columns }, (_, i) => {
+        const date = new Date(days[0].date_ymd + "T12:00:00");
+        date.setDate(date.getDate() - offset + i);
+        return weekday.format(date);
+      }),
+      days: days.map((d, i) => {
+        const date = new Date(d.date_ymd + "T12:00:00");
+        return {
+          title:
+            formatter.format(date) +
+            " · " +
+            formatDurationCompact(d.duration_seconds),
+          month: i === 0 || date.getDate() === 1 ? month.format(date) : "",
+        };
+      }),
+    };
+  }, [days, columns, offset, locale]);
   const current =
     days.find((d) => d.date_ymd === selected) ??
     [...days].reverse().find((d) => d.duration_seconds > 0) ??
     days[days.length - 1];
-  const offset = days.length
-    ? (new Date(days[0].date_ymd + "T12:00:00").getDay() + 6) % 7
-    : 0;
   const scroll = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = scroll.current;
-    if (el) el.scrollLeft = el.scrollWidth;
-  }, [days]);
+    if (el && weekly) el.scrollLeft = el.scrollWidth;
+  }, [days, weekly]);
+  if (!current) return null;
   return (
-    <section className="hr-card space-y-3 rounded-2xl p-4 text-xs">
+    <section className="hr-card min-w-0 space-y-4 rounded-2xl p-4 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-semibold">{tr("Kalender membaca")}</h2>
-        {countLabel("hari aktif", stats.active_days)}
+        <span className="tabular-nums text-[var(--hr-text-muted)]">
+          {countLabel("hari aktif", stats.active_days)}
+        </span>
       </div>
-      <div ref={scroll} className="overflow-x-auto p-1">
-        <div className="grid w-max grid-flow-col grid-rows-7 gap-1">
-          {Array.from({ length: 7 }, (_, i) => (
-            <span
-              className="flex items-center pr-2 text-[var(--hr-text-muted)]"
-              key={i}
-            >
-              {new Date(2026, 0, 5 + i).toLocaleDateString(appLocale, {
-                weekday: "short",
-              })}
-            </span>
-          ))}
-          {Array.from({ length: offset }, (_, i) => (
-            <span key={i + 7} />
-          ))}
-          {days.map((d, index) => (
-            <button
-              key={d.date_ymd}
-              aria-pressed={current === d}
-              title={dayLabels[index]}
-              aria-label={dayLabels[index]}
-              onClick={() => select(d.date_ymd)}
-              className="h-7 w-7 rounded-md tabular-nums aria-pressed:outline aria-pressed:outline-offset-1 aria-pressed:outline-[var(--hr-accent)]"
-              style={{
-                background: HEATMAP_COLORS[d.level],
-                color: d.level >= 3 ? "var(--hr-accent-fg)" : "var(--hr-text)",
-              }}
-            >
-              {Number(d.date_ymd.slice(-2))}
-            </button>
-          ))}
-        </div>
-      </div>
-      <div className="flex flex-wrap items-center gap-1">
-        {tr("Sedikit")}
-        {HEATMAP_COLORS.map((c) => (
+      <div
+        ref={scroll}
+        className={weekly ? "hr-calendar hr-calendar-weeks" : "hr-calendar"}
+        style={
+          weekly
+            ? undefined
+            : { gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }
+        }
+      >
+        {labels.weekdays.map((label) => (
           <span
-            className="size-3 rounded-sm"
-            key={c}
-            style={{ background: c }}
-          />
+            key={label}
+            className="hr-calendar-weekday flex items-center justify-center font-medium text-[var(--hr-text-muted)]"
+          >
+            {label}
+          </span>
         ))}
-        {tr("Banyak")}
+        {Array.from({ length: offset }, (_, i) => (
+          <span key={i} aria-hidden="true" />
+        ))}
+        {days.map((d, index) => (
+          <button
+            type="button"
+            key={d.date_ymd}
+            aria-pressed={current === d}
+            title={labels.days[index].title}
+            aria-label={labels.days[index].title}
+            onClick={() => select(d.date_ymd)}
+            className="rounded-lg text-base tabular-nums aria-pressed:font-semibold"
+            style={{
+              background: HEATMAP_COLORS[d.level],
+              color: d.level >= 3 ? "var(--hr-accent-fg)" : "var(--hr-text)",
+            }}
+          >
+            {Number(d.date_ymd.slice(-2))}
+            {labels.days[index].month && (
+              <span className="text-[11px] font-medium">
+                {labels.days[index].month}
+              </span>
+            )}
+          </button>
+        ))}
       </div>
-      {current && (
-        <div aria-live="polite">
-          <strong>
+      <div className="flex flex-wrap items-start justify-between gap-3 border-t border-[var(--hr-border)] pt-4">
+        <div className="min-w-0 flex-[1_1_16rem]" aria-live="polite">
+          <strong className="font-semibold tabular-nums">
             {localDate(current.date_ymd)} ·{" "}
             {formatDurationCompact(current.duration_seconds)}
           </strong>
           <p className="mt-1 break-words text-[var(--hr-text-muted)]">
             {current.books_read.join(" · ") ||
-              tr("Pilih hari untuk melihat buku yang dibaca.")}
+              tr("Tidak ada aktivitas membaca pada tanggal ini.")}
           </p>
         </div>
-      )}
+        <div className="flex items-center gap-1.5 text-[var(--hr-text-muted)]">
+          {tr("Sedikit")}
+          {HEATMAP_COLORS.map((c) => (
+            <span
+              className="size-3 rounded-sm"
+              key={c}
+              style={{ background: c }}
+            />
+          ))}
+          {tr("Banyak")}
+        </div>
+      </div>
     </section>
   );
 }

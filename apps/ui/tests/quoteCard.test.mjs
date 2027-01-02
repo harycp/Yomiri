@@ -96,3 +96,36 @@ test("local cover palette stays readable for extreme and transparent samples", (
     }
   }
 });
+
+test("quote cards omit chapter and page labels even with progress enabled", () => {
+  for (const style of templates) {
+    for (const format of ["9:16", "4:5", "1:1", "16:9", "auto"]) {
+      const story = { ...data, chapterTitle: "Halaman 493", quote: "“Pulang,” katanya." };
+      const layout = layoutQuote(format, story.quote, "", measure, style);
+      const svg = renderQuote(layout, {
+        ...options, data: story, showProgress: true, cover: "data:image/png;base64,AAA",
+      }, measure);
+      assert.doesNotMatch(svg, /Halaman 493|>“<\/text>/);
+      assert.match(svg, /“Pulang,”/);
+      assert.match(svg, /37\.5%/);
+      const labels = [...svg.matchAll(/<text x="[^"]+" y="([^"]+)"[^>]*>(.*?)<\/text>/g)];
+      assert.deepEqual(labels.filter(m => Number(m[1]) < layout.bodyTop).map(m => m[2]), ["Yomiri"]);
+      assert.ok(labels.some(m => m[2] === "37.5%" && Number(m[1]) > layout.bodyBottom));
+    }
+  }
+});
+
+test("a long title can use two lines without obscuring the author or carousel counter", () => {
+  const title = "Jalan pulang melewati sungai dan hutan di perbatasan kota";
+  const layout = layoutQuote("1:1", "Membaca pelan. ".repeat(120), "", measure);
+  const svg = renderQuote(layout, {
+    ...options, data: {...data, bookTitle: title}, showProgress:true, cover:"data:image/png;base64,AAA",
+  }, measure);
+  const lines = [...svg.matchAll(/<text x="[^"]+" y="([^"]+)"[^>]*>(.*?)<\/text>/g)]
+    .filter(m => Number(m[1]) > layout.bodyBottom);
+  assert.equal(lines.slice(0,2).map(m=>m[2]).join(" "),title);
+  assert.equal(lines[2][2], data.bookAuthor);
+  assert.match(lines[3][2], /^1 \/ /);
+  assert.equal(lines[4][2],"37.5%");
+  assert.ok(lines.every(m => Number(m[1]) < layout.bottom));
+});

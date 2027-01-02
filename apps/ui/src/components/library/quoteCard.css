@@ -224,3 +224,34 @@
 @media (max-width: 360px), (max-height: 500px) {
   .hr-quote-actions .hr-pill-btn { font-size: 12px; }
 }
+
+.hr-quote-dialog[data-recap="true"] .hr-btn-primary {
+  justify-content: center;
+  padding-inline: 10px;
+}
+.hr-quote-dialog[data-recap="true"] :is(.hr-icon-btn, .hr-quote-actions button, select),
+.hr-recap-toggle.hr-pill-btn {
+  min-height: 44px;
+}
+.hr-quote-dialog[data-recap="true"] .hr-quote-swatch {
+  aspect-ratio: 1;
+  height: auto;
+}
+@media (max-width: 599px) and (max-height: 500px) {
+  .hr-quote-dialog[open][data-recap="true"]:not([data-expanded="true"]) {
+    grid-template-rows: auto 172px auto auto;
+    overflow-y: auto;
+  }
+  .hr-quote-dialog[data-recap="true"] .hr-quote-settings { overflow: visible; }
+}
+
+.hr-quote-dialog[data-recap="true"] .hr-switch[aria-checked="false"] {
+  background: var(--hr-text-muted);
+}
+.hr-quote-dialog[data-recap="true"] .hr-quote-settings > * + * {
+  margin-top: 14px;
+  padding-top: 14px;
+}
+.hr-quote-dialog[data-recap="true"] .hr-quote-settings .hr-segment-btn {
+  min-height: 36px;
+}

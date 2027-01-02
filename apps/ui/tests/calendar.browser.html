@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="id" data-theme="paper_light">
+  <head>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta charset="UTF-8" />
+    <title>Kalender membaca</title>
+  </head>
+  <body>
+    <main style="padding: 16px"></main>
+    <script type="module">
+      import { createElement, useState } from "react";
+      import { createRoot } from "react-dom/client";
+      import { ReadingCalendar } from "../src/components/library/StatsDashboard";
+      import { setAppLocale } from "../src/lib/i18n";
+      import "../src/styles/yomiri-theme.css";
+
+      const root = createRoot(document.querySelector("main"));
+      function Calendar({ stats }) {
+        const [selected, select] = useState("");
+        return createElement(ReadingCalendar, { stats, selected, select });
+      }
+
+      window.showCalendar = (length, theme, locale) => {
+        document.documentElement.dataset.theme = theme;
+        setAppLocale(locale);
+        const heatmap = Array.from({ length }, (_, i) => {
+          const date = new Date(Date.UTC(2027, 0, 3 - length + i));
+          const date_ymd = date.toISOString().slice(0, 10);
+          const level = [1, 5, 6].includes(length - 1 - i) ? 1 : 0;
+          return {
+            date_ymd,
+            level,
+            duration_seconds: level * 120,
+            books_read: level
+              ? [
+                  "Harry Potter dan Batu Bertuah",
+                  "Agatha Christie - Five Little Pigs",
+                ]
+              : [],
+          };
+        });
+        const active_days = heatmap.filter((day) => day.level > 0).length;
+        root.render(
+          createElement(Calendar, {
+            key: length,
+            stats: { heatmap, active_days },
+          }),
+        );
+      };
+    </script>
+  </body>
+</html>

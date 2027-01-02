@@ -109,7 +109,7 @@ export function QuoteCardModal({ data: quote, recap, onClose, onStatus }: QuoteC
   const [format, setFormat] = useState<CardFormat>("4:5");
   const [showNote, setShowNote] = useState(false);
   const [showCover, setShowCover] = useState(!recap);
-  const [showProgress, setShowProgress] = useState(true);
+  const [showProgress, setShowProgress] = useState(false);
   const [scale, setScale] = useState(1);
   const [page, setPage] = useState(0);
   const [expanded, setExpanded] = useState(false);
@@ -253,7 +253,7 @@ export function QuoteCardModal({ data: quote, recap, onClose, onStatus }: QuoteC
   return (
     <dialog
       ref={dialog}
-      className="hr-quote-dialog hr-popover"
+      className="hr-quote-dialog hr-popover" data-recap={!!recap}
       aria-labelledby="hr-quote-title"
       onClose={() => { if (!dialog.current?.open) onClose(); }}
       data-expanded={expanded}
@@ -264,7 +264,14 @@ export function QuoteCardModal({ data: quote, recap, onClose, onStatus }: QuoteC
         else onClose();
       }}
       onClick={(event) => { if (!busy && event.target === event.currentTarget) onClose(); }}
-      onKeyDown={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        event.stopPropagation();
+        if (!recap || !multiple || busy || !(event.target instanceof HTMLButtonElement)) return;
+        if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+          event.preventDefault();
+          setPage(Math.max(0, Math.min(slides.length - 1, index + (event.key === "ArrowLeft" ? -1 : 1))));
+        }
+      }}
     >
       <header className="flex items-center justify-between gap-3 px-5 py-2">
         <h2 id="hr-quote-title" className="text-sm font-semibold">{recap ? tr("Kartu rekap") : tr("Kartu Kutipan")}</h2>
@@ -298,6 +305,7 @@ export function QuoteCardModal({ data: quote, recap, onClose, onStatus }: QuoteC
             }
           }}
           aria-label={expanded ? tr("Perkecil pratinjau") : tr("Perbesar pratinjau")}
+          aria-description={recap ? slides[index].quote.join(" · ") : undefined}
           aria-expanded={expanded} onClick={() => { if (!swiped.current) setExpanded(!expanded); swiped.current = false; }}>
           <img key={index} draggable={false} src={src} alt={slides[index].quote.join(" ") || slides[index].note.join(" ")} />
         </button>
@@ -307,7 +315,7 @@ export function QuoteCardModal({ data: quote, recap, onClose, onStatus }: QuoteC
               disabled={!index} onClick={() => setPage(index - 1)}>
               <ChevronLeft size={17} />
             </button>
-            <span aria-live="polite">{tr("Slide {0} dari {1}", index + 1, slides.length)}</span>
+            <span aria-live="polite">{tr("Slide {0} dari {1}", index + 1, slides.length)}{recap && <span className="sr-only"> · {slides[index].quote.join(" · ")}</span>}</span>
             <button type="button" className="hr-icon-btn" aria-label={tr("Slide berikutnya")}
               disabled={index === slides.length - 1} onClick={() => setPage(index + 1)}>
               <ChevronRight size={17} />

@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="id" data-theme="paper_light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Yomiri</title>
+  </head>
+  <body>
+    <main style="height: 100%; overflow: auto; padding: 16px"></main>
+    <script type="module">
+      import { createElement as h } from "react";
+      import { createRoot } from "react-dom/client";
+      import { QuoteCardModal } from "../src/components/library/QuoteCardModal";
+      import { BookCard } from "../src/components/library/BookCard";
+      import { DiscoveryWorkspace } from "../src/components/library/DiscoveryWorkspace";
+      import { updateDiscovery } from "../src/store/useDiscovery";
+      import { BookCollection } from "../src/components/library/BookCollection";
+      import { RecapPanel } from "../src/components/library/ReadingRecap";
+      import { useYomiriStore } from "../src/store/useYomiriStore";
+      import { setAppLocale } from "../src/lib/i18n";
+      import "../src/styles/yomiri-theme.css";
+      const root = createRoot(document.querySelector("main"));
+      const books = Array.from({ length: 7 }, (_, i) => ({
+        id: "b" + i,
+        title: ["Senja", "Laut", "Hujan", "Bumi", "Kanopi", "Pasir", "Kertas"][
+          i
+        ],
+        author: "Penulis",
+        format: "epub",
+        file_size: 120,
+      }));
+      const shelves = [
+        { id: "a", name: "Koleksi" },
+        { id: "b", name: "Novel" },
+      ];
+      const stats = {
+        total_seconds: 7380,
+        active_days: 4,
+        books_total: 3,
+        books_finished: 2,
+        longest_streak_days: 4,
+        daily_average_seconds: 1800,
+        total_notes: 1,
+        total_highlights: 0,
+        total_bookmarks: 1,
+        top_books: [{ book_id: "b0" }],
+        chart_points: [{ duration_seconds: 200 }],
+      };
+      window.__TAURI_INTERNALS__ = {
+        async invoke(cmd, args) {
+          calls.push([cmd, args]);
+          if (cmd === "choose_reading")
+            return books
+              .slice(0, 3)
+              .map((b) => ({ book: b.id, reason: "resume" }));
+          if (cmd === "discover_library")
+            return {
+              books: ["b0", "b2", "b4"],
+              total: 25,
+              authors: [],
+              series: [],
+              words: [],
+              notes: [],
+              pages: [],
+            };
+          if (cmd === "get_reading_stats") return stats;
+          if (cmd === "list_shelves") return shelves;
+          if (cmd === "list_books" || cmd === "list_deleted_books")
+            return books;
+          if (cmd === "assign_book_to_shelf" && args.bookId === window.fail)
+            throw Error("test");
+          return [];
+        },
+      };
+      window.show = (mode, theme = "paper_light", lang = "id") => {
+        window.calls = [];
+        window.fail = null;
+        setAppLocale(lang);
+        document.documentElement.dataset.theme = theme;
+        useYomiriStore.setState({ books, deletedBooks: books, shelves, theme });
+        if (mode === "quote") {
+          const canvas = document.createElement("canvas");
+          canvas.width = 200;
+          canvas.height = 300;
+          const ctx = canvas.getContext("2d");
+          ctx.fillStyle = "#853329";
+          ctx.fillRect(0, 0, 200, 300);
+          ctx.fillStyle = "#f2d29c";
+          ctx.font = "26px Georgia";
+          ctx.textAlign = "center";
+          ctx.fillText("PULANG", 100, 56);
+          ctx.beginPath();
+          ctx.arc(100, 176, 56, 0, 2 * Math.PI);
+          ctx.fill();
+          root.render(
+            h(QuoteCardModal, {
+              onClose: () => root.render(null),
+              data: {
+                quote:
+                  "“Kita bisa menebak,” kata Mira. “Yang belum kita ketahui adalah kapan kita akan pulang.”",
+                bookTitle: "Pulang Sebelum Hujan",
+                bookAuthor: "Laras Utami",
+                chapterTitle: "Halaman 493",
+                percentage: 37.5,
+                coverUrl: canvas.toDataURL(),
+              },
+            }),
+          );
+          return;
+        }
+        if (mode === "pick" || mode === "results") {
+          updateDiscovery({ page: mode });
+          root.render(h(DiscoveryWorkspace, { key: mode }));
+          return;
+        }
+        root.render(
+          mode === "recap"
+            ? h(RecapPanel, { today: "2027-01-14", books, bookId: "" })
+            : h(
+                BookCollection,
+                {
+                  books: books.slice(0, 6),
+                  key: mode,
+                  compact: mode === "trash" || mode === "list",
+                  trash: mode === "trash",
+                  source: mode === "shelf" ? "a" : undefined,
+                  className:
+                    mode === "list" || mode === "trash" ? "" : "grid gap-4",
+                  style: {
+                    gridTemplateColumns: "repeat(auto-fill,minmax(110px,1fr))",
+                  },
+                },
+                (book, i, confirmPurge) =>
+                  h(BookCard, {
+                    book,
+                    onDeletePermanent: confirmPurge,
+                    viewMode:
+                      mode === "trash"
+                        ? "list"
+                        : mode === "shelf"
+                          ? "grid"
+                          : mode,
+                    shelves,
+                    isTrash: mode === "trash",
+                    onOpen: () => calls.push(["open"]),
+                  }),
+              ),
+        );
+      };
+      window.button = (label, parent = document) =>
+        [...parent.querySelectorAll("button")].find((el) =>
+          el.textContent.trim().startsWith(label),
+        );
+    </script>
+  </body>
+</html>

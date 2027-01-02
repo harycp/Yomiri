@@ -3,6 +3,19 @@
 This log tracks changes readers and people running the Gateway will notice.
 Published builds will appear on [GitHub Releases](https://github.com/harycp/Yomiri/releases).
 
+## 0.6.1
+
+### Organize your library
+
+- Select multiple books in the library, shelves, reading picks, local results and Trash. Drag from a checkbox, use Shift to select a range or press Ctrl+A to select all loaded books in the current list.
+- Add or move books between shelves, remove them from a shelf, send them to Trash or restore them together. Permanent deletion requires confirmation.
+
+### Reading statistics and cards
+
+- The reading calendar fills the available width and marks month changes. Long periods keep weekday labels visible while you scroll.
+- Reading recaps adapt to narrow screens and offer a shortcut back to the current period. Use the arrow keys to browse recap slides.
+- Quote cards omit chapter and page labels, avoid duplicate quotation marks and allow longer titles to wrap. Reading progress is optional and appears in the footer.
+
 ## 0.6.0
 
 ### App Lock
