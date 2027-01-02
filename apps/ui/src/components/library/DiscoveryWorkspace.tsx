@@ -19,13 +19,14 @@ import {
   edit,
 } from "../../store/useDiscovery";
 import { useYomiriStore } from "../../store/useYomiriStore";
+import { BookCollection } from "./BookCollection";
 import { JourneyCover } from "./JourneyCover";
 
 export function LibraryTools() {
   const hidden = useDiscovery((s) => s.options.hidden);
   const shelf = useYomiriStore((s) => s.activeShelfId);
   return (
-    <div className="hr-discovery mb-4 flex flex-wrap gap-2">
+    <div className="hr-discovery flex flex-wrap gap-2">
       {!hidden && (
         <button
           className="hr-pill-btn"
@@ -156,6 +157,10 @@ function Picks() {
       live = false;
     };
   }, [intent, minutes, books, skip, excluded]);
+  const picks = (list ?? []).flatMap((p) => {
+    const book = books.find((b) => b.id === p.book);
+    return book ? [{ book, p }] : [];
+  });
   const reasons = {
     resume: tr("Sedang dibaca"),
     new: tr("Belum dibaca"),
@@ -192,52 +197,53 @@ function Picks() {
           </button>
         ))}
       </div>
-      {list?.map((p) => {
-        const book = books.find((b) => b.id === p.book);
-        if (!book) return null;
-        async function open(focus = false) {
-          await useYomiriStore.getState().openBookInTab(p.book);
-          if (focus)
-            useYomiriStore.setState((s) => ({
-              openTabs: s.openTabs.map((t) =>
-                t.bookId === p.book && !t.focus
-                  ? { ...t, focusMinutes: minutes }
-                  : t,
-              ),
-            }));
-        }
-        const range = p.minutes && Array.from(new Set(p.minutes)).join("–");
-        return (
-          <TitleRow key={p.book} book={book} onOpen={() => void open()}>
-            <p className="my-2">
-              {reasons[p.reason]}
-              {range && " · " + tr("Sekitar {0} menit lagi", range)}
-            </p>
-            <div className="flex flex-wrap gap-1">
-              <button
-                className="hr-btn-primary-sm"
-                onClick={() => void open(true)}
-              >
-                {minutes
-                  ? tr("Baca selama {0} menit", minutes)
-                  : tr("Sesi fokus")}
-              </button>
-              <button
-                className="hr-btn-ghost"
-                onClick={() => updateDiscovery({ skip: [...skip, p.book] })}
-              >
-                {tr("Lewati dulu")}
-              </button>
-              <button
-                className="hr-btn-ghost"
-                onClick={() => void edit({ kind: "exclude", book: p.book })}
-              >
-                {tr("Jangan sarankan lagi")}
-              </button>
-            </div>
-          </TitleRow>
-        );
-      })}
+      <BookCollection books={picks.map((item) => item.book)}>
+        {(book, index) => {
+          const { p } = picks[index];
+          async function open(focus = false) {
+            await useYomiriStore.getState().openBookInTab(p.book);
+            if (focus)
+              useYomiriStore.setState((s) => ({
+                openTabs: s.openTabs.map((t) =>
+                  t.bookId === p.book && !t.focus
+                    ? { ...t, focusMinutes: minutes }
+                    : t,
+                ),
+              }));
+          }
+          const range = p.minutes && Array.from(new Set(p.minutes)).join("–");
+          return (
+            <TitleRow key={p.book} book={book} onOpen={() => void open()}>
+              <p className="my-2">
+                {reasons[p.reason]}
+                {range && " · " + tr("Sekitar {0} menit lagi", range)}
+              </p>
+              <div className="flex flex-wrap gap-1">
+                <button
+                  className="hr-btn-primary-sm"
+                  onClick={() => void open(true)}
+                >
+                  {minutes
+                    ? tr("Baca selama {0} menit", minutes)
+                    : tr("Sesi fokus")}
+                </button>
+                <button
+                  className="hr-btn-ghost"
+                  onClick={() => updateDiscovery({ skip: [...skip, p.book] })}
+                >
+                  {tr("Lewati dulu")}
+                </button>
+                <button
+                  className="hr-btn-ghost"
+                  onClick={() => void edit({ kind: "exclude", book: p.book })}
+                >
+                  {tr("Jangan sarankan lagi")}
+                </button>
+              </div>
+            </TitleRow>
+          );
+        }}
+      </BookCollection>
       {!list ? (
         <p role="status">{tr("Memuat…")}</p>
       ) : (
@@ -691,25 +697,23 @@ function LocalResults({ query }: { query: string }) {
                 </section>
               ),
           )}
-          <div className="mt-3 grid gap-x-6 sm:grid-cols-2">
-            {results.books.map((id) => {
-              const book = index.get(id);
-              return (
-                book && (
-                  <TitleRow
-                    key={id}
-                    book={book}
-                    onOpen={() => {
-                      remember(id);
-                      void useYomiriStore.getState().openBookInTab(id);
-                    }}
-                  >
-                    <SeriesEditor book={book} />
-                  </TitleRow>
-                )
-              );
-            })}
-          </div>
+          <BookCollection
+            className="mt-3 grid gap-x-6 sm:grid-cols-2"
+            source={filters.any ? undefined : filters.shelf || undefined}
+            books={results.books.flatMap((id) => index.get(id) ?? [])}
+          >
+            {(book) => (
+              <TitleRow
+                book={book}
+                onOpen={() => {
+                  remember(book.id);
+                  void useYomiriStore.getState().openBookInTab(book.id);
+                }}
+              >
+                <SeriesEditor book={book} />
+              </TitleRow>
+            )}
+          </BookCollection>
           {more && limit < 10000 && (
             <button
               className="hr-pill-btn"

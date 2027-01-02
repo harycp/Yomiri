@@ -119,6 +119,10 @@ jobs:
         run: node --max-old-space-size=96 --test --test-concurrency=1 apps/ui/tests/*.test.mjs
       - name: Verify text consistency during long PDF reflow
         run: node --max-old-space-size=96 apps/ui/tests/reflow.bench.mjs
+      - name: Check reading statistics and book selection in Chrome
+        run: |
+          node apps/ui/tests/calendar.browser.mjs
+          node apps/ui/tests/collection.browser.mjs
       - name: Exercise long PDFs and cache eviction in Chrome
         run: node apps/ui/tests/resources.browser.mjs
       - name: Check page identity, restartable rendering and production canvas reuse

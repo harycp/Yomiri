@@ -1,0 +1,103 @@
+.hr-recap {
+  container-type: inline-size;
+  padding: 16px;
+  font-size: 13px;
+}
+.hr-recap header,
+.hr-recap footer,
+.hr-recap-period {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.hr-recap .hr-segment-full {
+  flex: 0 0 min(50%, 320px);
+}
+.hr-recap .hr-segment-btn {
+  min-height: 38px;
+}
+.hr-recap button:focus-visible,
+.hr-recap-toggle:focus-visible {
+  outline: 2px solid var(--hr-accent);
+  outline-offset: 2px;
+}
+.hr-recap button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.hr-recap-period {
+  margin: 10px auto;
+  max-width: 380px;
+  gap: 4px;
+}
+.hr-recap .hr-icon-btn {
+  flex: 0 0 44px;
+  height: 44px;
+}
+.hr-recap-summary {
+  display: grid;
+  align-items: center;
+  min-height: 84px;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--hr-bg);
+  color: var(--hr-text-muted);
+}
+.hr-recap-summary dl {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  row-gap: 16px;
+}
+.hr-recap-summary dl > div {
+  text-align: center;
+}
+.hr-recap-summary dl > div + div {
+  border-left: 1px solid var(--hr-border);
+}
+.hr-recap-summary dt {
+  font-size: 12px;
+}
+.hr-recap-summary dd {
+  margin-top: 4px;
+  color: var(--hr-text);
+  font-size: clamp(16px, 2.4cqi, 22px);
+  font-weight: 600;
+}
+.hr-recap footer {
+  margin-top: 14px;
+  flex-wrap: wrap;
+}
+.hr-recap footer button {
+  min-height: 42px;
+  justify-content: center;
+}
+.hr-recap footer .hr-btn-primary {
+  margin-left: auto;
+}
+@container (max-width: 540px) {
+  .hr-recap header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .hr-recap .hr-segment-full {
+    flex: none;
+  }
+  .hr-recap .hr-segment-btn {
+    min-height: 44px;
+    padding: 0 2px;
+  }
+  .hr-recap-summary dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .hr-recap-summary dl > div:nth-child(odd) {
+    border: 0;
+  }
+  .hr-recap footer button {
+    flex: 1 1 100%;
+    min-height: 44px;
+  }
+  .hr-recap-period {
+    font-size: 12px;
+  }
+}

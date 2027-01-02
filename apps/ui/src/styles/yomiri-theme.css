@@ -913,6 +913,59 @@ input[type="checkbox"]:checked::after {
         color 120ms ease;
 }
 
+/* Short ranges share the full width. Long ranges scroll by week with
+   weekday labels pinned at the left edge. */
+.hr-calendar {
+    display: grid;
+    gap: 5px;
+    padding: 3px;
+    margin-inline: -3px;
+}
+
+.hr-calendar-weeks {
+    grid-auto-flow: column;
+    grid-template-rows: repeat(7, 1fr);
+    grid-template-columns: max-content;
+    grid-auto-columns: minmax(38px, 1fr);
+    overflow-x: auto;
+    scroll-padding-inline: 48px 3px;
+}
+
+.hr-calendar-weeks > .hr-calendar-weekday {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    padding-right: 6px;
+    background: var(--hr-surface);
+}
+
+.hr-calendar > button {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 4px;
+    align-content: center;
+    padding-inline: 4px;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    line-height: 1.2;
+    cursor: pointer;
+}
+
+.hr-calendar > button:hover {
+    box-shadow: inset 0 0 0 1px var(--hr-text-muted);
+}
+
+.hr-calendar > button[aria-pressed="true"],
+.hr-calendar > button:focus-visible {
+    outline: 1px solid var(--hr-accent);
+    outline-offset: 1px;
+}
+
+.hr-calendar > button:focus-visible {
+    outline-width: 2px;
+}
+
 @media (max-width: 767px), (pointer: coarse) and (max-height: 500px) {
     .hr-segment-full > .hr-segment-btn {
         min-height: 36px;

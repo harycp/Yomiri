@@ -4727,7 +4727,6 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
                       noteContent: n.note_content,
                       bookTitle: session.metadata.title,
                       bookAuthor: session.metadata.author,
-                      chapterTitle: n.chapter_title,
                       percentage: n.percentage,
                       coverUrl: bookCoverUrl,
                     })
@@ -4750,7 +4749,6 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
                   noteContent: n.note_content,
                   bookTitle: session.metadata.title,
                   bookAuthor: session.metadata.author,
-                  chapterTitle: n.chapter_title,
                   percentage: n.percentage,
                   coverUrl: bookCoverUrl,
                 })
@@ -4920,9 +4918,6 @@ export function ReaderWorkspace({ tab, webSearchUrl, suspended }: ReaderWorkspac
               quote: text,
               bookTitle: session.metadata.title,
               bookAuthor: session.metadata.author,
-              chapterTitle:
-                session.sections[currentSection]?.title ??
-                tr("Bagian {0}", currentSection + 1),
               percentage: computedProgressPct,
               coverUrl: bookCoverUrl,
             });

@@ -18,7 +18,7 @@ export interface QuoteCardData {
   noteContent?: string;
   bookTitle: string;
   bookAuthor: string;
-  chapterTitle?: string;
+  recapHeading?: string;
   percentage?: number;
   coverUrl?: string | null;
 }
@@ -67,12 +67,13 @@ export function coverPalette(pixels: Uint8ClampedArray): Colours {
     : { paper: tint(254,.12), ink: tint(18,.12), muted: tint(48,.19), accent: tint(16,.35), dark };
 }
 
+const wordmark = "'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif";
 const serif = "Georgia, 'Times New Roman', serif";
 const sans = "'Segoe UI', Arial, sans-serif";
 const quoteFont = (size: number) => `400 ${size}px ${serif}`;
 const noteFont = `italic 34px ${serif}`;
-const titleFont = `600 39px ${sans}`;
-const authorFont = `400 32px ${sans}`;
+const titleFont = `600 36px ${sans}`;
+const authorFont = `400 30px ${sans}`;
 const labelFont = `400 28px ${sans}`;
 
 export type Measure = (font: string, text: string) => number;
@@ -133,24 +134,26 @@ interface Slide {
 function compose(format: Exclude<CardFormat, "auto">, quote: string, note: string, measure: Measure, template: Template, bold: boolean) {
   const w = format === "16:9" ? 1920 : 1080;
   const h = format === "9:16" ? 1920 : format === "4:5" ? 1350 : 1080;
-  const x = w > h ? 144 : 92;
+  const framed = template === "Cinematic";
+  const x = w > h ? 144 : framed ? 116 : 96;
   // Leave room for the controls drawn over the top and bottom of Stories.
-  const top = format === "9:16" ? 260 : 82;
-  const bottom = h - (format === "9:16" ? 310 : 86);
+  const top = format === "9:16" ? 260 : framed ? 112 : 82;
+  const bottom = h - (format === "9:16" ? 310 : framed ? 112 : 86);
   const inset = template === "Bookish" ? (w > h ? 370 : 248) : 0;
   const width = w - 2 * x - inset;
-  const bodyFont = (size: number) => (bold ? "700 " : template === "Signature" ? "italic " : "400 ") + size + "px " + serif;
+  const bodyFont = (size: number) =>
+    (template === "Signature" ? "italic " : "") + (bold ? "700 " : "400 ") + size + "px " + serif;
   const bodyTop = top + 128;
   const bodyBottom = bottom - 224;
   const space = bodyBottom - bodyTop;
   const notes = wrapQuote(note, width - 36, noteFont, measure);
-  let size = w > h ? 88 : 84;
+  let size = w > h ? 88 : 80;
   let lines: string[];
   let leading: number;
   // Find the largest comfortable type that fits. At the minimum, paginate
   // instead of reducing the text to a caption or dropping the rest.
   for (;;) {
-    leading = Math.round(size * 1.28);
+    leading = Math.round(size * 1.31);
     lines = wrapQuote(quote, width, bodyFont(size), measure);
     const height = 108 + lines.length * leading + (notes.length ? 36 + notes.length * 46 : 0);
     if (height <= space || size <= 44) break;
@@ -207,7 +210,7 @@ export function recapFooter(recap: ReadingRecap, includeBook: boolean): QuoteCar
   const book = includeBook ? recap.featured : undefined;
   return {
     quote: "",
-    chapterTitle: recap.heading,
+    recapHeading: recap.heading,
     bookTitle: book?.title ?? recap.period,
     bookAuthor: book ? [book.subtitle, recap.period].filter(Boolean).join(" · ") : "",
     coverUrl: book?.coverUrl,
@@ -254,9 +257,9 @@ export function renderQuote(
     `<rect width="${w}" height="${h}" fill="${paper}"/>`,
   ];
   if (template === "Cinematic" && cover) {
-    svg.push(`<defs><filter id="haze"><feGaussianBlur stdDeviation="34"/></filter></defs>`,
-      `<image href="${escapeXml(cover)}" x="-90" y="-90" width="${w+180}" height="${h+180}" preserveAspectRatio="xMidYMid slice" opacity=".16" filter="url(#haze)"/>`,
-      `<rect x="${x - 40}" y="${top - 32}" width="${width + 80}" height="${bottom - top + 64}" fill="${paper}" opacity=".83" rx="16"/>`);
+    svg.push(`<defs><filter id="haze"><feGaussianBlur stdDeviation="48"/></filter></defs>`,
+      `<image href="${escapeXml(cover)}" x="-90" y="-90" width="${w+180}" height="${h+180}" preserveAspectRatio="xMidYMid slice" opacity=".24" filter="url(#haze)"/>`,
+      `<rect x="${x - 64}" y="${top - 56}" width="${width + 128}" height="${bottom - top + 112}" fill="${paper}" fill-opacity=".92" rx="26"/>`);
   }
   if (template === "Classic") {
     for (const pad of [32,42]) svg.push(`<rect x="${pad}" y="${pad}" width="${w-2*pad}" height="${h-2*pad}" fill="none" stroke="${accent}" stroke-width="2" opacity=".58"/>`);
@@ -275,14 +278,15 @@ export function renderQuote(
 
   // The stamp is a trusted bundled SVG. Book text is always escaped and
   // the optional cover has already been rasterized locally.
-  svg.push(stamp.replace('<svg ', `<svg x="${x - 10}" y="${top - 10}" `)
-    .replace('width="280" height="280"', 'width="102" height="102"'));
-  text("Yomiri", x + 102, top + 57, `italic 600 46px ${serif}`, ink);
-  const percent = showProgress && Number.isFinite(data.percentage)
-    ? `${data.percentage!.toFixed(1)}%` : "";
-  const chapterWidth = width - 290 - (percent ? measure(labelFont, "   ·   " + percent) : 0);
-  const chapter = fitLabel(data.chapterTitle ?? "", chapterWidth, labelFont, measure);
-  text([chapter, percent].filter(Boolean).join("  ·  "), w - x, top + 52, labelFont, muted, true);
+  const brandFont = `italic 600 42px ${wordmark}`;
+  const brandX = center && !recapSlide ? (w - 94 - measure(brandFont, "Yomiri")) / 2 : x;
+  svg.push(stamp.replace('<svg ', `<svg x="${brandX - 8}" y="${top - 8}" `)
+    .replace('width="280" height="280"', 'width="88" height="88"'));
+  text("Yomiri", brandX + 94, top + 50, brandFont, ink);
+  if (recapSlide && data.recapHeading) {
+    text(fitLabel(data.recapHeading, width - 290, labelFont, measure),
+      w - x, top + 46, labelFont, muted, true);
+  }
 
   if (recapSlide) {
     const { label, value, details, bars, milestone } = recapSlide;
@@ -336,10 +340,14 @@ export function renderQuote(
       + gap + slide.note.length * 46;
     let y = Math.round((bodyTop + bodyBottom - content) / 2);
     if (slide.quote.length) {
-      if (template === "Minimal") {
-        svg.push(`<path d="M${w/2-36} ${y+48}h72" stroke="${accent}" stroke-width="4"/>`);
+      // Preserve dialogue punctuation. A second opening mark would appear
+      // stacked directly above the author's own quotation marks.
+      if (template === "Minimal" || /^["'“”‘’«»„‹›「『《]/u.test(slide.quote[0])) {
+        const ruleX = center ? w / 2 - 40 : bodyLeft;
+        svg.push(`<path d="M${ruleX} ${y + 64}h80" stroke="${accent}" stroke-width="5" stroke-linecap="round"/>`);
       } else {
-        text("“", center ? w/2 - measure(`700 172px ${serif}`, "“")/2 : bodyLeft - 6, y + 126, `700 172px ${serif}`, accent);
+        const mark = `700 148px ${serif}`;
+        text("“", center ? (w - measure(mark, "“")) / 2 : bodyLeft - 6, y + 116, mark, accent);
       }
       y += 108;
       const compact = (v: string) => v.replace(/\s+/g,"");
@@ -382,18 +390,41 @@ export function renderQuote(
 
   }
   if (signature) svg.push(`<path d="M${x} ${bottom-195} q60 -26 128 -4 t160 -12" fill="none" stroke="${accent}" stroke-width="4"/>`);
-  else if (template !== "Minimal") svg.push(`<path d="M${x} ${bottom - 186}h${width}" stroke="${muted}" stroke-opacity=".38" stroke-width="2"/>`);
-  if (cover && !inset) {
-    svg.push(`<clipPath id="cover"><rect x="${x}" y="${bottom - 148}" width="98" height="148" rx="5"/></clipPath>`,
-      `<image href="${escapeXml(cover)}" x="${x}" y="${bottom - 148}" width="98" height="148" preserveAspectRatio="xMidYMid slice" clip-path="url(#cover)"/>`,
-      `<rect x="${x + 6}" y="${bottom - 148}" width="3" height="148" fill="black" opacity=".13"/>`);
+  else if (template !== "Minimal") {
+    svg.push(`<path d="M${x} ${bottom - 174}h${width}" stroke="${muted}" stroke-opacity=".3" stroke-width="1.5"/>`);
   }
-  const labelX = cover && !inset ? x + 130 : x;
+  const thumbnail = cover && !inset;
+  if (thumbnail) {
+    const y = bottom - 132;
+    svg.push(`<clipPath id="cover"><rect x="${x}" y="${y}" width="88" height="132" rx="6"/></clipPath>`,
+      `<image href="${escapeXml(cover)}" x="${x}" y="${y}" width="88" height="132" preserveAspectRatio="xMidYMid slice" clip-path="url(#cover)"/>`,
+      `<rect x="${x + 6}" y="${y}" width="3" height="132" fill="black" opacity=".13"/>`);
+  }
+
+  // Reserve one narrow column for optional progress and carousel numbering.
+  const labelX = thumbnail ? x + 116 : x;
   const counter = slides.length > 1 ? `${index + 1} / ${slides.length}` : "";
-  const available = w - labelX - x - (counter ? measure(labelFont, counter) + 30 : 0);
-  text(fitLabel(data.bookTitle, available, titleFont, measure), labelX, bottom - (recapSlide && !data.bookAuthor ? 56 : 82), titleFont, ink);
-  text(fitLabel(data.bookAuthor, available, authorFont, measure), labelX, bottom - 30, authorFont, muted);
-  text(counter, w - x, bottom - 32, labelFont, muted, true);
+  const progress = showProgress && Number.isFinite(data.percentage)
+    ? `${data.percentage!.toFixed(1)}%` : "";
+  const aside = Math.max(measure(labelFont, counter), measure(labelFont, progress));
+  const available = w - labelX - x - (aside ? aside + 32 : 0);
+  // Bound wrapping work even when imported metadata contains a very long title.
+  const title = fitLabel(data.bookTitle, available * 2, titleFont, measure);
+  const titleLines = measure(titleFont, title) > available
+    ? wrapQuote(title, available, titleFont, measure)
+    : [title];
+  const author = fitLabel(data.bookAuthor, available, authorFont, measure);
+  const mid = bottom - 66;
+  const second = titleLines.length > 1;
+  const firstY = mid + 13 - (second ? 21 : 0) - (author ? 24 : 0);
+  text(titleLines[0], labelX, firstY, titleFont, ink);
+  if (second) {
+    const last = titleLines[1] + (titleLines.length > 2 ? "…" : "");
+    text(fitLabel(last, available, titleFont, measure), labelX, firstY + 42, titleFont, ink);
+  }
+  text(author, labelX, firstY + (second ? 88 : 46), authorFont, muted);
+  text(counter, w - x, mid + (progress ? -12 : 10), labelFont, muted, true);
+  text(progress, w - x, mid + (counter ? 32 : 10), labelFont, muted, true);
   svg.push("</svg>");
   return svg.join("\n");
 }

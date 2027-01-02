@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight, Images } from "lucide-react";
-import { appLocale, countLabel, tr } from "../../lib/i18n";
+import { appLocale, tr } from "../../lib/i18n";
 import {
   type Book,
   type BookJourney,
@@ -16,6 +16,7 @@ import {
 import { formatDurationCompact as duration } from "../../lib/readingTracker";
 import type { ReadingRecap, RecapSlide } from "../../lib/quoteCard";
 import { useYomiriStore } from "../../store/useYomiriStore";
+import "./readingRecap.css";
 import { QuoteCardModal } from "./QuoteCardModal";
 
 function feature(book: Book, origin: string | undefined, subtitle: string) {
@@ -175,7 +176,8 @@ export function RecapPanel({
   const featured = books.find(
     (b) => b.id === (bookId || stats?.top_books[0]?.book_id),
   );
-  const date = display(start) + " – " + display(end);
+  const date =
+    start === end ? display(start) : display(start) + " – " + display(end);
   const hasData =
     stats &&
     (stats.total_seconds ||
@@ -183,91 +185,149 @@ export function RecapPanel({
       stats.total_notes ||
       stats.total_highlights ||
       stats.total_bookmarks);
+  const slides = stats && hasData ? recapSlides(stats) : null;
   return (
-    <section className="hr-card space-y-3 rounded-2xl p-4 text-sm">
+    <>
       {card && <QuoteCardModal onClose={() => setCard(null)} recap={card} />}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="min-w-0 truncate font-semibold">
-          {bookId ? featured?.title : tr("Semua Buku")}
-        </h2>
-        <div className="hr-segment">
-          {(["week", "month", "year"] as const).map((p) => (
-            <button
-              key={p}
-              className="hr-segment-btn"
-              data-active={period === p}
-              aria-pressed={period === p}
-              onClick={() => {
-                setPeriod(p);
-                setOffset(0);
-              }}
-            >
-              {labels[p]}
-            </button>
-          ))}
-        </div>
-      </div>
-      <div className="flex items-center justify-between gap-1 text-center tabular-nums">
-        <button
-          className="hr-icon-btn"
-          aria-label={tr("Periode sebelumnya")}
-          disabled={start < "1901-01-01"}
-          onClick={() => setOffset((n) => n - 1)}
-        >
-          <ChevronLeft size={16} />
-        </button>
-        <span>{date}</span>
-        <button
-          className="hr-icon-btn"
-          aria-label={tr("Periode berikutnya")}
-          disabled={!offset}
-          onClick={() => setOffset((n) => n + 1)}
-        >
-          <ChevronRight size={16} />
-        </button>
-      </div>
-      <div
-        className="flex flex-wrap items-center justify-between gap-3"
-        aria-live="polite"
+      <section
+        id="hr-recap"
+        aria-label={tr("Rekap baca")}
+        className="hr-recap hr-card"
       >
-        {stats === undefined ? (
-          tr("Memuat…")
-        ) : stats === null ? (
-          <button className="hr-btn" onClick={() => refresh((n) => n + 1)}>
-            {tr("Data belum bisa dimuat.")} {tr("Muat Ulang")}
+        <header>
+          <h2 className="min-w-0 break-words text-base font-semibold">
+            {bookId ? featured?.title : tr("Semua Buku")}
+          </h2>
+          <div
+            className="hr-segment-full"
+            role="group"
+            aria-label={tr("Periode rekap")}
+          >
+            {(["week", "month", "year"] as const).map((p) => (
+              <button
+                type="button"
+                key={p}
+                className="hr-segment-btn"
+                data-active={period === p}
+                aria-pressed={period === p}
+                onClick={() => {
+                  setPeriod(p);
+                  setOffset(0);
+                }}
+              >
+                {labels[p]}
+              </button>
+            ))}
+          </div>
+        </header>
+        <div className="hr-recap-period">
+          <button
+            type="button"
+            className="hr-icon-btn"
+            aria-label={tr("Periode sebelumnya")}
+            disabled={start < "1901-01-01"}
+            onClick={() => setOffset((n) => n - 1)}
+          >
+            <ChevronLeft size={18} />
           </button>
-        ) : !hasData ? (
-          tr("Belum ada aktivitas untuk direkap pada periode ini.")
-        ) : (
-          <>
-            <p className="text-[var(--hr-text-muted)]">
-              {duration(stats.total_seconds)} ·{" "}
-              {countLabel("hari aktif", stats.active_days)} ·{" "}
-              {countLabel("pencapaian", earnedMilestones(stats).length)}
-            </p>
-            <button
-              className="hr-btn-primary"
-              onClick={() =>
-                setCard({
-                  heading: titles[period],
-                  period: date,
-                  slides: recapSlides(stats),
-                  featured: featured
-                    ? feature(
-                        featured,
-                        origin,
-                        bookId ? "" : tr("Paling lama dibaca"),
-                      )
-                    : undefined,
-                })
-              }
+          <div
+            className="text-center font-medium tabular-nums"
+            aria-live="polite"
+            aria-atomic="true"
+          >
+            <time dateTime={start}>{display(start)}</time>
+            {start !== end && (
+              <>
+                {" "}
+                – <time dateTime={end}>{display(end)}</time>
+              </>
+            )}
+          </div>
+          <button
+            type="button"
+            className="hr-icon-btn"
+            aria-label={tr("Periode berikutnya")}
+            disabled={!offset}
+            onClick={() => setOffset((n) => Math.min(n + 1, 0))}
+          >
+            <ChevronRight size={18} />
+          </button>
+        </div>
+        <div aria-busy={stats === undefined} className="hr-recap-summary">
+          {stats && slides ? (
+            <dl aria-live="polite" aria-atomic="true">
+              {[
+                [tr("Waktu baca"), duration(stats.total_seconds)],
+                [tr("Hari aktif"), stats.active_days],
+                [tr("Buku dibaca"), stats.books_total],
+                [tr("Pencapaian"), earnedMilestones(stats).length],
+              ].map(([label, value]) => (
+                <div key={label}>
+                  <dt>{label}</dt>
+                  <dd className="tabular-nums">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : stats === null ? (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-center gap-3"
             >
-              <Images size={16} />
-              {tr("Buat kartu")}
-            </button>
-          </>
+              {tr("Data belum bisa dimuat.")}
+              <button
+                className="hr-pill-btn"
+                onClick={() => refresh((n) => n + 1)}
+              >
+                {tr("Muat Ulang")}
+              </button>
+            </div>
+          ) : (
+            <p role="status" className="text-center">
+              {stats === undefined
+                ? tr("Memuat…")
+                : tr("Belum ada aktivitas untuk direkap pada periode ini.")}
+            </p>
+          )}
+        </div>
+        {(!!offset || slides) && (
+          <footer>
+            {offset !== 0 && (
+              <button
+                type="button"
+                className="hr-btn-ghost"
+                onClick={() => setOffset(0)}
+              >
+                {tr("Kembali ke periode ini")}
+              </button>
+            )}
+            {slides && (
+              <button
+                type="button"
+                aria-haspopup="dialog"
+                className="hr-btn-primary"
+                onClick={() =>
+                  setCard({
+                    heading: titles[period],
+                    period: date,
+                    slides,
+                    featured: featured
+                      ? feature(
+                          featured,
+                          origin,
+                          bookId ? "" : tr("Paling lama dibaca"),
+                        )
+                      : undefined,
+                  })
+                }
+              >
+                <Images size={16} />
+                {tr("Pratinjau kartu")}
+                <span className="tabular-nums">· {slides.length}</span>
+              </button>
+            )}
+          </footer>
         )}
-      </div>
-    </section>
+      </section>
+    </>
   );
 }

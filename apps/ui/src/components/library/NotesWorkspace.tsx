@@ -774,7 +774,6 @@ export function NotesWorkspace({
                               noteContent: note.note_content,
                               bookTitle: book?.title ?? tr("Buku"),
                               bookAuthor: book?.author ?? "",
-                              chapterTitle: note.chapter_title,
                               percentage: note.percentage,
                               coverUrl: resolveCoverUrl(book),
                             })
@@ -829,7 +828,6 @@ export function NotesWorkspace({
               noteContent: n.note_content,
               bookTitle: book?.title ?? tr("Buku"),
               bookAuthor: book?.author ?? "",
-              chapterTitle: n.chapter_title,
               percentage: n.percentage,
               coverUrl: resolveCoverUrl(book),
             });

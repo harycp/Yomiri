@@ -3,6 +3,7 @@ import { useLibraryLifecycle } from "./store/useLibraryLifecycle";
 import { configurePdfRetention, releaseIdleResources } from "./lib/pdfRetention";
 import { stopTransfers } from "./store/useTransfers";
 import { useDiscovery, closeDiscovery, clearDiscovery, refreshOptions } from "./store/useDiscovery";
+import { BookCollection } from "./components/library/BookCollection";
 import { LibraryTools, DiscoveryWorkspace } from "./components/library/DiscoveryWorkspace";
 import { UpdateNotice } from "./components/library/UpdateNotice";
 import { librarySession } from "./lib/librarySession";
@@ -298,7 +299,7 @@ function LibraryApp({ initialLock }: { initialLock: AppLockStatus }) {
   const exportHdzPackage = useYomiriStore((s) => s.exportHdzPackage);
   const moveToTrash = useYomiriStore((s) => s.moveToTrash);
   const restoreFromTrash = useYomiriStore((s) => s.restoreFromTrash);
-  const deletePermanently = useYomiriStore((s) => s.deletePermanently);
+  const [selectingBooks, setSelectingBooks] = useState(false);
   const addShelf = useYomiriStore((s) => s.addShelf);
   const removeShelf = useYomiriStore((s) => s.removeShelf);
   const addBookToShelf = useYomiriStore((s) => s.addBookToShelf);
@@ -586,6 +587,7 @@ function LibraryApp({ initialLock }: { initialLock: AppLockStatus }) {
   }, [appLocked, books]);
   useEffect(()=>{closeDiscovery();setMobileSearchOpen(false)},[activeNav,activeShelfId]);
   const hasBackLayer =
+    selectingBooks ||
     discovering ||
     Boolean(metadataModalBook) ||
     Boolean(kindleModalBook) ||
@@ -902,7 +904,7 @@ function LibraryApp({ initialLock }: { initialLock: AppLockStatus }) {
     },
   ];
 
-  const renderBook = (book: (typeof displayedBooks)[number]) => (
+  const renderBook = (book: (typeof displayedBooks)[number], _index: number, confirmPurge: () => void) => (
     <BookCard
       key={book.id}
       book={book}
@@ -920,7 +922,7 @@ function LibraryApp({ initialLock }: { initialLock: AppLockStatus }) {
       onExportHdz={(id) => void exportHdzPackage(id)}
       onMoveToTrash={(id) => void moveToTrash(id)}
       onRestore={(id) => void restoreFromTrash(id)}
-      onDeletePermanent={(id) => void deletePermanently(id)}
+      onDeletePermanent={confirmPurge}
       onAssignShelf={(sid, bid) => void addBookToShelf(sid, bid)}
     />
   );
@@ -1786,8 +1788,14 @@ function LibraryApp({ initialLock }: { initialLock: AppLockStatus }) {
               >
                 {settings.show_continue_reading !== false && activeNav === "all" &&
                   !activeShelfId && !searchQuery.trim() && statusFilter === "all" && <ContinueReading />}
-                {activeNav==="all"&&<LibraryTools/>}
-                <div
+                <BookCollection
+                  key={JSON.stringify([activeNav, activeShelfId, statusFilter, searchQuery])}
+                  tools={activeNav === "all" && <LibraryTools />}
+                  books={displayedBooks}
+                  compact={viewMode === "list"}
+                  onSelecting={setSelectingBooks}
+                  source={activeShelfId ?? undefined}
+                  trash={activeNav === "trash"}
                   className={
                     viewMode === "list" ? "flex flex-col gap-1" : "grid"
                   }
@@ -1813,8 +1821,8 @@ function LibraryApp({ initialLock }: { initialLock: AppLockStatus }) {
                         : undefined
                   }
                 >
-                  {displayedBooks.map(renderBook)}
-                </div>
+                  {renderBook}
+                </BookCollection>
               </div>
             )}
 
